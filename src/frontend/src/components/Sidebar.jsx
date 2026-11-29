@@ -17,8 +17,14 @@ function Switch({ checked, onChange, label, disabled }) {
 
 const SCHEME_NAMES = [['aurora', 'Aurora'], ['viridis', 'Viridis'], ['custom', 'Custom']];
 const STOP_NAMES = [['poor', 'Poor'], ['middle', 'Middle'], ['good', 'Good']];
+// Where the cell scores come from: computed in advance (fast), or by the model during the request
+const SOURCE_NAMES = [['precomputed', 'Precomputed'], ['live', 'Live']];
+// How much longer than the shortest route the options may be: a share of it, and at most so many km (the smaller wins)
+export const DETOUR_CHOICES = [0.5, 0.75, 1];
+export const EXTRA_KM_CHOICES = [2, 3, 5];
+export const DEFAULT_LIMITS = { detour: 0.5, km: 2 };
 
-function Settings({ basemap, setBasemap, labels, setLabels, scheme, setScheme, gradient, mapColours, setMapColours, rideCount, onClear, onClose }) {
+function Settings({ basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient, mapColours, setMapColours, rideCount, onClear, onClose }) {
     const [confirm, setConfirm] = useState(false);
     const [palette, setPalette] = useState(false);
     const box = useRef(null);
@@ -42,6 +48,35 @@ function Settings({ basemap, setBasemap, labels, setLabels, scheme, setScheme, g
             </div>
             <Switch checked={labels} onChange={setLabels} label="Place names" />
             <hr />
+            <div className="settings-row">
+                <span>Scores</span>
+                <div className="segmented small" role="group" aria-label="Scores" data-pos={SOURCE_NAMES.findIndex(([id]) => id === scoreSource)}>
+                    <span className="segmented-thumb" aria-hidden="true" />
+                    {SOURCE_NAMES.map(([id, name]) => (
+                        <button key={id} type="button" className={scoreSource === id ? 'on' : ''} aria-pressed={scoreSource === id} onClick={() => setScoreSource(id)}>{name}</button>
+                    ))}
+                </div>
+            </div>
+            <div className="settings-row">
+                <span>Detour</span>
+                <div className="segmented small three" role="group" aria-label="Longest detour, share of the shortest route" data-pos={DETOUR_CHOICES.indexOf(limits.detour)}>
+                    <span className="segmented-thumb" aria-hidden="true" />
+                    {DETOUR_CHOICES.map(d => (
+                        <button key={d} type="button" className={limits.detour === d ? 'on' : ''} aria-pressed={limits.detour === d}
+                            onClick={() => setLimits(l => ({ ...l, detour: d }))}>+{Math.round(d * 100)}%</button>
+                    ))}
+                </div>
+            </div>
+            <div className="settings-row">
+                <span>At most</span>
+                <div className="segmented small three" role="group" aria-label="Longest detour in kilometres" data-pos={EXTRA_KM_CHOICES.indexOf(limits.km)}>
+                    <span className="segmented-thumb" aria-hidden="true" />
+                    {EXTRA_KM_CHOICES.map(km => (
+                        <button key={km} type="button" className={limits.km === km ? 'on' : ''} aria-pressed={limits.km === km}
+                            onClick={() => setLimits(l => ({ ...l, km }))}>+{km} km</button>
+                    ))}
+                </div>
+            </div>
             <div className="settings-row">
                 <span>Heatmap</span>
                 <div className="segmented small three" role="group" aria-label="Heatmap colours" data-pos={SCHEME_NAMES.findIndex(([id]) => id === scheme.id)}>
@@ -92,7 +127,7 @@ function Settings({ basemap, setBasemap, labels, setLabels, scheme, setScheme, g
 }
 
 export default function Sidebar({
-    open, onToggle, rides, currentId, onRestore, onNewRide, basemap, setBasemap, labels, setLabels, scheme, setScheme, gradient,
+    open, onToggle, rides, currentId, onRestore, onNewRide, basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient,
     mapColours, setMapColours, onClearRides, onHome,
 }) {
     const [settings, setSettings] = useState(false);
@@ -129,8 +164,8 @@ export default function Sidebar({
                     <Icon name="gear" /><span>Settings</span>
                 </button>
                 {settings && (
-                    <Settings basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels}
-                        scheme={scheme} setScheme={setScheme} gradient={gradient} mapColours={mapColours} setMapColours={setMapColours} rideCount={rides.length}
+                    <Settings basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
+                        limits={limits} setLimits={setLimits} scheme={scheme} setScheme={setScheme} gradient={gradient} mapColours={mapColours} setMapColours={setMapColours} rideCount={rides.length}
                         onClear={onClearRides} onClose={() => setSettings(false)} />
                 )}
             </div>

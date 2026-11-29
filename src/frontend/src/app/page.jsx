@@ -12,7 +12,7 @@ import PointMenu from '@/components/PointMenu';
 import RouteInfo from '@/components/RouteInfo';
 import HomeScreen from '@/components/Home';
 import RoutePicker from '@/components/RoutePicker';
-import Sidebar from '@/components/Sidebar';
+import Sidebar, { DEFAULT_LIMITS, DETOUR_CHOICES, EXTRA_KM_CHOICES } from '@/components/Sidebar';
 import { Icon } from '@/components/icons';
 import { DEFAULT_CUSTOM, ROUTE_LABELS, makeScale } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
@@ -21,9 +21,11 @@ import { applyStep, buildHistory, buildRequest, buildRoute } from '@/lib/advisor
 // Leaflet needs the browser's window, so the map is only rendered in the browser
 const HexMap = dynamic(() => import('@/components/HexMap'), { ssr: false });
 
-// Outline of the supported area, [[south, west], [north, east]]: the bounding box of the Boston road graph
-const AREA = [[42.3309, -71.1224], [42.3815, -71.0522]];
-const inArea = ({ lat, lng }) => lat >= AREA[0][0] && lat <= AREA[1][0] && lng >= AREA[0][1] && lng <= AREA[1][1];
+// The areas we cover come from the API as regions: {region_id, name, bbox: [west, south, east, north], timezone}
+const holds = ({ bbox: [w, s, e, n] }, { lat, lng }) => lat >= s && lat <= n && lng >= w && lng <= e;
+const boxSize = ({ bbox: [w, s, e, n] }) => (e - w) * (n - s);
+// The largest region that holds all the given points (undefined if none does)
+const regionOf = (regions, ...points) => regions.filter(r => points.every(p => holds(r, p))).sort((a, b) => boxSize(b) - boxSize(a))[0];
 const NO_POINTS = { origin: null, destination: null };
 const samePoint = (a, b) => a === b || (!!a && !!b && a.lat === b.lat && a.lng === b.lng);
 const toLatLng = routes => routes.flatMap(r => r.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
@@ -32,6 +34,8 @@ const RIDES_KEY = 'cycleur-rides-v2';
 const WIDTH_KEY = 'cycleur-sidebar-width';
 const SCHEME_KEY = 'cycleur-cell-colours';
 const MAP_COLOURS_KEY = 'cycleur-map-colours';
+const SOURCE_KEY = 'cycleur-score-source';
+const LIMITS_KEY = 'cycleur-detour-limits';
 const MAX_RIDES = 20;
 const SIDE_DEFAULT = 272, SIDE_MIN = 220, SIDE_MAX = 420, SIDE_RAIL = 60, SIDE_COLLAPSE = 150;   // narrower than SIDE_COLLAPSE on release: rail
 const BASEMAP_NAMES = [['satellite', 'Satellite'], ['street', 'Map'], ['plain', 'Plain']];
@@ -108,6 +112,12 @@ export default function Home() {
     const [scoring, setScoring] = useState(null);            // {done, total} while the places are scored ahead of planning
     const [basemap, setBasemap] = useState('satellite');
     const [labels, setLabels] = useState(true);
+    const [regions, setRegions] = useState([]);              // the areas we cover, each outlined on the map
+    const mapCentre = useRef(null);                          // the middle of the map, for searching typed places
+    const [scoreSource, setScoreSource] = useState('precomputed');   // precomputed (scores made in advance, fast) | live (by the model, now)
+    // How much longer than the shortest route the options may be: {detour: share of it, km}, the smaller one wins
+    const [limits, setLimits] = useState(DEFAULT_LIMITS);
+    const limitFields = { max_detour: limits.detour, max_extra_m: limits.km * 1000 };
     // Cell colours: {id: aurora | viridis | custom, custom: {poor, middle, good}}
     const [scheme, setScheme] = useState({ id: 'aurora', custom: DEFAULT_CUSTOM });
     const scale = useMemo(() => makeScale(scheme), [scheme]);
@@ -154,6 +164,9 @@ export default function Home() {
         try {
             const width = Number(localStorage.getItem(WIDTH_KEY));
             if (width >= SIDE_MIN && width <= SIDE_MAX) setSideWidth(width);
+            if (localStorage.getItem(SOURCE_KEY) === 'live') setScoreSource('live');
+            const savedLimits = JSON.parse(localStorage.getItem(LIMITS_KEY) || 'null');
+            if (DETOUR_CHOICES.includes(savedLimits?.detour) && EXTRA_KM_CHOICES.includes(savedLimits?.km)) setLimits({ detour: savedLimits.detour, km: savedLimits.km });
             const painted = JSON.parse(localStorage.getItem(MAP_COLOURS_KEY) || 'null');
             if (painted && typeof painted === 'object') setMapColours({ ...DEFAULT_MAP_COLOURS, ...painted });
             const colours = JSON.parse(localStorage.getItem(SCHEME_KEY) || 'null');
@@ -184,6 +197,20 @@ export default function Home() {
         if (!ridesLoaded) return;
         try { localStorage.setItem(MAP_COLOURS_KEY, JSON.stringify(mapColours)); } catch { /* not kept */ }
     }, [mapColours, ridesLoaded]);
+
+    useEffect(() => {
+        if (!ridesLoaded) return;
+        try { localStorage.setItem(SOURCE_KEY, scoreSource); } catch { /* not kept */ }
+    }, [scoreSource, ridesLoaded]);
+
+    useEffect(() => {
+        if (!ridesLoaded) return;
+        try { localStorage.setItem(LIMITS_KEY, JSON.stringify(limits)); } catch { /* not kept */ }
+    }, [limits, ridesLoaded]);
+
+    useEffect(() => {
+        DataService.Regions().then(setRegions, () => setMessage('Could not load the areas we cover. Please reload the page.'));
+    }, []);
 
     // Drag the sidebar's edge: it follows the pointer 1:1 (no animation while dragging), resists past the ends, and on
     // release either settles at the new width or, dragged most of the way closed, springs into the icon rail.
@@ -367,9 +394,19 @@ export default function Home() {
         if (narrow) setSidebarOpen(false);
     }
 
+    // A point can be used if it is inside one of the outlines
+    const covered = point => regions.some(r => holds(r, point));
+
+    // Typed places are searched in one region: that of a point already set (the other end first), else the largest one
+    // under the middle of the map, else the first
+    function searchRegion(which) {
+        const near = draft[which === 'origin' ? 'destination' : 'origin'] || draft[which] || mapCentre.current;
+        return ((near && regionOf(regions, near)) || regions[0])?.region_id;
+    }
+
     // The two fields (RoutePicker) and map taps only fill a draft; Confirm turns it into the ride's points and plans.
     function setDraftPoint(which, point) {
-        if (point && !inArea(point)) { setMessage('Choose a spot inside the dashed outline: that is the area we cover.'); return; }
+        if (point && !covered(point)) { setMessage('Choose a spot inside a dashed outline: those are the areas we cover.'); return; }
         setMessage('');
         const next = { ...draft, [which]: point };
         setDraft(next);
@@ -412,6 +449,7 @@ export default function Home() {
             await DataService.Prescore({
                 origin: { lat: next.origin.lat, lon: next.origin.lng },
                 destination: { lat: next.destination.lat, lon: next.destination.lng },
+                region_id: planned.region_id, score_source: scoreSource, ...limitFields,
             }, e => {
                 if (current.id === job.current.id && e.type === 'progress') setScoring({ done: e.done, total: e.total });
             }, current.abort.signal);
@@ -424,10 +462,13 @@ export default function Home() {
     }
 
     // Confirm: plan the shortest route between the two drafted points. A ride that already had routes keeps its earlier
-    // turn in the history, and gets new routes once it is described again.
+    // turn in the history, and gets new routes once it is described again. The ride stays in the largest region that
+    // holds both points; the plan carries its id (region_id) to the later requests of the ride.
     async function confirmPoints() {
         const next = draft;
         if (!next.origin || !next.destination) return;
+        const region = regionOf(regions, next.origin, next.destination);
+        if (!region) { setMessage('Start and destination must be inside the same outlined area.'); return; }
         const before = points, had = phase !== 'idle';
         if (had) archiveTurn();
         const current = nextJob();
@@ -440,6 +481,7 @@ export default function Home() {
             const planned = await DataService.RoutePlan({
                 origin: { lat: next.origin.lat, lon: next.origin.lng },
                 destination: { lat: next.destination.lat, lon: next.destination.lng },
+                region_id: region.region_id, ...limitFields,
             }, current.abort.signal);
             if (current.id !== job.current.id) return;
             setPlan(planned);
@@ -484,7 +526,7 @@ export default function Home() {
             await DataService.RouteStream({
                 origin: { lat: from.origin.lat, lon: from.origin.lng },
                 destination: { lat: from.destination.lat, lon: from.destination.lng },
-                text: description,
+                text: description, region_id: kept.region_id, score_source: scoreSource, ...limitFields,
             }, (e) => {
                 if (current.id !== job.current.id) return;
                 if (e.type === 'start') setProgress({ done: 0, total: e.cells_total });
@@ -607,6 +649,7 @@ export default function Home() {
         setPin({ latlng: latlng || middleOf(route), delay: 0 });
     }
 
+    const areas = useMemo(() => regions.map(({ bbox: [w, s, e, n] }) => [[s, w], [n, e]]), [regions]);
     const routes = useMemo(() => result?.routes ?? (plan ? [plan.shortest] : []), [result, plan]);
     const scan = useMemo(() => (scanKey && plan
         ? { key: scanKey, cells: plan.cells, route: plan.shortest.geometry.coordinates.map(([lon, lat]) => [lat, lon]) }
@@ -662,7 +705,8 @@ export default function Home() {
                     points={draft} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
                     onRouteHover={(kind, latlng) => setHover(kind ? { kind, latlng } : null)} onRouteSelect={selectRoute}
                     adjustable={!!points.destination && (phase === 'ready' || phase === 'done') && !adjusting && !editing} onPointHover={hoverPoint} faded={editing || phase === 'planning'}
-                    basemap={basemap} labels={labels} mapColours={mapColours} area={AREA} focus={focus} inset={inset} overlay={project => (
+                    basemap={basemap} labels={labels} mapColours={mapColours} areas={areas} onCentre={c => { mapCentre.current = c; }}
+                    focus={focus} inset={inset} overlay={project => (
                         <>
                             {routeCards(project)}
                             {pointHover && !adjusting && (
@@ -681,7 +725,7 @@ export default function Home() {
 
                 {view === 'map' && (
                     <RoutePicker draft={draft} armed={adjusting} busy={planningBusy} canConfirm={unconfirmed && bothDrafted && !planningBusy}
-                        canCancel={editing && !planningBusy} within={inArea} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
+                        canCancel={editing && !planningBusy} within={covered} regionFor={searchRegion} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
                         onSwap={swapPoints} onConfirm={confirmPoints} onCancel={cancelPoints} />
                 )}
 
@@ -734,8 +778,8 @@ export default function Home() {
                 title="Drag to resize · double-click to reset" />
             <Sidebar open={sideOpen} onToggle={() => setSidebarOpen(!sideOpen)} rides={rides} currentId={rideId}
                 onRestore={ride => (ride.id === rideId ? setConvoHidden(false) : restore(ride))} onNewRide={newRide}
-                basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels}
-                scheme={scheme} setScheme={setScheme} gradient={scale.gradient} mapColours={mapColours} setMapColours={setMapColours}
+                basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
+                limits={limits} setLimits={setLimits} scheme={scheme} setScheme={setScheme} gradient={scale.gradient} mapColours={mapColours} setMapColours={setMapColours}
                 onClearRides={() => setRides([])} onHome={goHome} />
             <button type="button" className="menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open rides" aria-controls="sidebar">
                 <Icon name="sidebar" />

@@ -11,8 +11,9 @@ const FIELDS = [['origin', 'Start', 'Choose a starting point'], ['destination', 
 export const pointLabel = point => (point ? point.name || `Pin ${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}` : '');
 
 // draft: {origin, destination} as shown, each {lat, lng, name?} or null. armed: the field the next map tap fills.
-// within(point): inside the outline on the map. onArm(which|null), onSet(which, point|null), onSwap, onConfirm, onCancel.
-export default function RoutePicker({ draft, armed, busy, canConfirm, canCancel, within, onArm, onSet, onSwap, onConfirm, onCancel }) {
+// within(point): inside an outline on the map. regionFor(which): the region id to search the places typed in that field.
+// onArm(which|null), onSet(which, point|null), onSwap, onConfirm, onCancel.
+export default function RoutePicker({ draft, armed, busy, canConfirm, canCancel, within, regionFor, onArm, onSet, onSwap, onConfirm, onCancel }) {
     const [typing, setTyping] = useState(null);     // {which, text} while a field is being typed in
     const [places, setPlaces] = useState([]);
     const [active, setActive] = useState(0);
@@ -27,7 +28,7 @@ export default function RoutePicker({ draft, armed, busy, canConfirm, canCancel,
         const abort = new AbortController();
         const timer = setTimeout(async () => {
             try {
-                const found = (await DataService.Geocode(query, abort.signal)).filter(p => within({ lat: p.lat, lng: p.lon }));
+                const found = (await DataService.Geocode(query, regionFor(typing.which), abort.signal)).filter(p => within({ lat: p.lat, lng: p.lon }));
                 if (abort.signal.aborted) return;
                 setPlaces(found);
                 setActive(0);

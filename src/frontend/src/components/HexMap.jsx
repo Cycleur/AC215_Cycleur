@@ -93,11 +93,12 @@ function pop(layer) {
 // the conversation is about (the others are dimmed), locked: only the selected route is shown.
 // onRouteHover(kind or null, latlng), onRouteSelect(kind, latlng): the pointer is over / clicked a route line, at the
 // nearest point on it. overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
-// area: [[south, west], [north, east]] outline of the supported area. focus: {key, points}; the map flies to the points
-// each time the key changes. inset: {top, right, bottom, left} pixels covered by panels.
+// areas: [[[south, west], [north, east]], ...] outlines of the supported areas. onCentre(latlng): the map stopped moving
+// with its middle there. focus: {key, points}; the map flies to the points each time the key changes.
+// inset: {top, right, bottom, left} pixels covered by panels.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, selected, chosen, locked, onRouteHover, onRouteSelect,
-    adjustable, onPointHover, faded, basemap, labels, mapColours, area, focus, inset, overlay,
+    adjustable, onPointHover, faded, basemap, labels, mapColours, areas, onCentre, focus, inset, overlay,
 }) {
     const container = useRef(null);
     const map = useRef(null);
@@ -108,9 +109,18 @@ export default function HexMap({
     const lines = useRef({ group: null, drawn: new Set(), stops: [] });
     const placed = useRef(false);               // the map has a view (set by the first fit or the first focus)
     const latest = useRef({});
-    latest.current = { onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointHover, values, heat, inset, colors, labels, mapColours };
+    latest.current = { onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointHover, onCentre, values, heat, inset, colors, labels, mapColours, areas };
     const [view, setView] = useState(0);        // bumps when the map moves, so the overlay follows
     const [zooming, setZooming] = useState(false);
+
+    // The first view shows all the supported areas, once the map has a size and the areas are known (unless a route was
+    // focused first). Reads refs only, so the resize observer can keep the copy of the first render.
+    function showAreas() {
+        const m = map.current, all = latest.current.areas, i = latest.current.inset || {};
+        if (!m || placed.current || !all?.length || !container.current?.clientWidth) return;
+        m.fitBounds(all.flat(), { paddingTopLeft: [i.left ?? 0, i.top ?? 0], paddingBottomRight: [i.right ?? 0, i.bottom ?? 0] });
+        placed.current = true;
+    }
 
     useEffect(() => {
         // inertiaMaxSpeed: Leaflet works out the fling after a drag from the last pointer moves; when a busy frame
@@ -133,27 +143,32 @@ export default function HexMap({
         field.current = new HexField({ pane: 'hexes', onSettled: () => latest.current.onHeatSettled?.(), ...(latest.current.colors && { colorFor: latest.current.colors }) }).addTo(m);
         map.current = m;
         m.on('click', e => latest.current.onPick?.(e.latlng));
+        m.on('moveend', () => latest.current.onCentre?.(m.getCenter()));
         let frame = 0;
         const bump = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; setView(v => v + 1); }); };
         m.on('move zoom viewreset resize', bump);
         m.on('zoomanim', () => setZooming(true));
         m.on('zoomend', () => { setZooming(false); bump(); });
-        // Re-measure when the window changes, and show the whole supported area the first time the map has a size
-        // (unless a route was already focused)
+        // Re-measure when the window changes (the first time the map has a size, it may show the areas)
         const observer = new ResizeObserver(() => {
             m.invalidateSize();
-            if (!placed.current && area && container.current.clientWidth) {
-                const i = latest.current.inset || {};
-                m.fitBounds(area, { paddingTopLeft: [i.left ?? 0, i.top ?? 0], paddingBottomRight: [i.right ?? 0, i.bottom ?? 0] });
-                placed.current = true;
-                bump();
-            }
+            showAreas();
         });
         observer.observe(container.current);
-        if (area) L.rectangle(area, { color: '#ffffff', weight: 1.5, opacity: 0.7, dashArray: '6 8', fill: false, interactive: false }).addTo(m);
         return () => { cancelAnimationFrame(frame); observer.disconnect(); m.remove(); map.current = null; placed.current = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // A dashed outline around each supported area
+    useEffect(() => {
+        const m = map.current;
+        if (!m || !areas?.length) return undefined;
+        const outlines = L.layerGroup(areas.map(a => L.rectangle(a, {
+            color: '#ffffff', weight: 1.5, opacity: 0.7, dashArray: '6 8', fill: false, interactive: false,
+        }))).addTo(m);
+        showAreas();
+        return () => outlines.remove();
+    }, [areas]);  // eslint-disable-line react-hooks/exhaustive-deps
 
     // The basemap. The vector map is painted with the chosen colours before it is created (so it never flashes the
     // style's own colours); if its style cannot be loaded, the raster street map stands in.

@@ -2,7 +2,6 @@ import { readNdjson } from '@/lib/ndjson.mjs';
 
 // Browser requests stay on the frontend origin; Next.js authenticates to the private API.
 const BASE_API_URL = '/api';
-const REGION = 'city_ma_boston_big';
 
 async function request(path, body) {
     const response = await fetch(BASE_API_URL + path, body === undefined ? undefined : {
@@ -49,8 +48,8 @@ const DataService = {
         if (!answer) throw new Error('No answer came back. Please try again.');
         return answer;
     },
-    // Places matching what has been typed, inside the supported area
-    Geocode: async (q, signal) => (await (await post('/geocode', { q, region_id: REGION }, signal)).json()).places,
+    // Places matching what has been typed, inside the region
+    Geocode: async (q, regionId, signal) => (await (await post('/geocode', { q, region_id: regionId }, signal)).json()).places,
     // Score the places around two points before the ride is described. onEvent gets {type: 'progress', done, total}; an
     // `error` event rejects. Planning works without it, it just has to score then.
     Prescore: async (body, onEvent, signal) => {
@@ -73,8 +72,10 @@ const DataService = {
             onEvent(event);
         }
     },
-    Region: () => request(`/regions/${REGION}`),
-    Score: (text) => request('/score', { text, region_id: REGION }),
+    // The areas we cover: [{region_id, name, bbox: [west, south, east, north], timezone}]
+    Regions: async () => (await request('/regions')).regions,
+    Region: (regionId) => request(`/regions/${encodeURIComponent(regionId)}`),
+    Score: (text, regionId) => request('/score', { text, region_id: regionId }),
 };
 
 export default DataService;
