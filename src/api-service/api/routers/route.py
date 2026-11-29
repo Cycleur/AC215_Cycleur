@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 
-from api import model_client, road_graph, routing
+from api import model_client, regions, road_graph, routing
 from api.routing import RoutePlan, RoutePlanRequest, RouteRequest, RouteResponse
 from api.logging import record_fields
 
@@ -14,12 +14,14 @@ def _http_error(exc: Exception) -> HTTPException:
         return HTTPException(404, str(exc))
     if isinstance(exc, road_graph.NoRouteError):
         return HTTPException(422, str(exc))
+    if isinstance(exc, regions.RegionLoadError):
+        return HTTPException(503, str(exc))
     if isinstance(exc, model_client.ModelTimeoutError):
         return HTTPException(504, str(exc))
     return HTTPException(502, str(exc))
 
 
-_EXPECTED = (road_graph.UnknownGraphError, road_graph.NoRouteError, model_client.ModelServiceError)
+_EXPECTED = (road_graph.UnknownGraphError, road_graph.NoRouteError, regions.RegionLoadError, model_client.ModelServiceError)
 
 
 @router.post("/route/plan", response_model=RoutePlan)
@@ -43,7 +45,7 @@ def prescore(request: RoutePlanRequest):
     except _EXPECTED as exc:
         raise _http_error(exc) from exc
     record_fields(cell_count=len(prep.cells))
-    return StreamingResponse(routing.score_stream(graph, prep), media_type="application/x-ndjson",
+    return StreamingResponse(routing.score_stream(request, graph, prep), media_type="application/x-ndjson",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 

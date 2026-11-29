@@ -1,6 +1,12 @@
-import pytest
+import os
+from pathlib import Path
 
-from api import score_cache
+# Regions come from tests/data/regions (Boston's graph, scores and cells) instead of the bucket; set before api is imported
+os.environ.setdefault("REGIONS_ROOT", str(Path(__file__).parent / "data" / "regions"))
+
+import pytest  # noqa: E402
+
+from api import score_cache  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

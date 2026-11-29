@@ -1,13 +1,15 @@
 """
 The Model Service's "kitchen": at startup it gets the model and the cell index ready, then scores cells or images as they come in. main.py only takes requests and returns results.
 At startup (on import, once, about 10-20 s): read artifacts/config.json (run_id, names and order of the 15 scores), build the model and load the trained weights
-with the training network.py, then build the cell index from cells/*.parquet of each dataset in DATASETS (which aerial tile in the bucket belongs to each H3 cell).
+with the training network.py, then build the cell index (which aerial tile in the bucket belongs to each H3 cell) from cells/*.parquet
+of each dataset in DATASETS and from regions/*/cells.parquet (region-builder); regions added later are read when first asked for.
 The 3 files in artifacts/ (best_model.pt, config.json, network.py) are prepared by `python cli.py --prepare` in src/deployment and baked into the image at build time.
 """
 import io
 import json
 import os
 import time
+from threading import Lock
 
 import gcsfs
 import pandas as pd
@@ -42,16 +44,50 @@ FS = gcsfs.GCSFileSystem(token="google_default")
 
 
 # Step 3: cell index. Outputs one table: rows = H3 cells, columns = tile_path (path of the aerial tile in the bucket), tile_ok (can the image be used), tile_reason (why it can't)
+# It comes from the training datasets in DATASETS and from the regions made by region-builder, which can be added while
+# the service runs: a request with cells the index does not know makes it look for new regions (at most once a minute).
+REGION_CELLS = f"{BUCKET}/regions/*/cells.parquet"
+SEEN = {}                                                         # region cells file -> when it was last written
+
+
+def read_cells(files):
+    data = FS.cat(files)                                          # download these small files in parallel: {path: file bytes}
+    return pd.concat(pd.read_parquet(io.BytesIO(b), columns=["h3_index", "tile_path", "tile_ok", "tile_reason"]) for b in data.values())
+
+
+def best(cells):
+    # When the same cell is in two files, keep the image that can be used (the first one when both can)
+    return cells.sort_values("tile_ok", ascending=False, kind="stable").drop_duplicates("h3_index").set_index("h3_index")
+
+
+def region_files():
+    FS.invalidate_cache(f"{BUCKET}/regions")                     # list the bucket again, so new regions show up
+    return {path: info["updated"] for path, info in FS.glob(REGION_CELLS, detail=True).items()}
+
+
 def load_index():
     files = [f for d in DATASETS for f in FS.glob(f"{BUCKET}/datasets/{d}/cells/*.parquet")]   # one file per area
     assert files, f"no cells found in gs://{BUCKET}/datasets/{{{','.join(DATASETS)}}}/cells/"
-    data = FS.cat(files)                                          # download these small files in parallel: {path: file bytes}
-    cells = pd.concat(pd.read_parquet(io.BytesIO(b), columns=["h3_index", "tile_path", "tile_ok", "tile_reason"]) for b in data.values())
-    # When the same cell is in two datasets, keep the image that can be used
-    return cells.sort_values("tile_ok", ascending=False).drop_duplicates("h3_index").set_index("h3_index")
+    SEEN.update(region_files())
+    return best(read_cells(files + list(SEEN)))
 
 
 INDEX = load_index()
+_look = {"lock": Lock(), "at": time.monotonic()}
+
+
+def add_new_regions():
+    # Put the cells of regions written since the last look in front of the index
+    global INDEX
+    with _look["lock"]:
+        if time.monotonic() - _look["at"] < 60:
+            return
+        _look["at"] = time.monotonic()
+        files = region_files()
+        new = [path for path, updated in files.items() if SEEN.get(path) != updated]
+        if new:
+            INDEX = best(pd.concat([read_cells(new), INDEX.reset_index()]))
+            SEEN.update(files)
 print(json.dumps({"severity": "INFO", "message": "Model ready", "service": "model-service", "event": "model_ready",
                   "request_id": None, "trace_id": None, "model_run_id": RUN_ID, "training_id": TRAINING_ID,
                   "target_count": len(TARGETS), "cell_count": len(INDEX), "device": DEVICE}), flush=True)
@@ -75,11 +111,14 @@ def score_images(images, timings=None):
 
 
 # A batch of H3 cells, one result per cell, same order as the request: {"h3_index", "status", "scores"}
-# status: ok = scored; not_downloaded = not among the cells of DATASETS;
+# status: ok = scored; not_downloaded = not among the cells of DATASETS or of any region;
 #         no_naip_coverage / mostly_black = the collector decided this cell's aerial tile can't be used (no NAIP / mostly black), not scored, scores is null
 def score_cells(h3_indices, timings=None):
     timings = {} if timings is None else timings
     found = INDEX.reindex(h3_indices)                             # look up the index in request order; cells not found get an empty row
+    if found.tile_ok.isna().any():                                # cells it never heard of: maybe a region added since the start
+        add_new_regions()
+        found = INDEX.reindex(h3_indices)
     usable = found.tile_ok.eq(True).to_numpy()                    # has an image, and the image can be used
     status = found.tile_reason.fillna("not_downloaded").where(~usable, "ok")
     paths = [f"{BUCKET}/{p}" for p in found.tile_path[usable]]

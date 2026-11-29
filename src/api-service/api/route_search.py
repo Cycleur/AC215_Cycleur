@@ -83,13 +83,17 @@ class SearchResult:
     improved: bool = False            # at least one option fits the preference better than the shortest route
 
 
-def detour_limit(base_length: float) -> float:
-    """The largest extra length, as a fraction of the shortest route: MAX_DETOUR, but at most MAX_EXTRA_M metres."""
-    return min(MAX_DETOUR, MAX_EXTRA_M / base_length) if base_length > 0 else MAX_DETOUR
+def detour_limit(base_length: float, max_detour: float | None = None, max_extra_m: float | None = None) -> float:
+    """The largest extra length, as a fraction of the shortest route: max_detour, but at most max_extra_m metres
+    (defaults MAX_DETOUR and MAX_EXTRA_M; the rider can choose others in the app)."""
+    fraction = MAX_DETOUR if max_detour is None else max_detour
+    metres = MAX_EXTRA_M if max_extra_m is None else max_extra_m
+    return min(fraction, metres / base_length) if base_length > 0 else fraction
 
 
-def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], max_detour: float | None = None) -> Prepared:
-    """start, end: (lon, lat). max_detour: default detour_limit of the shortest route."""
+def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], max_detour: float | None = None,
+            max_extra_m: float | None = None) -> Prepared:
+    """start, end: (lon, lat). max_detour, max_extra_m: the two caps of detour_limit (the smaller one wins)."""
     s, s_m = graph.snap(*start)
     t, t_m = graph.snap(*end)
     if max(s_m, t_m) > MAX_SNAP_M:
@@ -98,8 +102,7 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
     if base is None:
         raise NoRouteError("Start and end are not connected on the road graph")
     base_length = float(graph.length[base[1]].sum())
-    if max_detour is None:
-        max_detour = detour_limit(base_length)
+    max_detour = detour_limit(base_length, max_detour, max_extra_m)
     ellipse = road_graph.ellipse_mask(graph, road_graph.distances(graph, s), road_graph.distances(graph, t), base_length, max_detour)
     allowed = np.flatnonzero(ellipse)
     cells = _nearest_first(graph, graph.edge_cells(allowed), graph.route_coords(*base))

@@ -24,7 +24,6 @@ services:
       # usage: LLM_PROVIDER=mock docker compose up, or put it in .env (see .env.example)
       # Real data and private Model Service connection for Phase 3.
       GREENPATH_BUCKET: ${GREENPATH_BUCKET:-ac215-notebook}
-      GREENPATH_DATASET: ${GREENPATH_DATASET:-1026_Full_data}
       MODEL_SERVICE_URL: ${MODEL_SERVICE_URL:-http://host.docker.internal:8080}
       MODEL_MAX_CONCURRENCY: ${MODEL_MAX_CONCURRENCY:-10}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}

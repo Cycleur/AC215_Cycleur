@@ -1,23 +1,20 @@
 """Road graph for route planning: loading, nearest-node lookup, shortest paths and the detour ellipse.
 
-The graph is built offline by src/routing-graph/build_graph.py and shipped as Parquet files per region.
+The graph is built offline by src/region-builder (with src/routing-graph) and read from the region's graph/ folder.
 It is undirected; every edge knows which H3 cells (resolution 10) it passes through. Street attributes (speed limit,
 lighting, traffic lights, one-way, turn restrictions) are only reported about a route (conditions()), not used to find it.
 """
 import math
-import os
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
-import pyarrow.parquet as pq
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
-GRAPH_ROOT = Path(os.getenv("ROUTE_GRAPH_DIR", Path(__file__).resolve().parents[1] / "data" / "graphs"))
+from api import regions
 
 
 SAME_JUNCTION_M = 40     # signal nodes closer than this along a route belong to one junction
@@ -127,17 +124,10 @@ class Graph:
         }
 
 
-def _read(path: Path) -> dict:
-    return pq.read_table(path).to_pydict()
-
-
 ATTRIBUTES = ("way_id", "maxspeed_mph", "lit", "surface", "bike", "oneway")
 
 
-def from_dir(folder: Path) -> Graph:
-    nodes, edges = _read(folder / "nodes.parquet"), _read(folder / "edges.parquet")
-    turns = folder / "restrictions.parquet"
-    rules = _read(turns) if turns.is_file() else None
+def from_tables(nodes: dict, edges: dict, rules: dict | None) -> Graph:
     return Graph(np.array(nodes["lon"], float), np.array(nodes["lat"], float),
                  np.array(edges["u"], np.int64), np.array(edges["v"], np.int64), np.array(edges["length_m"], float),
                  [list(c) for c in edges["cells"]], [list(c) for c in edges["coords"]],
@@ -151,15 +141,16 @@ _lock = threading.Lock()
 
 @lru_cache(maxsize=4)
 def _load(region_id: str) -> Graph:
-    return from_dir(GRAPH_ROOT / region_id)
+    read = lambda name: regions.table(region_id, f"graph/{name}.parquet")
+    return from_tables(read("nodes"), read("edges"), read("restrictions"))
 
 
 def load(region_id: str) -> Graph:
-    folder = GRAPH_ROOT / region_id
-    if "/" in region_id or "\\" in region_id or region_id.startswith(".") or not (folder / "edges.parquet").is_file():
-        raise UnknownGraphError(f"No road graph for region: {region_id}")
-    with _lock:  # concurrent first requests must not build the same graph twice
-        return _load(region_id)
+    try:
+        with _lock:  # concurrent first requests must not build the same graph twice
+            return _load(region_id)
+    except regions.UnknownRegionError as exc:
+        raise UnknownGraphError(f"No road graph for region: {region_id}") from exc
 
 
 # ---------- Shortest paths (scipy) ----------

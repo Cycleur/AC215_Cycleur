@@ -62,23 +62,23 @@ Browser ──► Next.js (frontend) ──► API service ──┬──► Mo
   tap start/end        proxy adds an ID token    │
   describe the ride                              ├──► Gemini (Vertex AI): text → preference weights
   ◄── progress events, routes ◄──────────────────┘
-                                                 └──► road graph + area baseline (files in the image)
+                                                 └──► road graph + area scores (gs://<bucket>/regions/<region>/)
 ```
 
 | Component | Where | Role |
 |---|---|---|
-| Road graph | `src/api-service/data/graphs/<region>/{nodes,edges}.parquet` | Roads as nodes and edges; each edge knows the H3 cells it passes through |
-| Area baseline | `src/api-service/data/baselines/<region>.parquet` | Predicted scores of the cells of the region, used as the yardstick for "good" and "poor" |
+| Road graph | `regions/<region>/graph/{nodes,edges,restrictions}.parquet` in the bucket | Roads as nodes and edges; each edge knows the H3 cells it passes through |
+| Area scores | `regions/<region>/scores/<model_run_id>.parquet` in the bucket | Every cell scored in advance: used directly (precomputed mode) and as the yardstick for "good" and "poor" |
+| `regions.py` | `src/api-service/api/` | Reading a region's files (on first use, then kept in memory), the list of regions, the area baseline |
 | `road_graph.py` | `src/api-service/api/` | Loading the graph, snapping points, shortest paths, the detour ellipse |
 | `route_search.py` | `src/api-service/api/` | Preference to mismatch, road costs, candidate routes, choosing and naming the options |
-| `baseline.py` | `src/api-service/api/` | Loading the baseline |
 | `routing.py` | `src/api-service/api/` | Request and response models, orchestration of Gemini, the Model Service and the search, event stream |
 | `routers/route.py` | `src/api-service/api/` | HTTP endpoints |
-| `src/routing-graph/` | offline tool | Builds the road graph for an area |
+| `src/region-builder/` | offline tool | Builds a region: road graph (with `src/routing-graph`), aerial tiles, scores |
 | Frontend | `src/frontend/src/` | Map, route cards, explanation panel, proxy routes `/api/route/plan` and `/api/route/stream` |
 
-The graph and the baseline are plain files inside the API image: nothing is downloaded at run time, and no separate service
-is needed.
+Every region is a folder made by `src/region-builder`; the API reads it the first time the region is used and keeps it in
+memory, so a new region needs no new image. `GET /regions` lists them for the map.
 
 ---
 
@@ -110,6 +110,8 @@ FastAPI also publishes the schemas at `/docs` (OpenAPI).
 | `origin`, `destination` | Latitude −90…90, longitude −180…180 |
 | `text` | Up to 2,000 characters. Optional for `/route` and `/route/stream`: without text only the shortest route is returned, and neither Gemini nor the Model Service is called. Not used by `/route/plan` |
 | `region_id` | Default `city_ma_boston_big`. Selects the road graph and baseline |
+| `score_source` | `precomputed` (default) or `live`, see [7.2](#72-precomputed-and-live-scores) |
+| `max_detour`, `max_extra_m` | How much longer than the shortest route the options may be: a share of it (0–1, default 0.5) and metres (up to 5,000, default 2,000); the smaller one wins. The app's settings offer +50/75/100 % and +2/3/5 km. A wider limit searches and scores more cells. Send the same values to `/route/plan`, `/route/prescore` and `/route/stream`, since they decide the cells |
 
 ### 3.3 Response of `/route` (and the `result` event)
 
@@ -256,7 +258,7 @@ Shape of a `/route` response (abridged):
 ### 4.4 Understanding the ride
 
 - Gemini (Vertex AI) reads the text and returns **preference weights** over the 15 dimensions, each in −1…1, with a short
-  reason, plus a list of `must_have` dimensions. The prompt (`api/prompts.py`) gives it the meaning of each dimension and
+  reason, plus a list of `must_have` dimensions. The prompt (`api/preference_parser.py`) gives it the meaning of each dimension and
   how strongly to weigh wishes: about 1.0 for a clear wish, about 0.6 for a softened one ("a bit", "if possible"), about 0.3
   for a passing mention or an association.
 - The answer is validated (names, range, no duplicates). A rejected answer is retried with the error message, up to 3 attempts.
@@ -419,39 +421,33 @@ without buffering.
 
 ## 7. Data and configuration
 
-### 7.1 Road graph
+### 7.1 Regions
 
-`src/api-service/data/graphs/<region_id>/` holds two Parquet files, built once per area by `src/routing-graph/build_graph.py`:
+A region is a folder `gs://<bucket>/regions/<region_id>/` made by `src/region-builder` (see its README):
 
-| File | Columns |
+| File | Contents |
 |---|---|
-| `nodes.parquet` | `node` (0…N−1), `lon`, `lat` |
-| `edges.parquet` | `u`, `v` (node numbers), `length_m`, `highway` (OSM road type), `cells` (H3 ids in travel order), `coords` (flat `lon, lat, lon, lat, …`) |
+| `region.json` | `bbox` [west, south, east, north], `name`, `timezone` (used by the advisor), counts |
+| `cells.parquet` | one row per H3 cell: its aerial tile (`tile_path`, `tile_ok`) |
+| `graph/nodes.parquet` | `node` (0…N−1), `lon`, `lat`, `signal` |
+| `graph/edges.parquet` | `u`, `v` (node numbers), `length_m`, `highway`, `cells` (H3 ids in travel order), `coords` (flat `lon, lat, …`), OSM attributes |
+| `graph/restrictions.parquet` | turn restrictions |
+| `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores of every cell with a usable tile |
 
-```bash
-cd src/routing-graph
-python build_graph.py --city city_ma_boston_big --pbf massachusetts-240101.osm.pbf
-```
+The model is the one named in `data/baselines/manifest.json`, which `src/deployment` checks against the live Model Service.
+The Boston graph loads in about 0.2 s and takes about 100 MB of memory.
 
-`--city` is an area name from `src/data-collector/configs/1026_Full_data.yaml` (its bounding box, plus a margin of 0.004°, selects
-the network); `--pbf` is an OpenStreetMap extract that covers it. Details: `src/routing-graph/README.md`. The Boston graph is
-committed (3.6 MB).
+### 7.2 Precomputed and live scores
 
-The graph is loaded the first time a region is requested (about 2 s for Boston) and kept in memory (about 220 MB).
-
-### 7.2 Area baseline
-
-`src/api-service/data/baselines/<region_id>.parquet`: one row per cell with `h3_index` and the 15 dimension scores, from the final
-model's predictions over the cells of the region (Boston: 2,009 cells). It defines "good" and "poor" for the area ([4.5](#45-from-scores-to-mismatch-and-match)).
-Without a baseline file the search still works, with values relative to the cells of each request, and colours are sent once at
-the end instead of per batch.
+`score_source` in the request (`precomputed` by default): precomputed reads the region's scores (instant) and sends only the
+cells without one to the Model Service; `live` sends every cell. The same scores are the area baseline that defines "good" and
+"poor" ([4.5](#45-from-scores-to-mismatch-and-match)). Without them the search still works, with values relative to the cells of
+each request, and colours are sent once at the end instead of per batch.
 
 ### 7.3 Adding another area
 
-1. The area must have downloaded aerial imagery and be covered by the Model Service (it only scores cells it has imagery for).
-2. Build the road graph for it and put the output in `data/graphs/<region_id>/`.
-3. Save the predicted scores of the region's cells as `data/baselines/<region_id>.parquet`.
-4. Update the supported-area outline in `src/frontend/src/app/page.jsx` (`AREA`) and the default `region_id` where needed.
+Run `src/region-builder` for its box (`python cli.py all --region <name> --bbox W S E N`). The map, the API and the Model
+Service pick it up by themselves; a rebuilt region is read again after the API restarts.
 
 ### 7.4 Environment variables
 
@@ -461,7 +457,8 @@ the end instead of per batch.
 | `MODEL_MAX_CONCURRENCY` | API | Concurrent batch requests to the Model Service, 1–30 (default 3; the deployment tool passes its own value) |
 | `GCP_PROJECT`, `GEMINI_MODEL`, `GEMINI_LOCATION` | API | Vertex AI project, model and location for Gemini (`gemini-3.1-flash-lite`, `global`); authentication is your Google login, no API key |
 | `LLM_PROVIDER` | API | `gemini` (default) or `mock` (offline keyword substitute for tests and demos) |
-| `ROUTE_GRAPH_DIR`, `ROUTE_BASELINE_DIR` | API | Alternative folders for the graph and baseline files |
+| `GREENPATH_BUCKET` | API | The bucket with the regions (`regions/<region_id>/`) |
+| `REGIONS_ROOT` | API | A local folder with the same layout instead of the bucket (tests use `tests/data/regions`) |
 | `API_SERVICE_URL` | frontend | Where the Next.js proxy forwards to (default `http://localhost:9000`) |
 
 ### 7.5 Tunable constants (`api/route_search.py`)

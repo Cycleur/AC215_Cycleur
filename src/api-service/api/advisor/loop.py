@@ -1,7 +1,7 @@
 """The agent loop: ask the model, run the tools it asks for, give it the results, repeat until it answers.
 
 The application is in charge: a fixed number of rounds, one time budget for the whole turn, a time limit per tool, and
-every event the page sees is written here (docs/advisor/02-events.md)."""
+every event the page sees is written here."""
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout

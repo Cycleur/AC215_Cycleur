@@ -1,11 +1,11 @@
 """Convert preferences and model predictions into an ordered heatmap response."""
 import time
 
-from api import agent, model_client, score_math, tiles
-from api.schemas import CellValue, ScoreResponse
+from api import model_client, preference_parser, regions, score_math
+from api.schemas import CellValue, ScoreResponse, Tile
 
 
-def run_score(text: str, region_id: str, get_preference=agent.get_preference) -> ScoreResponse:
+def run_score(text: str, region_id: str, get_preference=preference_parser.get_preference) -> ScoreResponse:
     timings = {}
     last = time.perf_counter()
 
@@ -19,7 +19,7 @@ def run_score(text: str, region_id: str, get_preference=agent.get_preference) ->
     result = get_preference(text)
     weights = result.preference.as_vector()
     lap("agent")
-    tile_list = tiles.get_tiles(region_id)
+    tile_list = [Tile(h3_index=cell) for cell in regions.cells(region_id)]
     lap("tiles")
     predictions = model_client.predict(tile_list)
     lap("model")

@@ -1,5 +1,5 @@
 """Ride advice: exactly three recommendations (weather, sunset, elevation). The numbers come from the tools, the model only
-words them, and every number it writes is checked against the facts it was given (docs/advisor/02-events.md)."""
+words them, and every number it writes is checked against the facts it was given."""
 import json
 import re
 

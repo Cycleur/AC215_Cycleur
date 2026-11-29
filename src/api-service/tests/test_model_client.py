@@ -8,8 +8,7 @@ import pytest
 from google.auth.exceptions import DefaultCredentialsError
 
 from api import model_client
-from api.dimensions import DIMENSION_NAMES
-from api.schemas import Tile
+from api.schemas import DIMENSION_NAMES, Tile
 from api.logging import request_context
 
 

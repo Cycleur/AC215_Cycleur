@@ -1,4 +1,4 @@
-"""Request body of POST /advisor/chat (docs/advisor/01-request.md). Unknown fields are rejected on purpose: the page must
+"""Request body of POST /advisor/chat. Unknown fields are rejected on purpose: the page must
 not send geometry of other routes, cells or per-cell values."""
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError

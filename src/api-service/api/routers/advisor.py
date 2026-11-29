@@ -1,4 +1,4 @@
-"""POST /advisor/chat: the ride advisor, answered as newline-delimited JSON events (docs/advisor/02-events.md)."""
+"""POST /advisor/chat: the ride advisor, answered as newline-delimited JSON events (written by advisor/loop.py)."""
 import json
 import queue
 import threading

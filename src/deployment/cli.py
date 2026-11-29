@@ -113,7 +113,6 @@ def env_for(service, client, model_concurrency):
         sys.exit(f"API would send up to {budget} model calls at once but model-service takes only {capacity} "
                  f"(instances x requests per instance). Deploy the model first or lower --model-concurrency.")
     return {"GCP_PROJECT": GCP_PROJECT, "GREENPATH_BUCKET": BUCKET,
-            "GREENPATH_DATASET": os.getenv("GREENPATH_DATASET", "1026_Full_data"),
             "MODEL_SERVICE_URL": model.uri, "MODEL_MAX_CONCURRENCY": str(model_concurrency),
             "RAG_SERVICE_URL": client.get_service(name=f"{PARENT}/services/greenpath-rag-service").uri,
             "LLM_PROVIDER": "gemini", "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),

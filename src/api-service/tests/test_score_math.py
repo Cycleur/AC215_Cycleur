@@ -4,8 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from api import score_math
-from api.dimensions import DIMENSION_NAMES
-from api.schemas import TileScore
+from api.schemas import DIMENSION_NAMES, TileScore
 
 
 # Build a small area of N cells: set scores for a few dimensions, all other dimensions get 0.5 (scores range 0-1)

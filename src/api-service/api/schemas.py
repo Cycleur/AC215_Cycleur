@@ -1,9 +1,16 @@
-"""Shared contracts for preferences, model predictions, and browser responses."""
+"""Shared contracts: the 15 scenery dimensions, preferences, model predictions, and browser responses."""
+import json
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from api.dimensions import DIMENSION_NAMES, SCORE_MAX, SCORE_MIN
+# The online dimension contract (dimensions.json), used by Gemini, validation, and scoring
+_SPEC = json.loads(Path(__file__).with_name("dimensions.json").read_text(encoding="utf-8"))
+SCHEMA_VERSION = _SPEC["schema_version"]
+SCORE_MIN, SCORE_MAX = _SPEC["score_range"]
+DIMENSIONS = {name: spec["description"] for name, spec in _SPEC["dimensions"].items()}
+DIMENSION_NAMES = list(DIMENSIONS)
 
 DimensionName = Literal[tuple(DIMENSION_NAMES)]
 PredictionStatus = Literal["ok", "not_downloaded", "no_naip_coverage", "mostly_black"]
@@ -75,11 +82,8 @@ class ScoreStats(BaseModel):
     sigma: dict[str, float]
 
 
-class PreferenceRequest(BaseModel):
+class ScoreRequest(BaseModel):
     text: str = Field(min_length=1, examples=["A shady ride by the water"])
-
-
-class ScoreRequest(PreferenceRequest):
     region_id: str = "city_ma_boston_big"
 
 

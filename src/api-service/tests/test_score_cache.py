@@ -4,8 +4,7 @@ import threading
 import pytest
 
 from api import model_client, score_cache
-from api.dimensions import DIMENSION_NAMES
-from api.schemas import TileScore
+from api.schemas import DIMENSION_NAMES, TileScore
 
 
 def row(cell, value=0.5):

@@ -98,12 +98,16 @@ def _request(cells: list[str], cached: list[TileScore], report) -> None:
         _release(cells)
 
 
-def predict(cell_ids: list[str], on_batch=None) -> list[TileScore]:
+def predict(cell_ids: list[str], on_batch=None, ready=()) -> list[TileScore]:
     """Predictions for the cells, in the same order. on_batch(rows), called from this thread, reports them as they become
-    available: the cached ones first, then each batch of the Model Service."""
+    available: `ready` first (rows known in advance: a region's precomputed scores), then the cached ones, then each
+    batch of the Model Service."""
     report = on_batch or (lambda rows: None)
     cells = list(dict.fromkeys(cell_ids))
-    got: dict[str, TileScore] = {}
+    got: dict[str, TileScore] = {row.h3_index: row for row in ready}
+    record_fields(cells_precomputed=len(got))
+    if got:
+        report(list(got.values()))
 
     def take(rows):
         got.update((row.h3_index, row) for row in rows)

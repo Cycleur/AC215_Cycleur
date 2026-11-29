@@ -1,8 +1,7 @@
 """Standardize scenery scores, apply preference weights, and exclude unavailable cells."""
 import numpy as np
 
-from api.dimensions import DIMENSION_NAMES
-from api.schemas import ScoreStats, TileScore
+from api.schemas import DIMENSION_NAMES, ScoreStats, TileScore
 
 # Until per-dimension model RMSE is available, use 0.05 as the standard-deviation floor.
 PLACEHOLDER_RMSE = 0.05

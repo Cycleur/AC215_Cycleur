@@ -16,9 +16,8 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
-from api import agent, baseline, model_client, road_graph, route_search, score_cache
-from api.dimensions import DIMENSION_NAMES
-from api.schemas import DimensionWeight
+from api import model_client, preference_parser, regions, road_graph, route_search, score_cache
+from api.schemas import DIMENSION_NAMES, DimensionWeight
 from api.logging import record_fields
 
 RouteKind = Literal["shortest", "efficient", "balanced", "preferred"]
@@ -33,6 +32,12 @@ class RoutePlanRequest(BaseModel):
     origin: Coordinate
     destination: Coordinate
     region_id: str = "city_ma_boston_big"
+    # precomputed: the region's scores computed in advance (instant); live: the Model Service scores the cells now
+    score_source: Literal["precomputed", "live"] = "precomputed"
+    # How much longer than the shortest route the options may be: a share of it and metres, the smaller one wins
+    # (default route_search.MAX_DETOUR and MAX_EXTRA_M). Larger values search, and score, a larger area.
+    max_detour: float | None = Field(default=None, gt=0, le=1)
+    max_extra_m: float | None = Field(default=None, gt=0, le=5000)
 
 
 class RouteRequest(RoutePlanRequest):
@@ -112,6 +117,11 @@ def _scores_matrix(predictions) -> np.ndarray:
     return np.array(rows, dtype=float).reshape(-1, len(DIMENSION_NAMES))
 
 
+def _precomputed(request: RoutePlanRequest, cells) -> list:
+    """The region's scores computed in advance for these cells; none when the rider asked for live scores."""
+    return regions.precomputed(request.region_id, cells) if request.score_source == "precomputed" else []
+
+
 def _vector(preference) -> np.ndarray:
     return np.array(list(preference.as_vector().values())) if preference else np.zeros(len(DIMENSION_NAMES))
 
@@ -120,7 +130,8 @@ def prepare(request: RoutePlanRequest):
     """Load the graph and compute the shortest route and the detour ellipse; raises UnknownGraphError / NoRouteError."""
     started = time.perf_counter()
     graph = road_graph.load(request.region_id)
-    prep = route_search.prepare(graph, (request.origin.lon, request.origin.lat), (request.destination.lon, request.destination.lat))
+    prep = route_search.prepare(graph, (request.origin.lon, request.origin.lat), (request.destination.lon, request.destination.lat),
+                                request.max_detour, request.max_extra_m)
     prep.prepare_ms = round((time.perf_counter() - started) * 1000, 1)
     return graph, prep
 
@@ -148,7 +159,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         timings[name] = round((now - last) * 1000, 1)
         last = now
 
-    reference = baseline.load(request.region_id)
+    reference = regions.baseline(request.region_id)
     text = request.text.strip()
     scores: dict[str, np.ndarray] = {}      # raw scores of every cell asked for so far (NaN row = no prediction)
     parsing, streamed = None, False
@@ -176,12 +187,12 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
                                               for row, m in zip(rows, mismatch)]})
             streamed = True
 
-        rows = score_cache.predict(new, on_batch)
+        rows = score_cache.predict(new, on_batch, _precomputed(request, new))
         for row, vector in zip(rows, _scores_matrix(rows)):      # the same rows again, in case the client does not report batches
             scores[row.h3_index] = vector
 
     def parse():
-        result = agent.get_preference(text)
+        result = preference_parser.get_preference(text)
         preference = result.preference
         emit({"type": "preference", "weights": [w.model_dump() for w in preference.weights if w.weight != 0],
               "must_have": list(preference.must_have), "intensity": round(route_search.split_preference(_vector(preference))[1], 3),
@@ -280,7 +291,7 @@ def stream(request: RouteRequest, graph, prep):
         yield json.dumps(event, separators=(",", ":")) + "\n"
 
 
-def score_stream(graph, prep):
+def score_stream(request: RoutePlanRequest, graph, prep):
     """Score the cells of a pair of points before the rider has described the ride, so planning finds them ready.
 
     Events: start {cells_total}, progress {done, total} per finished batch, then done {cells_total} or error {status, detail}.
@@ -296,7 +307,7 @@ def score_stream(graph, prep):
             events.put({"type": "progress", "done": done[0], "total": len(cells)})
 
         try:
-            score_cache.predict(cells, on_batch)
+            score_cache.predict(cells, on_batch, _precomputed(request, cells))
             events.put({"type": "done", "cells_total": len(cells)})
         except Exception as exc:
             record_fields(error_type=type(exc).__name__, stream_status_code=error_status(exc))

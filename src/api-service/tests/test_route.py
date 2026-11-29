@@ -6,9 +6,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from api import agent, baseline, model_client, road_graph, route_search
-from api.dimensions import DIMENSION_NAMES
-from api.schemas import AgentResult, DimensionWeight, Preference, TileScore
+from api import model_client, preference_parser, regions, road_graph, route_search
+from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore
 from api.service import app
 from tests.test_route_search import FAN_CELLS, FAN_D, FAN_S, fan_canopy, fan_graph
 
@@ -37,8 +36,9 @@ def toy(monkeypatch):
         return rows
 
     monkeypatch.setattr(road_graph, "load", lambda region_id: fan_graph())
-    monkeypatch.setattr(baseline, "load", lambda region_id: None)
-    monkeypatch.setattr(agent, "get_preference", lambda text: preference())
+    monkeypatch.setattr(regions, "baseline", lambda region_id: None)
+    monkeypatch.setattr(regions, "precomputed", lambda region_id, cells: [])    # the toy area has no scores computed in advance
+    monkeypatch.setattr(preference_parser, "get_preference", lambda text: preference())
     monkeypatch.setattr(model_client, "predict", predict)
     return sent
 
@@ -123,14 +123,14 @@ def test_prescoring_reports_a_model_failure_and_planning_can_try_again(toy, monk
 
 def test_intensity_changes_the_recommendation_not_the_routes(toy, monkeypatch):
     strong = client.post("/route", json=BODY).json()
-    monkeypatch.setattr(agent, "get_preference", lambda text: preference(0.3))
+    monkeypatch.setattr(preference_parser, "get_preference", lambda text: preference(0.3))
     weak = client.post("/route", json=BODY).json()
     assert weak["intensity"] == 0.3 and [r["geometry"] for r in weak["routes"]] == [r["geometry"] for r in strong["routes"]]
     assert (weak["recommended"], strong["recommended"]) == ("efficient", "preferred")
 
 
 def test_without_text_nothing_is_parsed_or_predicted(toy, monkeypatch):
-    monkeypatch.setattr(agent, "get_preference", lambda text: pytest.fail("Gemini must not be called"))
+    monkeypatch.setattr(preference_parser, "get_preference", lambda text: pytest.fail("Gemini must not be called"))
     monkeypatch.setattr(model_client, "predict", lambda tiles, on_batch=None: pytest.fail("the model must not be called"))
     data = client.post("/route", json={**BODY, "text": "  "}).json()
     assert [r["kind"] for r in data["routes"]] == ["shortest"] and data["recommended"] == "shortest" and data["weights"] == []
@@ -162,14 +162,15 @@ def test_unknown_region_is_404():
 
 
 def test_boston_graph_plans_a_real_route(monkeypatch):
-    """Smoke test with the graph shipped in data/graphs: Cambridge Common to Boston Common with synthetic scores."""
+    """Smoke test with the real Boston graph (tests/data/regions): Cambridge Common to Boston Common with synthetic scores."""
     def predict(tiles, on_batch=None):
         rng = random.Random(0)
         return [TileScore(h3_index=t.h3_index, scores={name: rng.random() for name in DIMENSION_NAMES}) for t in tiles]
 
-    monkeypatch.setattr(agent, "get_preference", lambda text: preference())
+    monkeypatch.setattr(preference_parser, "get_preference", lambda text: preference())
     monkeypatch.setattr(model_client, "predict", predict)
-    body = {"origin": {"lon": -71.1190, "lat": 42.3736}, "destination": {"lon": -71.0655, "lat": 42.3550}, "text": "shade"}
+    body = {"origin": {"lon": -71.1190, "lat": 42.3736}, "destination": {"lon": -71.0655, "lat": 42.3550}, "text": "shade",
+            "score_source": "live"}                     # the synthetic scores, not Boston's precomputed ones
     response = client.post("/route", json=body)
     assert response.status_code == 200
     data = response.json()
@@ -190,11 +191,21 @@ def test_plan_returns_the_shortest_route_and_the_cells_to_predict(toy):
     assert client.post("/route/plan", json={"origin": {"lon": 0, "lat": 0}, "destination": BODY["destination"]}).status_code == 422
 
 
+def test_the_rider_can_allow_longer_routes(toy):
+    points = {k: BODY[k] for k in ("origin", "destination")}
+    wide = client.post("/route/plan", json=points | {"max_detour": 1.0}).json()               # up to 16 long: every route of the fan
+    assert sorted(wide["cells"]) == sorted(FAN_CELLS)
+    capped = client.post("/route/plan", json=points | {"max_detour": 1.0, "max_extra_m": 4}).json()   # 4 m more at most: up to 12
+    assert sorted(capped["cells"]) == sorted(FAN_CELLS[:6])
+    assert client.post("/route/plan", json=points | {"max_detour": 2.0}).status_code == 422
+    assert client.post("/route/plan", json=points | {"max_extra_m": 50000}).status_code == 422
+
+
 def test_stream_colours_cells_batch_by_batch_then_sends_the_result(toy, monkeypatch):
     allow(monkeypatch, 0.75)
     reference = np.full((20, len(DIMENSION_NAMES)), 0.5)
     reference[:, DIMENSION_NAMES.index("tree_canopy")] = np.linspace(0.0, 1.0, 20)
-    monkeypatch.setattr(baseline, "load", lambda region_id: reference)
+    monkeypatch.setattr(regions, "baseline", lambda region_id: reference)
     events = stream_events(BODY)
     types = [e["type"] for e in events]
     assert types[0] == "start" and events[0]["cells_total"] == 8 and types[-1] == "result"
@@ -254,3 +265,16 @@ def test_candidates_show_the_length_match_tradeoff(toy, monkeypatch):
     assert {c["kind"] for c in candidates} >= set(KINDS)                                 # every offered route is listed
     best = next(c for c in candidates if c["kind"] == "preferred")
     assert best["match"] == next(r for r in data["routes"] if r["kind"] == "preferred")["match"]
+
+
+def test_precomputed_scores_are_used_unless_live_is_asked(toy, monkeypatch):
+    """Cells with a precomputed score are not sent to the Model Service; score_source=live sends them all."""
+    known = set(FAN_CELLS[:3])
+    monkeypatch.setattr(regions, "precomputed", lambda region_id, cells: [
+        TileScore(h3_index=c, scores={**dict.fromkeys(DIMENSION_NAMES, 0.5), "tree_canopy": fan_canopy(c)}) for c in cells if c in known])
+    assert client.post("/route", json=BODY).status_code == 200
+    asked = {c for batch in toy for c in batch}
+    assert asked and not asked & known
+    toy.clear()
+    assert client.post("/route", json={**BODY, "score_source": "live"}).status_code == 200
+    assert known <= {c for batch in toy for c in batch}

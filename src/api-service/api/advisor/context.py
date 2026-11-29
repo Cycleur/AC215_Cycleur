@@ -4,12 +4,11 @@ from zoneinfo import ZoneInfo
 
 from google.genai import types
 
+from api import regions
 from api.advisor.schemas import ChatRequest
 
 # The page's names for the route kinds (components/palette.js), so the rider and the advisor mean the same thing
 LABELS = {"shortest": "Shortest", "efficient": "Efficient", "balanced": "Balanced", "preferred": "Best match"}
-REGION_TZ = {"city_ma_boston_big": "America/New_York"}
-REGION_NAME = {"city_ma_boston_big": "Boston, Massachusetts"}
 
 SYSTEM = """You are Cycleur's ride advisor. The rider has already chosen a cycling route and asks you about it or about cycling.
 
@@ -78,9 +77,17 @@ def _short(conditions) -> str:
             f"{conditions.against_one_way_m} m against one-way streets")
 
 
+def region(region_id: str) -> dict:
+    """The region's name and time zone from its region.json; nothing when it cannot be read."""
+    try:
+        return regions.info(region_id)
+    except (regions.UnknownRegionError, regions.RegionLoadError):
+        return {}
+
+
 def local_time(request: ChatRequest):
     """The rider's clock, shown in the time zone of the route (the rider may be planning from elsewhere)."""
-    return request.client.now.astimezone(ZoneInfo(REGION_TZ.get(request.route.region_id, request.client.tz)))
+    return request.client.now.astimezone(ZoneInfo(region(request.route.region_id).get("timezone") or request.client.tz))
 
 
 def route_card(request: ChatRequest) -> str:
@@ -88,7 +95,7 @@ def route_card(request: ChatRequest) -> str:
     chosen = route.selected_summary
     when = local_time(request)
     lines = [
-        f"Area: {REGION_NAME.get(route.region_id, route.region_id)}. Local time there: {when:%A %Y-%m-%d %H:%M}.",
+        f"Area: {region(route.region_id).get('name') or route.region_id}. Local time there: {when:%A %Y-%m-%d %H:%M}.",
         f"The rider {'locked' if route.state == 'locked' else 'chose'} the {LABELS[chosen.kind]} route: "
         f"{chosen.distance_m / 1000:.1f} km, {chosen.detour:.0%} longer than the shortest ({route.shortest_m / 1000:.1f} km), "
         f"{chosen.match:.0%} match to what they asked for.",

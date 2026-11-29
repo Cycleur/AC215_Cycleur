@@ -1,4 +1,4 @@
-# Unit tests for agent.py (the harness) and fake_llm.py: all use a fake LLM, so no Gemini calls, no key, no cost.
+# Unit tests for preference_parser.py (the harness around Gemini) and fake_llm.py: all use a fake LLM, so no Gemini calls, no key, no cost.
 # The test ideas come from teammate Zhu's version of test_agent.py (bad input, retries, running out of attempts), changed to our format:
 # our harness does not raise on failure, it falls back to all 0 instead (used_fallback=True).
 import json
@@ -6,7 +6,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from api import agent, fake_llm, llm
+from api import fake_llm, llm, preference_parser
 from api.schemas import Preference
 
 
@@ -30,7 +30,7 @@ class ScriptedLLM:
 # Valid on the first try: only 1 ask, no fallback
 def test_valid_first_try():
     fake = ScriptedLLM(reply("water_access", 1.0))
-    result = agent.get_preference("想看水", ask=fake)
+    result = preference_parser.get_preference("想看水", ask=fake)
     assert len(result.attempts) == 1 and not result.used_fallback
     assert result.preference.as_vector()["water_access"] == 1.0
 
@@ -38,7 +38,7 @@ def test_valid_first_try():
 # First try invalid: the second ask must carry the error in the prompt, then it passes
 def test_retry_carries_error():
     fake = ScriptedLLM(reply("beach", 1.0), reply("water_access", 1.0))
-    result = agent.get_preference("想看海", ask=fake)
+    result = preference_parser.get_preference("想看海", ask=fake)
     assert len(result.attempts) == 2 and not result.used_fallback
     assert result.attempts[0].error is not None and result.attempts[1].error is None
     assert "rejected" in fake.prompts[1] and "rejected" not in fake.prompts[0]
@@ -46,9 +46,9 @@ def test_retry_carries_error():
 
 # Invalid for all MAX_ATTEMPTS asks: stop and fall back to all 0 (no endless retries)
 def test_fallback_after_max_attempts():
-    fake = ScriptedLLM(*["not json"] * agent.MAX_ATTEMPTS)
-    result = agent.get_preference("随便", ask=fake)
-    assert len(result.attempts) == agent.MAX_ATTEMPTS and result.used_fallback
+    fake = ScriptedLLM(*["not json"] * preference_parser.MAX_ATTEMPTS)
+    result = preference_parser.get_preference("随便", ask=fake)
+    assert len(result.attempts) == preference_parser.MAX_ATTEMPTS and result.used_fallback
     assert not any(result.preference.as_vector().values())
 
 
@@ -56,7 +56,7 @@ def test_fallback_after_max_attempts():
 def test_llm_exception_counts_as_failed_attempt():
     def broken(*args):
         raise RuntimeError("quota exceeded")
-    result = agent.get_preference("随便", ask=broken)
+    result = preference_parser.get_preference("随便", ask=broken)
     assert result.used_fallback
     assert all("LLM call failed" in a.error for a in result.attempts)
 

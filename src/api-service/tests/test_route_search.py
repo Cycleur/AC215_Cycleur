@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from api import road_graph, route_search
-from api.dimensions import DIMENSION_NAMES
+from api.schemas import DIMENSION_NAMES
 from api.road_graph import Graph, NoRouteError
 
 # Toy graph: S=0 A=1 B=2 C=3 D=4. Shortest S->D is S-B-A-D (8).
@@ -330,3 +330,4 @@ def test_the_extra_length_is_half_the_shortest_route_but_at_most_two_kilometres(
     assert route_search.detour_limit(1000) == 0.5 and route_search.detour_limit(4000) == 0.5
     assert route_search.detour_limit(5000) == 0.4 and route_search.detour_limit(8000) == 0.25
     assert route_search.detour_limit(0) == 0.5
+    assert route_search.detour_limit(4000, 1.0, 3000) == 0.75 and route_search.detour_limit(4000, 0.25, 3000) == 0.25
