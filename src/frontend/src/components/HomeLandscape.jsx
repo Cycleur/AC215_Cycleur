@@ -1,13 +1,17 @@
 'use client';
-// The home screen's background: a soft monochrome landscape, flying forever down a winding white river.
+// The home screen's background: a soft monochrome landscape, flying forever down a winding white river. Every 6.2 s a
+// soft blue-to-orange light falls from the sky and sweeps out over the ground, following the hills, as if scanning
+// the area around you.
 //
 // It is a pre-rendered, seamlessly looping video (tools/landscape-video renders it): playing a video costs the browser
 // almost nothing, while drawing the landscape live kept the GPU busy. It plays only while the home screen is open. With
 // reduced motion, or where the browser will not autoplay (iOS Low Power Mode), the first frame stays as a still picture.
 import { useEffect, useRef } from 'react';
 
-export default function HomeLandscape({ running }) {
-    const videoRef = useRef(null);
+// videoRef: optional, lets the home screen follow the video's clock (to catch the light in the message box)
+export default function HomeLandscape({ running, videoRef: outerRef }) {
+    const ownRef = useRef(null);
+    const videoRef = outerRef || ownRef;
 
     useEffect(() => {
         const video = videoRef.current;
@@ -24,7 +28,7 @@ export default function HomeLandscape({ running }) {
         sync();
         reduce.addEventListener('change', sync);
         return () => reduce.removeEventListener('change', sync);
-    }, [running]);
+    }, [running, videoRef]);
 
     return (
         <div className="home-art" aria-hidden="true">

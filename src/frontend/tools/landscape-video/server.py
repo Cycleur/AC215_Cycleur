@@ -1,7 +1,8 @@
 """Encode the home screen's landscape video (public/home-landscape.mp4) and its poster (public/home-landscape.jpg).
 
-render.html draws the landscape with WebGL as a seamless 81 s loop and posts the frames here as raw grey bytes; this
-server pipes them into ffmpeg, which blurs them softly (the blur the page used to apply live) and encodes H.264.
+render.html draws the landscape with WebGL as a seamless 81 s loop, with the scanning light passing over it every 6.2 s,
+and posts the frames here as raw RGB bytes; this server pipes them into ffmpeg, which blurs them softly (the blur the
+page used to apply live) and encodes H.264.
 Playing a video costs the browser almost nothing, unlike drawing the landscape live.
 
 Run from src/frontend:
@@ -21,10 +22,10 @@ OUT = "/out/home-landscape.mp4"
 POSTER = "/out/home-landscape.jpg"
 FFMPEG = [
     "ffmpeg", "-y", "-loglevel", "error",
-    "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-    # soft focus over the whole frame, then video range (16-235) the way browsers expect it
-    "-vf", "gblur=sigma=3.2,scale=in_range=full:out_range=limited,format=yuv420p",
-    "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-profile:v", "high", "-x264-params", "aq-mode=3",
+    "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+    # soft focus over the whole frame, then BT.709 video range (16-235) the way browsers expect it
+    "-vf", "gblur=sigma=3.2,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+    "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-profile:v", "high", "-x264-params", "aq-mode=3",
     "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
     "-movflags", "+faststart", "-an", OUT,
 ]
@@ -53,7 +54,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         cls = type(self)
         if self.path == "/frames":
-            if len(body) % (W * H):
+            if len(body) % (W * H * 3):
                 return self.reply("frames must be whole", 400)
             if cls.encoder is None:
                 cls.encoder = subprocess.Popen(FFMPEG, stdin=subprocess.PIPE)
@@ -62,7 +63,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/stills"):   # key frames as PNGs, through the same blur as the video
             name = self.path.split("name=")[-1] if "name=" in self.path else "key"
             subprocess.run(["mkdir", "-p", "/out/stills"])
-            code = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}",
+            code = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                                    "-i", "-", "-vf", "gblur=sigma=3.2", f"/out/stills/{name}-%02d.png"], input=body).returncode
             return self.reply(f"stills exit {code}", 200 if code == 0 else 500)
         if self.path == "/done" and cls.encoder is not None:

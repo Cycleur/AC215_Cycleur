@@ -455,7 +455,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 /* The landscape video (its soft focus and haze are part of the video), filling the screen and cropped at the sides */
 .home-art video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
 .home-center {
-    position: relative; z-index: 1; width: min(640px, calc(100% - 48px)); margin-top: -10vh;
+    position: relative; z-index: 1; width: min(640px, calc(100% - 48px)); margin-top: -17vh;
     display: flex; flex-direction: column; align-items: center; gap: 16px;
 }
 .home-center > * { animation: rise var(--spring-soft-dur) var(--spring) backwards; }
@@ -472,17 +472,89 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .home .composer-shell { width: 100%; }
-.home-ideas { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
-.home-ideas button {
-    height: 32px; padding: 0 12px; border: 0; border-radius: var(--r-ctl); background: rgba(255, 255, 255, 0.78);
-    box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.05); font-size: 13px; color: var(--ink-2);
-    transition: background 150ms ease, transform 160ms var(--press);
+/* The message box here stands a little further off the landscape than elsewhere: a brighter top edge, a slightly darker
+   bottom edge and a deeper shadow */
+.home-search { position: relative; z-index: 2; width: 100%; }
+.home .composer {
+    box-shadow: inset 0 1px 0 #ffffff, inset 0 -1px 0 rgba(0, 0, 0, 0.05), 0 0 0 0.5px rgba(0, 0, 0, 0.13),
+        0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 18px -6px rgba(0, 0, 0, 0.14), 0 26px 52px -18px rgba(0, 0, 0, 0.3);
+    transition: box-shadow 200ms ease, border-radius 120ms var(--press);
 }
-.home-ideas button:active, .home-explore:active { transform: scale(0.96); }
+.home .composer:focus-within {
+    /* focused, the outline stays the same hairline, so it matches the ideas list joined below it */
+    box-shadow: inset 0 1px 0 #ffffff, inset 0 -1px 0 rgba(0, 0, 0, 0.05), 0 0 0 0.5px rgba(0, 0, 0, 0.13),
+        0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 18px -6px rgba(0, 0, 0, 0.14), 0 26px 52px -18px rgba(0, 0, 0, 0.3);
+}
+/* Ideas drop below the box like a search box's suggestions. Box and list read as one card: the box's lower corners
+   square off, a hairline divides them, and each part's shadow is clipped where it would fall on the other. */
+.home-search[data-list] .composer {
+    border-bottom-left-radius: 0; border-bottom-right-radius: 0; clip-path: inset(-80px -80px 0 -80px);
+    /* no inner line at the bottom: the list's divider is the only line between them */
+    box-shadow: inset 0 1px 0 #ffffff, 0 0 0 0.5px rgba(0, 0, 0, 0.13),
+        0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 18px -6px rgba(0, 0, 0, 0.14), 0 26px 52px -18px rgba(0, 0, 0, 0.3);
+}
+.home-ideas {
+    position: absolute; top: 100%; left: 0; right: 0; margin: 0; padding: 6px 0 8px; list-style: none;
+    background: #ffffff; border-radius: 0 0 var(--r-lg) var(--r-lg);
+    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.13), 0 8px 18px -6px rgba(0, 0, 0, 0.14), 0 26px 52px -18px rgba(0, 0, 0, 0.3);
+    clip-path: inset(0 -80px -80px -80px);
+    animation: ideas-in 180ms var(--press);
+}
+.home-ideas::before { content: ""; position: absolute; top: 0; left: 18px; right: 18px; height: 1px; background: var(--line); }
+.home-ideas li {
+    display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 18px; cursor: pointer;
+    font-size: 15px; letter-spacing: -0.01em; color: var(--ink-2);
+}
+.home-ideas li .icon { flex: none; color: var(--ink-4); }
+.home-ideas li[aria-selected="true"] { background: var(--fill); color: var(--ink); }
+@keyframes ideas-in { from { opacity: 0; transform: translateY(-4px); } }
 .home-explore {
-    display: inline-flex; align-items: center; gap: 2px; padding: 4px 6px; border: 0; background: none;
-    font-size: 13px; color: var(--ink-3); transition: color 150ms ease, transform 160ms var(--press);
+    display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 6px 10px; border: 0; background: none;
+    font-size: 17px; color: var(--ink-3);
+    transition: color 150ms ease, transform 160ms var(--press), translate var(--spring-dur) var(--spring);
 }
+.home-explore:active { transform: scale(0.96); }
+/* with the ideas open, the link moves down below them instead of hiding under them (--ideas-h: the list's height).
+   It gets out of the way at once, as fast as the list appears; when the list closes it springs back unhurried. */
+.home-search[data-list] + .home-explore {
+    translate: 0 calc(var(--ideas-h, 134px) + 6px);
+    transition: color 150ms ease, transform 160ms var(--press), translate 220ms var(--press);
+}
+
+/* The box catching the scanning light (catchLight.js runs it). Four layers, handed over as the light travels inwards:
+     halo near  - a close glow, spread wide at the ends (where the light starts)
+     halo far   - a fainter, more diffuse glow that takes over towards the middle
+     rim thick  - the box's outline lit at 2px near the ends
+     rim thin   - a finer, brighter 1px outline that takes over towards the middle
+   In each, a band of light slides in from each end (.sweep: lit along its full height, so it runs along the top and
+   bottom edges at once, bright at its head, fading behind). Each band holds the same light in three colours,
+   cross-faded as it travels: blue, then pink, then a pale bright yellow (the light in the video, a touch stronger). */
+.catch { position: absolute; pointer-events: none; overflow: hidden; opacity: 0; }
+.catch.rim {
+    z-index: 2;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.catch.rim.thick { inset: -1.5px; padding: 2.25px; border-radius: calc(var(--r-lg) + 1.5px); }
+.catch.rim.thin { inset: -0.5px; padding: 1px; border-radius: calc(var(--r-lg) + 0.5px); }
+.catch.halo { z-index: 0; }
+.catch.halo.near { inset: -7px -10px; border-radius: calc(var(--r-lg) + 8px); filter: blur(6px); }
+.catch.halo.far { inset: -11px -8px; border-radius: calc(var(--r-lg) + 11px); filter: blur(12px); }
+.sweep { position: absolute; top: 0; bottom: 0; width: 60%; will-change: transform; }
+.sweep.l { left: 0; transform: translateX(-88%); }
+.sweep.r { right: 0; transform: translateX(88%); }
+.sweep b { position: absolute; inset: 0; opacity: 0; will-change: opacity; }
+/* the head is at the inner end (88% along), the tail fades towards the end it came from */
+.sweep.l b { --dir: 90deg; }
+.sweep.r b { --dir: 270deg; }
+.sweep .c0 { --c: 166 194 250; --hi: 220 232 255; }    /* blue */
+.sweep .c1 { --c: 244 186 216; --hi: 253 225 239; }    /* pink */
+.sweep .c2 { --c: 253 234 178; --hi: 255 249 224; }    /* pale bright yellow */
+.sweep b { background: linear-gradient(var(--dir), transparent, rgb(var(--c) / 0.4) 45%, rgb(var(--c)) 80%, rgb(var(--hi)) 88%, transparent); }
+/* the fine outline is brighter: closer to white */
+.catch.rim.thin .sweep b { background: linear-gradient(var(--dir), transparent, rgb(var(--hi) / 0.6) 45%, rgb(var(--hi)) 78%, #ffffff 88%, transparent); }
+/* while the ideas are open (someone is typing) the box stays still */
+.home-search[data-list] .catch { display: none; }
 
 /* ---- Sidebar (left): full height, solid white ------------------------------------------------------------------- */
 .sidebar {
@@ -549,7 +621,6 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .route-list button:hover:not([aria-pressed="true"]) { background: rgba(255, 255, 255, 0.55); }
     .ri-action:hover:not(.on) { color: var(--ink); }
     .convo-close:hover { color: var(--ink); background: rgba(0, 0, 0, 0.05); }
-    .home-ideas button:hover { background: #ffffff; }
     .home-explore:hover { color: var(--ink); }
     .side-brand:hover { background: var(--fill); }
     .msg-actions button:hover { color: var(--ink-2); background: rgba(0, 0, 0, 0.05); }
@@ -667,6 +738,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .rise.shimmer, .shimmer { animation: none; color: var(--ink-4); background: none; }
     .composer-shell .glow, .ripple, .ripple::after { animation: none !important; }
     .composer-shell.activate .composer { animation: none; }
+    .home-ideas { animation: none; }
+    .catch { display: none; }
     .composer-shell.thinking .glow-rim { opacity: 1; }
     .composer-shell.thinking .glow-halo { opacity: 0.8; }
     .spinner { animation-duration: 1.6s; }

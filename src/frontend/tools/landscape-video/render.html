@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- Renders the home screen's landscape as a seamless loop and streams the frames to server.py, which encodes
      public/home-landscape.mp4 and public/home-landscape.jpg. See server.py for how to run it.
-     Open with ?preview to watch the loop play in real time instead. -->
+     Open with ?preview to watch the loop play in real time instead, or ?frame=600&scan=0.5 to see one frame with the
+     scanning light halfway through a sweep. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -26,6 +27,16 @@ precision highp float;
 uniform vec2 uRes;
 uniform float uPhase;                       // 0..1 through the loop
 uniform float uLook;                        // lighting: 0 = soft front light, 1 = side light, 2 = stronger side light
+uniform float uScan;                        // the scanning light: how far ahead of the camera it falls (world units)
+uniform float uScanA;                       // its strength (0 = no light)
+uniform vec3 uBack;                         // the light's colour behind (trailing) and at its front
+uniform vec3 uFront;
+uniform float uBright;                      // how much the light also brightens what it falls on (white light)
+uniform float uSoft;                        // how wide and soft the light is (1 = a narrower band)
+uniform float uAir;                         // how much light the sheet scatters into the air above the ground
+uniform float uTilt;                        // the sheet leans away from the camera: higher ground meets it farther off
+uniform float uCore;                        // a brighter, narrower line at the light's centre
+uniform float uSat;                         // how saturated the light's colours are (1 = paler)
 
 // Everything repeats along z every PERIOD world units, so the flight loops seamlessly
 const float PERIOD = 105.4;
@@ -126,6 +137,7 @@ void main() {
   }
 
   float col, depth, dbgWater = 0.0, dbgGlimpse = 0.0;
+  vec3 outRgb = vec3(1.0);
   if (hit < 0.5) {
     col = sky(rd);
     depth = 1.0;
@@ -157,14 +169,62 @@ void main() {
     col = mix(col, 1.0, water);
     col += 0.05 * exp(-max(d - 1.2, 0.0) * 1.2) * (1.0 - water);
 
+    // The scanning light: a sheet of light falling from the sky, square to the view, moving away from the camera.
+    // Where it meets the ground it lights a wide, soft band that runs up the slopes and down into the valleys: the
+    // trailing colour behind, the front colour ahead, a brighter line at its centre. It tints the grey by its own
+    // shading, so the hills still read through it.
+    vec3 rgb = vec3(col);
+    if (uScanA > 0.0) {
+      // The ground's height bends the band, in proportion at any distance: it reaches the river (low) first and
+      // the banks and slopes later, climbing them; heights are eased so the mountains do not run too far ahead
+      float ahead = dot(p.xz - ro.xz, normalize(fw.xz));
+      float rise = 1.2 * (1.0 - exp(-max(p.y, 0.0) / 1.2)) + min(p.y, 0.0);
+      float dd = log(max(ahead, 0.01) / uScan) - uTilt * rise;
+      float front = 0.09 * uSoft, back = 0.26 * uSoft;              // wide and soft
+      float u = dd / (dd > 0.0 ? front : back);
+      float core = mix(0.72, 0.6, clamp(uSoft - 1.0, 0.0, 1.0)) * exp(-u * u) * uScanA;
+      float halo = (0.24 + 0.1 * clamp(uSoft - 1.0, 0.0, 1.0)) * exp(-pow(dd / ((dd > 0.0 ? 0.3 : 0.55) * uSoft), 2.0)) * uScanA;
+      float edge = exp(-pow((dd - 0.03 * uSoft) / (0.045 * uSoft), 2.0)) * uScanA / (uSoft * uSoft);   // a hint of a brighter front
+      float hue = smoothstep(-1.4 * back, 0.8 * front, dd);
+      float up = mix(0.65, 1.0, clamp(n.y, 0.0, 1.0));             // light from above: tops and gentle slopes catch most
+      vec3 coreTint = mix(vec3(1.0), mix(uBack, uFront, hue), min(0.68 * uSat, 1.0));
+      vec3 haloTint = mix(vec3(1.0), uBack, min(0.4 * uSat, 1.0)); // the wash takes the trailing colour, paler
+      const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
+      float lift = 1.0 + uBright;                                   // white light: the ground under it brightens
+      rgb = mix(rgb, min(haloTint / dot(haloTint, Y) * col * mix(1.0, lift, 0.5), vec3(1.0)), halo * up);
+      rgb = mix(rgb, min(coreTint / dot(coreTint, Y) * col * (lift + 0.08 * core), vec3(1.0)), core * up);
+      rgb += edge * 0.07 * up * vec3(1.0, 0.99, 0.85);
+      // the bright centre: narrow, a little brighter than the colour around it
+      float centre = exp(-pow(dd / (0.045 * uSoft), 2.0)) * uScanA * uCore;
+      vec3 centreTint = mix(vec3(1.0), mix(uBack, uFront, hue), min(0.4 * uSat, 1.0));
+      rgb = mix(rgb, min(centreTint / dot(centreTint, Y) * col * 1.25, vec3(1.0)), clamp(centre * up, 0.0, 1.0));
+    }
+
     // Fog: thicker with distance and near the ground, and complete well before the far limit of the march, so the
     // ground melts into the sky with no visible edge where the rays stop
     float fog = 1.0 - exp(-t * 0.011 * (0.75 + 0.25 * exp(-max(p.y, 0.0) * 0.35)));
     fog = max(fog, smoothstep(96.0, 138.0, t));                         // only the farthest ridges melt into the sky
-    col = mix(col, sky(rd), clamp(fog, 0.0, 1.0));
+    rgb = mix(rgb, vec3(sky(rd)), clamp(fog, 0.0, 1.0));
     depth = clamp(t / 140.0, 0.0, 1.0);
+    outRgb = rgb;
   }
-  gl_FragColor = vec4(vec3(col), depth);
+  if (hit < 0.5) outRgb = vec3(col);
+
+  // Light scattered in the air: where this pixel's ray passes through the falling sheet before it meets the ground, a
+  // soft glow, brightest just above the ground and fading with height and distance
+  if (uScanA > 0.0 && uAir > 0.0) {
+    float along = dot(rd.xz, normalize(fw.xz));
+    float ts = along > 0.01 ? uScan / along : 1e5;           // where the ray crosses the sheet
+    if (ts < (hit > 0.5 ? t : 1e4)) {
+      vec3 q = ro + rd * ts;
+      float above = max(q.y - height(q.xz), 0.0);
+      float glow = exp(-above / 1.8) * exp(-ts * 0.012) * uScanA;
+      vec3 airTint = mix(vec3(1.0), mix(uBack, uFront, 0.55), min(0.55 * uSat, 1.0));
+      vec3 airLit = min(airTint / dot(airTint, vec3(0.2126, 0.7152, 0.0722)) * dot(outRgb, vec3(0.2126, 0.7152, 0.0722)) * (1.0 + 0.5 * uBright), vec3(1.0));
+      outRgb = mix(outRgb, airLit, clamp(glow * uAir, 0.0, 1.0));
+    }
+  }
+  gl_FragColor = vec4(min(outRgb, vec3(1.0)), depth);
 #ifdef DEBUG
   gl_FragColor = vec4(dbgWater, dbgGlimpse, depth, 1.0);
 #endif
@@ -214,13 +274,15 @@ const post = `
 precision highp float;
 uniform sampler2D uScene;
 uniform vec2 uRes;
+uniform float uHaze;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   vec4 c = texture2D(uScene, uv);
   float low = 1.0 - smoothstep(0.0, 0.5, uv.y);                              // 1 at the bottom edge, 0 from mid-screen up
   float radius = (10.0 * smoothstep(0.03, 0.45, c.a) + 6.0 * low) * (uRes.y / 540.0);   // far and foreground soft
-  float sum = c.r, weight = 1.0;
+  vec3 sum = c.rgb;
+  float weight = 1.0;
   float spin = hash(gl_FragCoord.xy) * 6.283;
   for (int i = 0; i < 16; i++) {
     float fi = float(i);
@@ -228,14 +290,15 @@ void main() {
     vec2 o = vec2(cos(a), sin(a)) * sqrt((fi + 0.5) / 16.0) * radius / uRes;
     vec4 s = texture2D(uScene, uv + o);
     float w = 0.25 + smoothstep(0.0, 0.17, s.a - c.a + 0.1);           // keep the near, sharp ground from bleeding outward
-    sum += s.r * w;
+    sum += s.rgb * w;
     weight += w;
   }
-  float col = sum / weight;
+  vec3 col = sum / weight;
   vec2 q = uv - 0.5;
   col *= 1.0 - 0.05 * smoothstep(0.35, 0.85, length(q * vec2(1.1, 1.0)));
-  col = mix(col, 1.0, 0.85 * low);                                            // the foreground fades to near white
-  gl_FragColor = vec4(vec3(col), 1.0);
+  col = mix(col, vec3(1.0), 0.85 * low);                                      // the foreground fades to near white
+  col = mix(col, vec3(1.0), uHaze);
+  gl_FragColor = vec4(col, 1.0);
 }`;
 
 const canvas = document.getElementById('c');
@@ -254,6 +317,7 @@ function program(fragment) {
   return p;
 }
 const DEBUG = location.search.includes('debug');
+const STILL = new URLSearchParams(location.search).has('frame');
 let LOOK = Number(new URLSearchParams(location.search).get('look') ?? 2);      // 2: the stronger side light (chosen)
 const NOFILL = location.search.includes('nofill');   // for comparison: without the sliver fill
 const scenePass = program((DEBUG ? '#define DEBUG\n' : '') + scene), fillPass = program(fill), postPass = program(post);
@@ -276,6 +340,21 @@ const fbo2 = gl.createFramebuffer();
 gl.bindFramebuffer(gl.FRAMEBUFFER, fbo2);
 gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, filled, 0);
 
+let SCAN = { d: 1, a: 0 };
+// The light (the chosen look; each can be tried out in the address, e.g. ?frame=600&scan=0.5&back=1,1,1&front=1,1,1)
+const TQ = new URLSearchParams(location.search);
+const rgbOf = (key, fallback) => (TQ.get(key) ? TQ.get(key).split(',').map(Number) : fallback);
+const num = (key, fallback) => (TQ.has(key) ? Number(TQ.get(key)) : fallback);
+const TINT = {
+  back: rgbOf('back', [0.30, 0.50, 1.0]),   // blue behind
+  front: rgbOf('front', [1.0, 0.56, 0.26]), // orange at the front
+  bright: num('bright', 0),                 // no extra brightening (white light would use about 0.4)
+  soft: num('soft', 1.6),                   // wide and soft
+  air: num('air', 0.35),                    // light scattered in the air above the ground
+  tilt: num('tilt', 0.45),                  // the band bends with the river and the slopes
+  core: num('core', 0.8),                   // the brighter centre line
+  sat: num('sat', 1.25),                    // colour strength (1 = the paler first version)
+};
 function draw(phase) {
   gl.viewport(0, 0, W, H);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -283,6 +362,16 @@ function draw(phase) {
   gl.uniform2f(gl.getUniformLocation(scenePass, 'uRes'), W, H);
   gl.uniform1f(gl.getUniformLocation(scenePass, 'uPhase'), phase);
   gl.uniform1f(gl.getUniformLocation(scenePass, 'uLook'), LOOK);
+  gl.uniform1f(gl.getUniformLocation(scenePass, 'uScan'), SCAN.d);
+  gl.uniform1f(gl.getUniformLocation(scenePass, 'uScanA'), SCAN.a);
+  gl.uniform3fv(gl.getUniformLocation(scenePass, 'uBack'), TINT.back);
+  gl.uniform3fv(gl.getUniformLocation(scenePass, 'uFront'), TINT.front);
+  gl.uniform1f(gl.getUniformLocation(scenePass, 'uBright'), TINT.bright);
+  gl.uniform1f(gl.getUniformLocation(scenePass, 'uSoft'), TINT.soft);
+  gl.uniform1f(gl.getUniformLocation(scenePass, 'uAir'), TINT.air);
+  gl.uniform1f(gl.getUniformLocation(scenePass, 'uTilt'), TINT.tilt);
+  gl.uniform1f(gl.getUniformLocation(scenePass, 'uCore'), TINT.core);
+  gl.uniform1f(gl.getUniformLocation(scenePass, 'uSat'), TINT.sat);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   if (DEBUG) {                                   // show the scene pass itself
@@ -302,6 +391,7 @@ function draw(phase) {
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, NOFILL ? target : filled);
   gl.uniform1i(gl.getUniformLocation(postPass, 'uScene'), 0);
   gl.uniform2f(gl.getUniformLocation(postPass, 'uRes'), W, H);
+  gl.uniform1f(gl.getUniformLocation(postPass, 'uHaze'), STILL ? HAZE : 0.0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
@@ -310,10 +400,12 @@ const rgba = new Uint8Array(W * H * 4);
 // One frame as grey bytes, top row first, with the haze baked in
 function grab() {
   gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-  const out = new Uint8Array(W * H);
+  const out = new Uint8Array(W * H * 3);
   for (let y = 0; y < H; y++) {
-    const src = (H - 1 - y) * W * 4, dst = y * W;
-    for (let x = 0; x < W; x++) out[dst + x] = Math.round(rgba[src + x * 4] * (1 - HAZE) + 255 * HAZE);
+    const src = (H - 1 - y) * W * 4, dst = y * W * 3;
+    for (let x = 0; x < W; x++) {
+      for (let c = 0; c < 3; c++) out[dst + x * 3 + c] = Math.round(rgba[src + x * 4 + c] * (1 - HAZE) + 255 * HAZE);
+    }
   }
   return out;
 }
@@ -336,8 +428,8 @@ async function record() {
   const batch = 15;
   for (let i = 0; i < FRAMES; i += batch) {
     const n = Math.min(batch, FRAMES - i);
-    const chunk = new Uint8Array(W * H * n);
-    for (let j = 0; j < n; j++) { draw((i + j) / FRAMES); chunk.set(grab(), j * W * H); }
+    const chunk = new Uint8Array(W * H * 3 * n);
+    for (let j = 0; j < n; j++) { SCAN = scanForFrame(i + j); draw((i + j) / FRAMES); chunk.set(grab(), j * W * H * 3); }
     const r = await fetch('/frames', { method: 'POST', body: chunk });
     if (!r.ok) throw new Error('server refused frames at ' + i);
     status.textContent = `frame ${i + n} / ${FRAMES}`;
@@ -348,8 +440,23 @@ async function record() {
   window.progress = 1;
 }
 
-const still = new URLSearchParams(location.search).get('frame');
+// The light at a point s (0-1) of one sweep: it moves out at a steady pace in log-distance (slowing as it nears the
+// horizon), fading in at the start and out in the distance
+// 13 sweeps in the 81 s loop (one every 6.2 s, each taking 3.6 s), so the loop stays seamless
+const SWEEPS = 13, SWEEP_SECONDS = 3.6;
+function scanForFrame(f) {
+  const period = SECONDS / SWEEPS;
+  return scanAt(((f / FPS) % period) / SWEEP_SECONDS);
+}
+function scanAt(s) {
+  if (s < 0 || s > 1) return { d: 1, a: 0 };
+  return { d: 4 * (95 / 4) ** s, a: Math.min(1, s / 0.06) * (1 - Math.max(0, (s - 0.7) / 0.3)) ** 1.5 };
+}
+const q = new URLSearchParams(location.search);
+if (q.has('scan')) SCAN = scanAt(Number(q.get('scan')));
+const still = q.get('frame');
 if (still !== null) {
+  canvas.style.filter = 'blur(3.2px)';            // the video's soft focus (ffmpeg gblur=3.2)
   draw(Number(still) / FRAMES);
   status.textContent = `frame ${still}`;
   if (location.search.includes('stretch')) {      // exaggerate the contrast, to see faint streaks
@@ -363,7 +470,7 @@ if (still !== null) {
   }
 } else if (location.search.includes('preview')) {
   const t0 = performance.now();
-  (function loop(now) { draw((((now - t0) / 1000) % SECONDS) / SECONDS); requestAnimationFrame(loop); })(t0);
+  (function loop(now) { const f = ((now - t0) / 1000 * FPS) % FRAMES; SCAN = scanForFrame(f); draw(f / FRAMES); requestAnimationFrame(loop); })(t0);
 } else {
   draw(0);
   window.record = record;
