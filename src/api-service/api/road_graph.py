@@ -1,7 +1,8 @@
 """Road graph for route planning: loading, nearest-node lookup, shortest paths and the detour ellipse.
 
-The graph is built offline by src/routing-graph/build_graph.py and shipped as two Parquet files per region.
-It is undirected; every edge knows which H3 cells (resolution 10) it passes through.
+The graph is built offline by src/routing-graph/build_graph.py and shipped as Parquet files per region.
+It is undirected; every edge knows which H3 cells (resolution 10) it passes through. Street attributes (speed limit,
+lighting, traffic lights, one-way, turn restrictions) are only reported about a route (conditions()), not used to find it.
 """
 import math
 import os
@@ -17,6 +18,11 @@ from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
 GRAPH_ROOT = Path(os.getenv("ROUTE_GRAPH_DIR", Path(__file__).resolve().parents[1] / "data" / "graphs"))
+
+
+SAME_JUNCTION_M = 40     # signal nodes closer than this along a route belong to one junction
+UNPAVED = {"unpaved", "gravel", "fine_gravel", "dirt", "earth", "ground", "grass", "sand", "mud", "pebblestone", "woodchips",
+           "compacted"}
 
 
 class UnknownGraphError(ValueError):
@@ -41,6 +47,9 @@ class Graph:
     length: np.ndarray     # edge length in metres
     cells: list            # per edge: H3 cells it passes through, in travel order
     coords: list           # per edge: flat [lon, lat, lon, lat, ...] from u to v
+    attributes: dict | None = None    # per edge columns (way_id, maxspeed_mph, lit, surface, bike, oneway); None in old files
+    signal: np.ndarray | None = None  # per node: traffic lights there
+    restrictions: tuple = ()          # (from_way, via node, to_way, "no" | "only")
 
     def __post_init__(self):
         self.n, self.m = len(self.lon), len(self.u)
@@ -74,16 +83,67 @@ class Graph:
             out.extend(points if not out else points[1:])
         return [[float(x), float(y)] for x, y in out]
 
+    def conditions(self, nodes: list[int], edges: list[int]) -> dict | None:
+        """What OpenStreetMap says about the streets of a route given as nodes and edge numbers. Shares are of the length.
+        A missing tag counts as unknown, never as "no"."""
+        if self.attributes is None or not edges:
+            return None
+        a, length = self.attributes, self.length[edges]
+        total = float(length.sum()) or 1.0
+        share = lambda mask: round(float(length[np.array(mask, bool)].sum()) / total, 3)
+        pick = lambda name: [a[name][k] for k in edges]
+        speed, lit, surface, bike, way = (pick(n) for n in ("maxspeed_mph", "lit", "surface", "bike", "way_id"))
+        known = [s for s in speed if s is not None]
+        # a bike going against a one-way street: u -> v is the way's own direction
+        against = [d == (-1 if self.u[k] == node else 1) for node, k, d in zip(nodes, edges, pick("oneway"))]
+        lights, along, last = 0, 0.0, -1e9
+        for node, step in zip(nodes, [0.0, *length]):
+            along += float(step)
+            if self.signal is not None and self.signal[node]:
+                if along - last > SAME_JUNCTION_M:        # several signal nodes at one junction count once
+                    lights += 1
+                last = along
+        banned = {(f, v, t) for f, v, t, kind in self.restrictions if kind == "no" and f != t}
+        only = {}
+        for f, v, t, kind in self.restrictions:
+            if kind == "only":
+                only.setdefault((f, v), set()).add(t)
+        turns = sum((first, node, then) in banned or then not in only.get((first, node), {then})
+                    for first, then, node in zip(way, way[1:], nodes[1:]))
+        return {
+            "speed_limit_mapped": share([s is not None for s in speed]),
+            "speed_limit_max_mph": max(known) if known else None,
+            "over_25mph": share([s is not None and s > 25 for s in speed]),
+            "lit": share([x == 1 for x in lit]),
+            "unlit": share([x == 0 for x in lit]),
+            "bike_path": share([b == "path" for b in bike]),
+            "bike_lane": share([b == "lane" for b in bike]),
+            "shared_lane": share([b == "shared" for b in bike]),
+            "unpaved": share([s in UNPAVED for s in surface]),
+            "surface_mapped": share([s is not None for s in surface]),
+            "traffic_lights": lights,
+            "against_one_way_m": round(float(length[np.array(against, bool)].sum())),
+            "restricted_turns": int(turns),
+        }
+
 
 def _read(path: Path) -> dict:
     return pq.read_table(path).to_pydict()
 
 
+ATTRIBUTES = ("way_id", "maxspeed_mph", "lit", "surface", "bike", "oneway")
+
+
 def from_dir(folder: Path) -> Graph:
     nodes, edges = _read(folder / "nodes.parquet"), _read(folder / "edges.parquet")
+    turns = folder / "restrictions.parquet"
+    rules = _read(turns) if turns.is_file() else None
     return Graph(np.array(nodes["lon"], float), np.array(nodes["lat"], float),
                  np.array(edges["u"], np.int64), np.array(edges["v"], np.int64), np.array(edges["length_m"], float),
-                 [list(c) for c in edges["cells"]], [list(c) for c in edges["coords"]])
+                 [list(c) for c in edges["cells"]], [list(c) for c in edges["coords"]],
+                 attributes={name: edges[name] for name in ATTRIBUTES} if all(n in edges for n in ATTRIBUTES) else None,
+                 signal=np.array(nodes["signal"], bool) if "signal" in nodes else None,
+                 restrictions=tuple(zip(rules["from_way"], rules["via"], rules["to_way"], rules["kind"])) if rules else ())
 
 
 _lock = threading.Lock()

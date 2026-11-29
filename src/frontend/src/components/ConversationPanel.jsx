@@ -186,6 +186,23 @@ function safeUrl(value) {
     } catch { return null; }
 }
 
+const TOPICS = { weather: 'Weather', sunset: 'Sunset', elevation: 'Hills' };
+
+// The advisor's ride advice: always the three topics, each with the numbers it rests on
+function Recommendations({ items }) {
+    return (
+        <ul className="advice" aria-label="Ride advice">
+            {items.map(item => (
+                <li key={item.topic} data-status={item.status}>
+                    <b>{TOPICS[item.topic] || item.topic}</b>
+                    <p>{item.text}</p>
+                    {item.facts && <small>{item.facts.map(([name, value]) => `${name}: ${value}`).join(' · ')}</small>}
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 function Sources({ sources = [] }) {
     const unique = sources.filter((s, i) => sources.findIndex(o =>
         (o.metadata?.source_id || o.metadata?.source_url || o.chunk_id) === (s.metadata?.source_id || s.metadata?.source_url || s.chunk_id)) === i);
@@ -228,12 +245,14 @@ function Message({ message, onRetry, onQuote, pending, latest }) {
     }
     return (
         <div className="answer msg">
+            {message.steps?.length > 0 && <Thinking running={false} steps={message.steps} seconds={message.seconds} />}
             <div className="md">
                 <ReactMarkdown skipHtml components={{
                     a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
                     img: () => null,
                 }}>{message.text}</ReactMarkdown>
             </div>
+            {message.recommendations && <Recommendations items={message.recommendations} />}
             <Sources sources={message.sources} />
             <Actions text={message.text} onQuote={onQuote} onRetry={!pending && message.question ? () => onRetry(message) : null} always={latest} />
         </div>
@@ -242,7 +261,7 @@ function Message({ message, onRetry, onQuote, pending, latest }) {
 
 export default function ConversationPanel({
     open, history = [], waiting, asked, phase, plan, understood, progress, expand, result, selected, chosen, locked, thinking, failure,
-    messages, pending, onSelect, onRetry, onRetryRoutes, onQuote, onClose,
+    messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose,
 }) {
     const scroll = useRef(null);
     const running = phase === 'running';
@@ -254,7 +273,7 @@ export default function ConversationPanel({
         const el = scroll.current;
         if (!el) return;
         el.scrollTo({ top: el.scrollHeight, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    }, [messages.length, pending, !!result, steps.length, open]);
+    }, [messages.length, pending, !!result, steps.length, advisorSteps.length, open]);
 
     return (
         <aside id="conversation" className="convo" data-open={open} aria-label="Conversation" inert={!open || undefined}>
@@ -285,7 +304,9 @@ export default function ConversationPanel({
                         <Message key={m.id} message={m} onRetry={onRetry} onQuote={onQuote} pending={pending}
                             latest={i === messages.length - 1 && m.role === 'assistant' && !pending} />
                     ))}
-                    {pending && <p className="answer shimmer rise" role="status">Finding guidance…</p>}
+                    {pending && (advisorSteps.length > 0
+                        ? <Thinking running steps={advisorSteps} seconds={0} />
+                        : <p className="answer shimmer rise" role="status">Finding guidance…</p>)}
                 </div>
             </div>
         </aside>

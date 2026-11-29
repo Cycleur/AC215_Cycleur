@@ -25,6 +25,7 @@ if not 1 <= MAX_CONCURRENCY <= 100:
 # All /score requests in this process share the same outgoing request budget.
 # With one API instance and a budget of 100, three requests (30 batches each) run fully in parallel.
 _request_slots = BoundedSemaphore(MAX_CONCURRENCY)
+last_run_id: str | None = None     # the model that answered last (score_cache drops its entries when it changes)
 
 # Retry when Cloud Run cannot hand the batch to an instance yet. On a cold Model Service many instances start at once
 # (about 40 s each); Cloud Run answers some of the waiting requests with 500 "aborted after waiting too long for an
@@ -100,8 +101,11 @@ def predict(tiles: list[Tile], on_batch=None) -> list[TileScore]:
                     response = post_with_retry(client, f"{url}/predict", {"h3_indices": [t.h3_index for t in part]})
                 response.raise_for_status()
                 # Required fields come from the handoff; TileScore validates status and all 15 scores.
+                answer = response.json()
                 rows = [TileScore(h3_index=row["h3_index"], status=row["status"], scores=row["scores"])
-                        for row in response.json()["results"]]
+                        for row in answer["results"]]
+                global last_run_id
+                last_run_id = answer.get("run_id")
                 if [row.h3_index for row in rows] != [tile.h3_index for tile in part]:
                     raise ModelServiceError("Model results must match requested H3 cells in count and order")
                 return rows

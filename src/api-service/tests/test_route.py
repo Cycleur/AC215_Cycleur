@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from api import agent, baseline, model_client, road_graph
+from api import agent, baseline, model_client, road_graph, route_search
 from api.dimensions import DIMENSION_NAMES
 from api.schemas import AgentResult, DimensionWeight, Preference, TileScore
 from api.service import app
@@ -43,20 +43,25 @@ def toy(monkeypatch):
     return sent
 
 
+def allow(monkeypatch, detour):
+    """The toy graph's routes are 8 to 16 long: raise the limit so that more of them fit."""
+    monkeypatch.setattr(route_search, "MAX_DETOUR", detour)
+
+
 def stream_events(body):
     with client.stream("POST", "/route/stream", json=body) as response:
         assert response.status_code == 200 and response.headers["content-type"].startswith("application/x-ndjson")
         return [json.loads(line) for line in response.iter_lines() if line]
 
 
-def test_always_returns_the_shortest_route_and_three_different_options(toy):
+def test_always_returns_the_shortest_route_and_three_different_options(toy, monkeypatch):
+    allow(monkeypatch, 0.75)
     response = client.post("/route", json=BODY)
     assert response.status_code == 200
     data = response.json()
     routes = {r["kind"]: r for r in data["routes"]}
     assert [r["kind"] for r in data["routes"]] == KINDS and data["recommended"] == "preferred"
     assert len({json.dumps(r["geometry"]) for r in routes.values()}) == 4                  # four different routes
-    # +50 % holds only two better routes, so the limit widened to +75 % and the third option is the 14 long route
     assert data["max_detour"] == 0.75 and data["improved"]
     assert [routes[k]["distance_m"] for k in KINDS] == [8.0, 10.0, 12.0, 14.0]
     assert routes["preferred"]["match"] == max(r["match"] for r in routes.values()) > routes["shortest"]["match"]
@@ -68,23 +73,15 @@ def test_always_returns_the_shortest_route_and_three_different_options(toy):
     assert set(data["timings_ms"]) == {"prepare", "parse_and_predict", "search", "response"}
 
 
-def test_the_detour_limit_widens_and_only_the_new_cells_are_predicted(toy):
-    events = stream_events(BODY)
-    expands = [e for e in events if e["type"] == "expand"]
-    assert [(e["max_detour"], e["cells_added"]) for e in expands] == [(0.75, 2)]
-    assert events[0]["cells_total"] == 6                                                 # +50 %: the 8, 10 and 12 long routes
-    assert [len(call) for call in toy] == [6, 2]                                         # then only the two new cells were predicted
-    assert events[-1]["type"] == "result" and events[-1]["max_detour"] == 0.75
-
-
-def test_no_widening_when_the_first_limit_already_gives_three_options(toy, monkeypatch):
-    monkeypatch.setattr("api.route_search.LADDER", (1.0, 1.5))
-    events = stream_events(BODY)
-    assert [e for e in events if e["type"] == "expand"] == [] and events[-1]["max_detour"] == 1.0
-    assert [r["kind"] for r in events[-1]["routes"]] == KINDS and len(toy) == 1
+def test_the_search_area_is_never_widened(toy):
+    events = stream_events(BODY)                                                         # +50 % holds the 8, 10 and 12 long routes
+    assert [e for e in events if e["type"] == "expand"] == [] and events[-1]["max_detour"] == 0.5
+    assert events[0]["cells_total"] == 6 and [len(call) for call in toy] == [6]           # only those cells were predicted
+    assert [r["kind"] for r in events[-1]["routes"]] == ["shortest", "efficient", "preferred"]
 
 
 def test_three_options_even_when_no_route_fits_the_preference_better(toy, monkeypatch):
+    allow(monkeypatch, 1.0)
     monkeypatch.setattr(model_client, "predict", lambda tiles, on_batch=None: [
         TileScore(h3_index=t.h3_index, scores=dict.fromkeys(DIMENSION_NAMES, 0.5)) for t in tiles])
     data = client.post("/route", json=BODY).json()
@@ -94,7 +91,34 @@ def test_three_options_even_when_no_route_fits_the_preference_better(toy, monkey
 
 def test_only_the_cells_under_the_detour_ellipse_are_sent_to_the_model(toy):
     client.post("/route", json=BODY)
-    assert sorted(toy[0] + toy[1]) == sorted(FAN_CELLS[:8]) and len(toy) == 2
+    assert len(toy) == 1 and sorted(toy[0]) == sorted(FAN_CELLS[:6])
+
+
+def test_a_second_description_scores_nothing_new(toy):
+    client.post("/route", json=BODY)
+    client.post("/route", json={**BODY, "text": "along the water"})
+    assert len(toy) == 1
+
+
+def test_prescoring_reports_progress_and_planning_then_finds_the_cells_ready(toy):
+    points = {k: BODY[k] for k in ("origin", "destination")}
+    with client.stream("POST", "/route/prescore", json=points) as response:
+        assert response.status_code == 200
+        events = [json.loads(line) for line in response.iter_lines() if line]
+    assert events[0] == {"type": "start", "cells_total": 6} and events[-1] == {"type": "done", "cells_total": 6}
+    assert [e["done"] for e in events if e["type"] == "progress"] == [2, 4, 6]
+    result = client.post("/route", json=BODY).json()
+    assert len(toy) == 1 and result["cells_scored"] == 6 and result["cells_without_score"] == 0
+
+
+def test_prescoring_reports_a_model_failure_and_planning_can_try_again(toy, monkeypatch):
+    predict = model_client.predict
+    monkeypatch.setattr(model_client, "predict", lambda tiles, on_batch=None: (_ for _ in ()).throw(model_client.ModelServiceError("down")))
+    points = {k: BODY[k] for k in ("origin", "destination")}
+    with client.stream("POST", "/route/prescore", json=points) as response:
+        assert json.loads(list(response.iter_lines())[-1]) == {"type": "error", "status": 502, "detail": "down"}
+    monkeypatch.setattr(model_client, "predict", predict)
+    assert client.post("/route", json=BODY).status_code == 200 and len(toy) == 1
 
 
 def test_intensity_changes_the_recommendation_not_the_routes(toy, monkeypatch):
@@ -113,6 +137,7 @@ def test_without_text_nothing_is_parsed_or_predicted(toy, monkeypatch):
 
 
 def test_cells_without_a_prediction_are_counted_and_still_give_three_options(toy, monkeypatch):
+    allow(monkeypatch, 1.0)
     monkeypatch.setattr(model_client, "predict", lambda tiles, on_batch=None: [TileScore(h3_index=t.h3_index, status="no_naip_coverage", scores=None)
                                                                                 for t in tiles])
     data = client.post("/route", json=BODY).json()
@@ -153,6 +178,8 @@ def test_boston_graph_plans_a_real_route(monkeypatch):
     assert [r["kind"] for r in data["routes"]] == KINDS
     assert len({json.dumps(r["geometry"]) for r in data["routes"]}) == 4
     assert all(r["detour"] <= data["max_detour"] + 1e-6 for r in data["routes"]) and data["cells_scored"] > 50
+    assert data["max_detour"] == pytest.approx(2000 / shortest["distance_m"], rel=1e-3)       # a long trip: capped in metres
+    assert data["improved"] == any(r["match"] > shortest["match"] + route_search.MIN_GAIN for r in data["routes"][1:])
     assert shortest["geometry"]["coordinates"][0][0] == pytest.approx(-71.1190, abs=0.01)    # (lon, lat) order
 
 
@@ -164,16 +191,17 @@ def test_plan_returns_the_shortest_route_and_the_cells_to_predict(toy):
 
 
 def test_stream_colours_cells_batch_by_batch_then_sends_the_result(toy, monkeypatch):
+    allow(monkeypatch, 0.75)
     reference = np.full((20, len(DIMENSION_NAMES)), 0.5)
     reference[:, DIMENSION_NAMES.index("tree_canopy")] = np.linspace(0.0, 1.0, 20)
     monkeypatch.setattr(baseline, "load", lambda region_id: reference)
     events = stream_events(BODY)
     types = [e["type"] for e in events]
-    assert types[0] == "start" and events[0]["cells_total"] == 6 and types[-1] == "result"
+    assert types[0] == "start" and events[0]["cells_total"] == 8 and types[-1] == "result"
     assert types.index("preference") < types.index("cells")                      # colours need the preference first
     assert events[types.index("preference")]["intensity"] == 1.0
     batches = [e["values"] for e in events if e["type"] == "cells"]
-    assert len(batches) == 4 and all(len(b) == 2 for b in batches)               # 3 batches, then the 2 cells of the widened limit
+    assert len(batches) == 4 and all(len(b) == 2 for b in batches)
     match = {cell: value for batch in batches for cell, value in batch}
     assert len(match) == 8                                                       # every cell is coloured exactly once
     by_path = [match[FAN_CELLS[2 * k]] for k in range(4)]
@@ -182,7 +210,8 @@ def test_stream_colours_cells_batch_by_batch_then_sends_the_result(toy, monkeypa
     assert [r["kind"] for r in events[-1]["routes"]] == KINDS
 
 
-def test_stream_without_an_area_baseline_sends_all_colours_once_at_the_end(toy):
+def test_stream_without_an_area_baseline_sends_all_colours_once_at_the_end(toy, monkeypatch):
+    allow(monkeypatch, 0.75)
     events = stream_events(BODY)
     batches = [e["values"] for e in events if e["type"] == "cells"]
     assert len(batches) == 1 and len(batches[0]) == 8 and events[-1]["type"] == "result" and events[-1]["area_mean"] == {}
@@ -217,7 +246,8 @@ def test_stream_preserves_request_id_across_workers(toy, monkeypatch, capsys):
     assert BODY["text"] not in output and "weights" not in output
 
 
-def test_candidates_show_the_length_match_tradeoff(toy):
+def test_candidates_show_the_length_match_tradeoff(toy, monkeypatch):
+    allow(monkeypatch, 0.75)
     data = client.post("/route", json=BODY).json()
     candidates = data["candidates"]
     assert (candidates[0]["detour"], candidates[0]["kind"]) == (0.0, "shortest")

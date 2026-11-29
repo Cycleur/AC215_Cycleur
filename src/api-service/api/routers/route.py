@@ -34,6 +34,19 @@ def plan(request: RoutePlanRequest):
         raise _http_error(exc) from exc
 
 
+@router.post("/route/prescore")
+def prescore(request: RoutePlanRequest):
+    """Score the cells around a pair of points ahead of planning, reporting progress as newline-delimited JSON events."""
+    record_fields(region=request.region_id)
+    try:
+        graph, prep = routing.prepare(request)
+    except _EXPECTED as exc:
+        raise _http_error(exc) from exc
+    record_fields(cell_count=len(prep.cells))
+    return StreamingResponse(routing.score_stream(graph, prep), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
 @router.post("/route/stream")
 def stream(request: RouteRequest):
     """Plan routes and report progress as newline-delimited JSON events (see routing.stream)."""

@@ -32,6 +32,7 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
       RAG_SERVICE_URL: ${RAG_SERVICE_URL:-http://rag-api:8001}
       RAG_GATEWAY_TIMEOUT_SECONDS: ${RAG_GATEWAY_TIMEOUT_SECONDS:-50}
+      SUNSETHUE_API_KEY: ${SUNSETHUE_API_KEY:-} # optional, from .env: without it sunset times are computed locally
 
     # Every 10 seconds Docker opens http://localhost:9000/ inside the container (get_index in service.py),
     # if it opens it counts as healthy, 5 failures in a row means unhealthy. docker compose ps shows the status directly.
