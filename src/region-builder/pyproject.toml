@@ -1,0 +1,38 @@
+# The region builder runs data-collector's code (aerial tiles) and routing-graph's code (road graph),
+# so it needs the data-collector packages plus scipy for the graph. After changing this, run `uv lock` again.
+[project]
+name = "greenpath-region-builder"
+version = "0.1.0"
+description = "GreenPath region builder: aerial tiles + road graph for one area, then scores from the Model Service"
+requires-python = ">=3.12"
+dependencies = [
+    # the same as data-collector (its cli.py is imported as a whole)
+    "fsspec>=2026.9.0",
+    "gcsfs>=2026.10.1",
+    "google-auth>=2.62.0",
+    "google-cloud-secret-manager>=2.24.0",
+    "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.3",
+    "numpy>=2.4.6",
+    "pandas>=3.1.0",
+    "pyarrow>=26.0.0",
+    "h3>=4.5.0",
+    "rasterio>=1.4.4",
+    "pyproj>=3.7.2",
+    "shapely>=2.2.0",
+    "geopandas>=1.2.0",
+    "pyrosm>=0.24.0",
+    "pystac-client>=0.9.1",
+    "planetary-computer>=1.0.0",
+    "requests>=2.34.2",
+    "mapbox-vector-tile>=2.2.0",
+    "mercantile>=1.2.1",
+    "pillow>=13.0.0",
+    "matplotlib>=3.11.2",
+    "folium>=0.20.0",
+    "tqdm>=4.70.1",
+    # routing-graph
+    "scipy>=1.15.0",
+    # region.json: the time zone of the area, for the advisor
+    "timezonefinder>=6.5.0",
+]
