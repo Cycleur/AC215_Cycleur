@@ -15,6 +15,7 @@ import Sidebar from '@/components/Sidebar';
 import { Icon } from '@/components/icons';
 import { DEFAULT_CUSTOM, ROUTE_LABELS, makeScale } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
+import { applyStep, buildHistory, buildRequest, buildRoute } from '@/lib/advisor.mjs';
 
 // Leaflet needs the browser's window, so the map is only rendered in the browser
 const HexMap = dynamic(() => import('@/components/HexMap'), { ssr: false });
@@ -74,9 +75,11 @@ export default function Home() {
     const [chosen, setChosen] = useState(null);
     const [locked, setLocked] = useState(false);
 
-    // Follow-up conversation. The assistant API answers each question on its own; the chosen route is kept with the
-    // ride so the coming agent can use it.
+    // Follow-up conversation. Once a route is chosen or locked, questions go to the ride advisor, which is given that
+    // route and the earlier turns of the ride.
     const [messages, setMessages] = useState([]);
+    const [advisorSteps, setAdvisorSteps] = useState([]);    // the "Thinking" lines of the answer being worked on
+    const advisorJob = useRef(null);                         // AbortController of that answer
     // Earlier turns of this ride (a description and its result, or questions and answers), kept when the ride is
     // described again or its points are moved
     const [history, setHistory] = useState([]);
@@ -260,9 +263,20 @@ export default function Home() {
         return job.current;
     }
 
+    // Drop an answer that is still being worked on: the ride or its route is about to change
+    function stopAdvisor() {
+        if (!advisorJob.current) return;
+        advisorJob.current.abort();
+        advisorJob.current = null;
+        setAdvisorSteps([]);
+        setPending(false);
+    }
+
     // Clear the ride on screen (the history keeps it)
     function clearRide() {
         nextJob();
+        stopAdvisor();
+        setAdvisorSteps([]);
         collected.current = {};
         setPoints({ origin: null, destination: null }); setPhase('idle'); setPlan(null); setValues({});
         setProgress({ done: 0, total: 0 }); setUnderstood(null); setExpand(null); setResult(null); setAsked('');
@@ -273,6 +287,7 @@ export default function Home() {
 
     // Move the current turn (description and result, and any questions) into the history, before a new one starts
     function archiveTurn() {
+        stopAdvisor();
         const items = [];
         if (asked) items.push({ id: uid(), role: 'user', text: asked });
         if (result) items.push({ id: uid(), role: 'assistant', text: resultSummary(result) });
@@ -467,22 +482,60 @@ export default function Home() {
         }
     }
 
-    // A question for the assistant, answered in the conversation on the right
+    // A question, answered in the conversation on the right: by the ride advisor when a route is chosen or locked, else
+    // (a retry after the route was let go) by the knowledge assistant, which only gets the question
     async function ask(question, retryId) {
         const id = rideRef.current;
+        const kind = chosen || selected;
+        const advised = (chosen || locked) && result?.routes.some(r => r.kind === kind) && points.origin && points.destination;
+        const earlier = [
+            ...history,
+            ...(asked ? [{ role: 'user', text: asked }] : []),
+            ...(result ? [{ role: 'assistant', text: resultSummary(result) }] : []),
+            ...messages,
+        ];
         setText('');
         setPending(true);
+        setAdvisorSteps([]);
         setMessages(list => (retryId ? list.filter(m => m.id !== retryId) : [...list, { id: uid(), role: 'user', text: question }]));
+        const abort = new AbortController();
+        advisorJob.current = abort;
+        const current = () => rideRef.current === id && advisorJob.current === abort;
+        const startedAt = Date.now();
+        let steps = [];
         try {
-            const reply = await DataService.RagChat(question);
-            if (rideRef.current !== id) return;
+            let reply;
+            if (advised) {
+                const answer = await DataService.AgentChat(buildRequest({
+                    question, turnId: uid(), rideId: id, history: buildHistory(earlier, question),
+                    route: buildRoute({ result, kind, locked, points, asked }),
+                }), event => {
+                    if (!current() || event.type !== 'step') return;
+                    steps = applyStep(steps, event);
+                    setAdvisorSteps(steps);
+                }, abort.signal);
+                reply = { ...answer, answer: answer.text };
+            } else {
+                reply = await DataService.RagChat(question);
+            }
+            if (!current()) return;
             if (typeof reply.answer !== 'string' || !reply.answer.trim()) throw new Error('No answer came back. Please try again.');
-            setMessages(list => [...list, { id: uid(), role: 'assistant', text: reply.answer, question, sources: Array.isArray(reply.sources) ? reply.sources : [] }]);
+            setMessages(list => [...list, {
+                id: uid(), role: 'assistant', text: reply.answer, question,
+                sources: Array.isArray(reply.sources) ? reply.sources : [],
+                recommendations: Array.isArray(reply.recommendations) ? reply.recommendations : undefined,
+                steps: steps.map(s => ({ ...s, live: false })),
+                seconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+            }]);
         } catch (error) {
-            if (rideRef.current !== id) return;
+            if (!current()) return;
             setMessages(list => [...list, { id: uid(), role: 'assistant', error: true, text: error.message || 'Could not connect. Please try again.', question }]);
         } finally {
-            if (rideRef.current === id) setPending(false);
+            if (current()) {
+                advisorJob.current = null;
+                setAdvisorSteps([]);
+                setPending(false);
+            }
         }
     }
 
@@ -623,7 +676,7 @@ export default function Home() {
 
             <ConversationPanel open={convoOpen} history={history} waiting={pendingAsk} asked={asked} phase={phase} plan={plan} understood={understood} progress={progress}
                 expand={expand} result={result} selected={selected} chosen={chosen} locked={locked} thinking={thinking} failure={failure}
-                messages={messages} pending={pending} onSelect={kind => selectRoute(kind)} onRetry={m => ask(m.question, m.id)}
+                messages={messages} pending={pending} advisorSteps={advisorSteps} onSelect={kind => selectRoute(kind)} onRetry={m => ask(m.question, m.id)}
                 onRetryRoutes={phase === 'done' && plan ? () => planRoutes(asked) : null} onQuote={quote} onClose={() => setConvoHidden(true)} />
 
             <div className="side-scrim" onClick={() => setSidebarOpen(false)} aria-hidden="true" />

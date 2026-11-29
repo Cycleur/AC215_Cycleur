@@ -36,6 +36,19 @@ const DataService = {
         if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'The assistant could not answer. Please try again.');
         return result;
     },
+    // Ask the ride advisor about the chosen route. onEvent gets each `step`; resolves with the `answer` event and
+    // rejects on an `error` event or a stream that ends without an answer.
+    AgentChat: async (body, onEvent, signal) => {
+        const response = await post('/advisor/chat', body, signal);
+        let answer = null;
+        for await (const event of readNdjson(response.body)) {
+            if (event.type === 'error') throw new Error(event.detail);
+            if (event.type === 'answer') answer = event;
+            else onEvent(event);
+        }
+        if (!answer) throw new Error('No answer came back. Please try again.');
+        return answer;
+    },
     // Route calculation stays in the backend; the map only displays returned results.
     Route: (body) => request('/route', body),
     // The shortest route and the cells that will be predicted, instantly (no text needed)

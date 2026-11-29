@@ -62,6 +62,14 @@ YAML
     identity vector-db greenpath-rag-service
 } > "${overlay}/kustomization.yaml"
 
+# The sunset forecast key, only when .env has it. It goes straight into a Secret, never into a file.
+if [[ -n "${SUNSETHUE_API_KEY:-}" ]]; then
+    kubectl --context "${context}" apply -f k8s/base/namespace.yaml
+    kubectl --context "${context}" -n greenpath create secret generic sunsethue \
+        --from-file=api-key=<(printf %s "${SUNSETHUE_API_KEY}") --dry-run=client -o yaml |
+        kubectl --context "${context}" apply -f -
+fi
+
 kubectl --context "${context}" apply -k "${overlay}"
 
 # Wait for every workload, Chroma first (RAG needs it), then for the Gateway's load balancer

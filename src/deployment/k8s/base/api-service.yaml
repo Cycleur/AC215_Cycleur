@@ -45,6 +45,9 @@ spec:
           ports: [{ name: http, containerPort: 9000 }]
           envFrom:
             - configMapRef: { name: api-config }
+          env:
+            - name: SUNSETHUE_API_KEY # deploy-k8s.sh makes the Secret from .env; without it sunset times are computed locally
+              valueFrom: { secretKeyRef: { name: sunsethue, key: api-key, optional: true } }
           resources:
             requests: { cpu: 500m, memory: 1Gi }
             limits: { memory: 2Gi } # the same memory as on Cloud Run

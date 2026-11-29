@@ -116,7 +116,9 @@ def env_for(service, client, model_concurrency):
             "MODEL_SERVICE_URL": model.uri, "MODEL_MAX_CONCURRENCY": str(model_concurrency),
             "RAG_SERVICE_URL": client.get_service(name=f"{PARENT}/services/greenpath-rag-service").uri,
             "LLM_PROVIDER": "gemini", "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
-            "GEMINI_LOCATION": os.getenv("GEMINI_LOCATION", "global")}
+            "GEMINI_LOCATION": os.getenv("GEMINI_LOCATION", "global"),
+            # optional, from .env: without it the advisor computes sunset times itself
+            **({"SUNSETHUE_API_KEY": os.environ["SUNSETHUE_API_KEY"]} if os.getenv("SUNSETHUE_API_KEY") else {})}
 
 
 # The Cloud Run settings for one service, built from SERVICES

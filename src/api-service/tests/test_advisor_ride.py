@@ -1,0 +1,333 @@
+"""Weather, sunset, elevation and the three recommendations: external services and the model are faked."""
+import json
+import re
+from datetime import date
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+
+from api.advisor import briefing, loop
+from api.advisor.model import MockModel, Reply
+from api.advisor.schemas import ChatRequest
+from api.advisor.tools import ToolContext, ToolResult, elevation, ride, sunset, sunsethue, weather
+from tests.test_advisor import Scripted, body, wants
+
+BOSTON = ZoneInfo("America/New_York")
+TOOLS = [weather.tool, sunset.tool, elevation.tool]
+
+
+def context():
+    return ToolContext(ChatRequest(**body()), 0)
+
+
+@pytest.fixture(autouse=True)
+def no_sunsethue(monkeypatch):
+    """A key in the developer's shell must not send tests to the real service."""
+    monkeypatch.delenv("SUNSETHUE_API_KEY", raising=False)
+    sunsethue._cache.clear()
+
+
+def sunset_api(monkeypatch, status=200, model_data=True, fail_sunrise=False):
+    """A fake Sunsethue in the shape of its documented answers. Returns the requests it received."""
+    sent = []
+
+    def get(url, params, headers, timeout):
+        sent.append({"url": url, "params": params, "headers": headers})
+        code = 500 if fail_sunrise and params["type"] == "sunrise" else status
+        data = {"type": params["type"], "model_data": False, "time": "2026-11-27T11:50:00.000Z"}
+        if params["type"] == "sunset":
+            data = {"type": "sunset", "model_data": model_data, "time": "2026-11-27T21:15:00.000Z",
+                    "magics": {"golden_hour": ["2026-11-27T20:31:00.000Z", "2026-11-27T21:30:00.000Z"],
+                               "blue_hour": ["2026-11-27T21:36:00.000Z", "2026-11-27T21:48:00.000Z"]}}
+            if model_data:
+                data.update(quality=0.45, cloud_cover=0.32, quality_text="Good")
+        return httpx.Response(code, json={"data": data, "next_expected_update": None}, request=httpx.Request("GET", url))
+
+    monkeypatch.setenv("SUNSETHUE_API_KEY", "test-key-123")
+    monkeypatch.setattr(sunsethue.httpx, "get", get)
+    return sent
+
+
+def forecast(monkeypatch, status=200, missing=False):
+    sent = []
+
+    def get(url, timeout, params):
+        sent.append(params)
+        times = [f"2026-11-27T{h:02d}:00" for h in range(24)]
+        hourly = {"time": times, "temperature_2m": [h / 2 for h in range(24)], "apparent_temperature": [h / 2 - 3 for h in range(24)],
+                  "precipitation_probability": [2] * 24, "precipitation": [0.0] * 24, "wind_speed_10m": [18.3] * 24,
+                  "wind_gusts_10m": [49.0] * 24, "weather_code": [0] * 24}
+        if missing:
+            hourly["temperature_2m"] = [None] * 24
+        return httpx.Response(status, json={"hourly": hourly}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(weather.httpx, "get", get)
+    return sent
+
+
+def heights(monkeypatch, values=None, boom=False):
+    def fetch(points):
+        if boom:
+            raise httpx.ConnectTimeout("slow")
+        return values if values is not None else [min(i, 6) * 5.0 for i in range(len(points))]
+
+    monkeypatch.setattr(elevation, "fetch", fetch)
+
+
+def test_ride_window_uses_the_routes_time_zone_and_an_assumed_speed():
+    start, end = ride.window({"start_in_minutes": 60}, context())
+    assert (f"{start:%H:%M}", f"{end:%H:%M}") == ("16:10", "16:43")        # 8.2 km at 15 km/h is 33 minutes
+    assert f"{ride.window({'start_in_minutes': 'soon'}, context())[0]:%H:%M}" == "15:10"
+
+
+def test_weather_covers_the_hours_of_the_ride_and_sends_a_rough_position(monkeypatch):
+    sent = forecast(monkeypatch)
+    result = weather.tool.run({}, context())                              # 15:10 to 15:43: the hours 15 and 16
+    assert dict(result.scores)["Temperature"] == "8 °C" and dict(result.scores)["Ride time"] == "15:10 to 15:43"
+    assert dict(result.scores)["Sky"] == "clear" and result.sources[0]["metadata"]["source_id"] == "open-meteo"
+    assert sent[0]["latitude"] == round(sent[0]["latitude"], 2) and sent[0]["timezone"] == "America/New_York"
+
+
+@pytest.mark.parametrize("how,code", [(dict(status=500), "weather_unavailable"), (dict(missing=True), "out_of_range")])
+def test_weather_failures(monkeypatch, how, code):
+    forecast(monkeypatch, **how)
+    result = weather.tool.run({}, context())
+    assert not result.ok and result.data["error"]["code"] == code
+
+
+@pytest.mark.parametrize("day,expected", [(date(2026, 11, 27), "16:14"), (date(2026, 6, 21), "20:25")])
+def test_sunset_matches_published_times(day, expected):
+    moment = sunset.sun_time(day, 42.355, -71.08, sunset.SUNSET, BOSTON)
+    hour, minute = map(int, expected.split(":"))
+    assert moment.date() == day and abs(moment.hour * 60 + moment.minute - hour * 60 - minute) <= 1
+
+
+def test_sunset_says_how_much_daylight_is_left():
+    facts = dict(sunset.tool.run({}, context()).scores)
+    assert facts["Sunset"] == "16:14" and facts["Daylight left after the ride"] == "31 min"
+    late = dict(sunset.tool.run({"start_in_minutes": 120}, context()).scores)
+    assert late["Ride ends after sunset by"] == "89 min"
+
+
+def test_a_ride_before_dawn_is_not_called_daylight():
+    early = ChatRequest(**body(client={"now": "2026-11-27T03:30:00-05:00", "tz": "America/New_York"}))
+    result = sunset.tool.run({}, ToolContext(early, 0))
+    facts = dict(result.scores)
+    assert facts["Sunrise"] in ("06:48", "06:49") and "Daylight left after the ride" not in facts
+    assert int(facts["Ride starts before sunrise by"].split()[0]) in (198, 199) and "before sunrise" in result.summary
+
+
+def test_without_a_key_nothing_is_sent_and_no_quality_is_claimed(monkeypatch):
+    monkeypatch.setattr(sunsethue.httpx, "get", lambda *a, **k: pytest.fail("no request without a key"))
+    result = sunset.tool.run({}, context())
+    assert "Sunset quality" not in dict(result.scores) and not result.sources and not result.note
+    assert "do not guess" in result.data["note"]
+
+
+def test_sunset_forecast_comes_first_and_the_key_stays_in_the_header(monkeypatch):
+    sent = sunset_api(monkeypatch)
+    result = sunset.tool.run({}, context())
+    facts = dict(result.scores)
+    assert facts["Sunset"] == "16:15" and facts["Sunrise"] == "06:50"           # the service's times, in Boston time
+    assert facts["Golden hour"] == "15:31 to 16:30" and facts["Blue hour"] == "16:36 to 16:48"
+    assert facts["Sunset quality"] == "good (45%)" and facts["Cloud cover at sunset"] == "32%"
+    assert facts["Dark by"] and "good (45%)" in result.summary and "note" not in result.data
+    assert result.sources[0]["metadata"]["source_id"] == "sunsethue"
+    assert [r["params"]["forecast"] for r in sent] == ["true", "false"]         # 5 credits, then 1
+    assert all(r["headers"] == {"x-api-key": "test-key-123"} and "test-key-123" not in str(r["params"]) + r["url"] for r in sent)
+    assert sent[0]["params"]["latitude"] == round(sent[0]["params"]["latitude"], 2)
+
+
+@pytest.mark.parametrize("wait, expected", [
+    (0, "yes, from 15:31 to 15:43"),                   # rides 15:10 to 15:43, golden hour 15:31 to 16:30
+    (120, "no, it is over before the ride starts"),
+    (-1, "no, the ride ends 18 min before it starts"),  # set off at 14:40: ends 15:13
+])
+def test_the_program_says_whether_the_ride_meets_the_golden_hour(monkeypatch, wait, expected):
+    sunset_api(monkeypatch)
+    changes = {"client": {"now": "2026-11-27T14:40:00-05:00", "tz": "America/New_York"}} if wait < 0 else {}
+    result = sunset.tool.run({"start_in_minutes": max(wait, 0)}, ToolContext(ChatRequest(**body(**changes)), 0))
+    assert dict(result.scores)["Ride during golden hour"] == expected
+
+
+def test_the_page_shows_fewer_sunset_facts_than_the_model_gets(monkeypatch):
+    sunset_api(monkeypatch)
+    result = sunset.tool.run({}, context())
+    page, model = dict(result.display), result.data["daylight"]
+    assert {"Blue hour", "Cloud cover at sunset", "Ride during golden hour", "Sunrise"} <= set(model) - set(page)
+    assert {"Sunset", "Dark by", "Golden hour", "Sunset quality", "Ride time"} <= set(page)
+
+
+def test_a_golden_hour_hours_away_is_just_no(monkeypatch):
+    sunset_api(monkeypatch)
+    early = ChatRequest(**body(client={"now": "2026-11-27T03:30:00-05:00", "tz": "America/New_York"}))
+    result = sunset.tool.run({}, ToolContext(early, 0))
+    assert result.data["daylight"]["Ride during golden hour"] == "no" and "Sunrise" in dict(result.display)
+
+
+def test_sunset_forecast_is_cached(monkeypatch):
+    sent = sunset_api(monkeypatch)
+    sunset.tool.run({}, context())
+    sunset.tool.run({}, context())
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("status", [400, 500])       # 400 is also "Exceeded daily quota"
+def test_sunset_falls_back_to_computed_times(monkeypatch, capsys, status):
+    sunset_api(monkeypatch, status=status)
+    result = sunset.tool.run({}, context())
+    facts = dict(result.scores)
+    assert result.ok and facts["Sunset"] == "16:14" and "Golden hour from" in facts and "Sunset quality" not in facts
+    assert not result.sources and "unavailable" in result.note
+    logged = capsys.readouterr().out
+    assert f'"status_code": {status}' in logged and "test-key-123" not in logged
+
+
+def test_sunset_without_a_forecast_for_that_day_claims_no_quality(monkeypatch):
+    sunset_api(monkeypatch, model_data=False)
+    result = sunset.tool.run({}, context())
+    assert dict(result.scores)["Sunset"] == "16:15" and "Sunset quality" not in dict(result.scores)
+    assert "do not guess" in result.data["note"]
+
+
+def test_a_failed_sunrise_call_keeps_the_sunset_forecast(monkeypatch):
+    sunset_api(monkeypatch, fail_sunrise=True)
+    facts = dict(sunset.tool.run({}, context()).scores)
+    assert facts["Sunset quality"] == "good (45%)" and facts["Sunrise"] in ("06:48", "06:49")
+
+
+def line(n=21):
+    return [(-71.06 - i * 0.0012, 42.36) for i in range(n)]       # a point about every 100 m
+
+
+def test_elevation_ignores_jitter_and_single_spikes():
+    flat = [5.0, 5.8, 4.9, 5.6, 19.0, 5.1, 5.9, 5.0, 5.7, 4.8, 5.5, 5.0, 5.6, 5.1, 5.4, 5.0, 5.3, 5.1, 5.2, 5.0, 5.1]
+    result = elevation.analyse(line(), flat)
+    assert result["climb_m"] < 2 and result["descent_m"] < 2
+
+
+def test_elevation_measures_a_hill():
+    hill = [3.0] * 5 + [3 + 5 * i for i in range(1, 6)] + [28.0] * 6 + [28 - 5 * i for i in range(1, 6)]
+    result = elevation.analyse(line(), hill)
+    assert 22 <= result["climb_m"] <= 28 and 22 <= result["descent_m"] <= 28
+    assert 4 <= result["steepest_pct"] <= 6 and 0.3 <= result["steepest_at_km"] <= 0.9
+
+
+@pytest.mark.parametrize("seconds, calls", [(0.4, 2), (10.0, 1)])
+def test_elevation_retries_a_server_error_only_when_it_came_back_quickly(monkeypatch, seconds, calls):
+    sent, clock = [], [0.0]
+
+    def post(url, **kwargs):
+        sent.append(kwargs["timeout"])
+        clock[0] += seconds
+        status = 502 if len(sent) == 1 else 200
+        samples = {"samples": [{"locationId": i, "value": "4.5"} for i in range(3)]}
+        return httpx.Response(status, json=samples, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(elevation.httpx, "post", post)
+    monkeypatch.setattr(elevation.time, "monotonic", lambda: clock[0])
+    elevation.fetch.cache_clear()
+    points = ((-71.06, 42.36), (-71.07, 42.36), (-71.08, 42.36))
+    if calls == 2:
+        assert elevation.fetch(points) == [4.5, 4.5, 4.5]
+    else:
+        with pytest.raises(httpx.HTTPStatusError):
+            elevation.fetch(points)
+    assert len(sent) == calls
+    elevation.fetch.cache_clear()
+
+
+def test_elevation_needs_most_points(monkeypatch):
+    heights(monkeypatch, values=[None] * 10 + [1.0, 2.0])
+    assert elevation.tool.run({}, context()).data["error"]["code"] == "no_data"
+
+
+def results(**broken):
+    base = {"weather": ToolResult({}, "", scores=[["Temperature", "6 °C"], ["Wind", "18 km/h"]]),
+            "sunset": ToolResult({}, "", scores=[["Sunset", "16:14"]]),
+            "elevation": ToolResult({}, "", scores=[["Total climb", "38 m"]])}
+    for topic in broken:
+        base[topic] = ToolResult.failed("x", "down", "down")
+    return base
+
+
+@pytest.mark.parametrize("text, accepted", [
+    ("It is -3 °C, dress warmly.", True), ("气温-3到-1度。", True), ("It is \u22123 °C.", True),
+    ("It is 3 °C, mild.", False), ("气温1度。", False), ("Wind of -18 km/h.", False), ("About 17-18 km/h of wind.", False),
+])
+def test_the_number_check_keeps_the_minus_sign(text, accepted):
+    allowed = briefing._allowed([["Temperature", "-3 to -1 °C"], ["Wind", "18 km/h"]])
+    assert (not briefing._numbers(text) - allowed) is accepted
+
+
+def test_a_range_written_with_a_hyphen_is_not_a_negative_number():
+    assert briefing._numbers("6-7 °C, 15:10-15:43") == {"6", "7", "15:10", "15:43"}
+
+
+def advice(**texts):
+    values = {"summary": "Yes.", "weather": "It is 6 °C, wear gloves.", "sunset": "Sunset is 16:14.", "elevation": "Climbs 38 m."}
+    values.update(texts)
+    return Reply(text=json.dumps(values))
+
+
+def compose(model, res):
+    from google.genai import types
+    contents = [types.Content(role="user", parts=[types.Part(text="ok to ride?")])]
+    return briefing.compose(model, "system", contents, "ok to ride?", res, [["Route length", "8.2 km"]], 30)
+
+
+def test_three_recommendations_in_order_with_their_facts():
+    summary, items, _ = compose(Scripted(advice(summary="Yes, all 8.2 km of it.")), results())
+    assert summary.startswith("Yes") and [i["topic"] for i in items] == ["weather", "sunset", "elevation"]
+    assert all(i["status"] == "ok" and i["facts"] for i in items)
+
+
+def test_an_invented_number_is_sent_back_once():
+    model = Scripted(advice(weather="It feels like -40 degrees."), advice())
+    _, items, _ = compose(model, results())
+    assert items[0]["text"] == "It is 6 °C, wear gloves." and "rejected" in model.seen[1]["contents"][-1].parts[-1].text
+
+
+def test_numbers_that_stay_wrong_are_replaced_by_the_facts():
+    bad = advice(sunset="Sunset is 4:14 pm.", summary="Go in 25 minutes.")
+    summary, items, _ = compose(Scripted(bad, bad), results())
+    assert summary == "Here is what I found for your ride." and items[1]["text"] == "Sunset: 16:14."
+    assert items[0]["text"] == "It is 6 °C, wear gloves."               # the good ones stay
+
+
+def test_an_unavailable_topic_has_no_numbers_or_facts():
+    reply = advice(sunset="I could not check the sunset, it is probably 16:30.")
+    _, items, _ = compose(Scripted(reply, reply), results(sunset=True))
+    assert items[1]["status"] == "unavailable" and "facts" not in items[1] and not re.search(r"\d", items[1]["text"])
+
+
+def test_unreadable_json_falls_back_to_the_facts():
+    summary, items, _ = compose(Scripted(Reply(text="sorry"), Reply(text="sorry")), results())
+    assert len(items) == 3 and items[2]["text"] == "Total climb: 38 m."
+
+
+def test_two_data_tools_bring_in_the_third_and_give_advice(monkeypatch):
+    forecast(monkeypatch)
+    heights(monkeypatch, boom=True)
+    text = json.dumps({"summary": "Fine.", "weather": "Mild.", "sunset": "Light enough.", "elevation": "Not checked."})
+    model = Scripted(wants("get_weather", "get_sunset"), Reply(text=text))
+    events = []
+    answer = loop.run(ChatRequest(**body()), model, TOOLS, events.append)
+    assert [r["status"] for r in answer["recommendations"]] == ["ok", "ok", "unavailable"]
+    assert answer["text"] == "Fine." and model.seen[-1]["tools"] == []
+    assert {"weather", "sunset", "elevation", "advice"} <= {e["key"] for e in events}
+    assert [s["chunk_id"] for s in answer["sources"]] == ["open-meteo"]
+
+
+def test_one_data_tool_gives_a_plain_answer(monkeypatch):
+    forecast(monkeypatch)
+    from tests.test_advisor import says
+    answer = loop.run(ChatRequest(**body()), Scripted(wants("get_weather"), says("Mild.")), TOOLS, lambda e: None)
+    assert answer["text"] == "Mild." and "recommendations" not in answer
+
+
+def test_the_offline_model_still_works(monkeypatch):
+    heights(monkeypatch)
+    answer = loop.run(ChatRequest(**body()), MockModel(), [elevation.tool], lambda e: None)
+    assert answer["text"].startswith("This is the offline test model")
