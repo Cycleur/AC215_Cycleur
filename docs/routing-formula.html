@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GreenPath 路线公式</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--ink:#16202a;--muted:#5d6b77;--line:#d9e0e6;--acc:#2c64a6;--accBg:#e6eef8;--code:#f0f3f6}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0e1418;--panel:#162028;--ink:#e3eaee;--muted:#93a1ab;--line:#2a3640;--acc:#7bb2ec;--accBg:#152739;--code:#1c2730}}
+:root[data-theme="dark"]{--bg:#0e1418;--panel:#162028;--ink:#e3eaee;--muted:#93a1ab;--line:#2a3640;--acc:#7bb2ec;--accBg:#152739;--code:#1c2730}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Noto Sans SC",sans-serif}
+main{max-width:920px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:26px;margin:0 0 6px;letter-spacing:-.01em}
+.sub{color:var(--muted);margin:0 0 24px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin:14px 0}
+h2{font-size:17px;margin:0 0 6px;display:flex;align-items:center;gap:10px}
+h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--accBg);color:var(--acc);font-size:13px;flex:none}
+p{margin:6px 0}
+.note{color:var(--muted);font-size:13.5px}
+.hero{border-color:var(--acc);background:linear-gradient(180deg,var(--accBg),var(--panel) 70%)}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding:4px 0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:1px 5px;border-radius:4px}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--acc);font-size:13.5px}
+pre{background:var(--code);border-radius:8px;padding:10px 12px;overflow-x:auto;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}
+</style>
+</head>
+<body>
+<main>
+<h1>GreenPath 路线公式</h1>
+<p class="sub">从 Gemini 的偏好权重和模型分数，到选出三条路线。和 <code>src/api-service/api/route_search.py</code>、<code>score_math.py</code> 一致。</p>
+
+<section class="hero">
+  <h2>一行版本</h2>
+  <p>每个敏感度 \(s\) 下的最佳路线：</p>
+  $$P^*(s)=\arg\min_{P\,\subseteq\,E_\delta}\;\mathbf 1_P^{\top}\Big[\boldsymbol\ell\odot\Big(\mathbf 1+s\,A\,\phi\big(\underbrace{\operatorname{clip}\!\big((X-\mathbf 1\boldsymbol\mu^{\top})\Sigma^{-1}\big)}_{Z}\,\mathbf d\big)\Big)\Big]$$
+  <p class="note">核心就是你画的那个矩阵乘法 \(Z\mathbf d\)：它给每个格子一个「符合程度」。后面的 \(\phi\)、\(A\)、\(\boldsymbol\ell\) 把它变成每条路段的代价，最后用最短路（Dijkstra）找出连通的路线。</p>
+</section>
+
+<section>
+  <h2>符号</h2>
+  <table>
+    <tr><th>符号</th><th>大小</th><th>含义</th></tr>
+    <tr><td>\(X\)</td><td>\(N\times 15\)</td><td>模型分数：每行一个格子（H3），每列一个景色维度，取值 0–1</td></tr>
+    <tr><td>\(B\)</td><td>\(N_B\times 15\)</td><td>区域基线：整个区域所有格子的分数，作为「好坏」的参照</td></tr>
+    <tr><td>\(\mathbf w\)</td><td>\(15\)</td><td>Gemini 给的偏好权重，每个在 \([-1,1]\)</td></tr>
+    <tr><td>\(\boldsymbol\ell\)</td><td>\(E\)</td><td>每条路段的长度（米）</td></tr>
+    <tr><td>\(A\)</td><td>\(E\times N\)</td><td>路段–格子矩阵：路段 \(e\) 经过格子 \(i\) 时 \(A_{ei}=1/|C_e|\)，否则 0（\(C_e\) 是路段经过的格子）</td></tr>
+    <tr><td>\(E_\delta\)</td><td></td><td>绕路椭圆内的路段：起点到终点最多多走 \(\delta\)</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2><span class="n">1</span>偏好：方向和强度</h2>
+  $$\kappa=\max_j |w_j|,\qquad \mathbf d=\frac{\mathbf w}{\kappa}\in[-1,1]^{15}$$
+  <p>\(\mathbf d\) 只管「往哪个方向偏」，\(\kappa\) 管「有多想要」：\(\kappa\le 0.4\) 推荐 efficient，\(\le 0.8\) 推荐 balanced，更大推荐 preferred。</p>
+</section>
+
+<section>
+  <h2><span class="n">2</span>标准化（相对整个区域）</h2>
+  $$\mu_j=\operatorname{mean}(B_{:,j}),\qquad \sigma_j=\max\!\big(\operatorname{std}(B_{:,j}),\,0.05\big),\qquad \Sigma=\operatorname{diag}(\sigma_1,\dots,\sigma_{15})$$
+  $$Z=\operatorname{clip}\!\Big((X-\mathbf 1\boldsymbol\mu^{\top})\,\Sigma^{-1},\;-3,\;3\Big)$$
+  <p>「树多」是相对这片区域而言的。\(\sigma\) 至少 0.05，避免把小于模型误差的差别放大；截断在 ±3，限制极端值。</p>
+</section>
+
+<section>
+  <h2><span class="n">3</span>核心：矩阵 × 偏好向量</h2>
+  $$\underbrace{\begin{bmatrix} t_1\\ t_2\\ \vdots\\ t_N\end{bmatrix}}_{\mathbf t\;(N\times 1)}
+  =\underbrace{\begin{bmatrix} z_{1,1} & z_{1,2} & \cdots & z_{1,15}\\ z_{2,1} & z_{2,2} & \cdots & z_{2,15}\\ \vdots & \vdots & \ddots & \vdots\\ z_{N,1} & z_{N,2} & \cdots & z_{N,15}\end{bmatrix}}_{Z\;(N\times 15)\text{：所有格子}}
+  \underbrace{\begin{bmatrix} d_1\\ d_2\\ \vdots\\ d_{15}\end{bmatrix}}_{\mathbf d\;(15\times 1)}
+  \qquad t_i=\sum_{j=1}^{15} z_{ij}\,d_j$$
+  <p>\(t_i\) 越大，格子 \(i\) 越符合这次的描述。注意顺序：矩阵在左、向量在右。</p>
+</section>
+
+<section>
+  <h2><span class="n">4</span>换算成「不匹配度」</h2>
+  <p>用区域基线的得分 \(\mathbf t^{B}=Z_B\,\mathbf d\) 的第 10、90 百分位做尺子，让每次请求的代价尺度一致：</p>
+  $$m_i=\phi(t_i)=1-\operatorname{clip}\!\left(\frac{t_i-p_{10}(\mathbf t^{B})}{p_{90}(\mathbf t^{B})-p_{10}(\mathbf t^{B})},\;0,\;1\right)\in[0,1]$$
+  $$m_i=1\;\;\text{若}\;\exists\, j\in H:\;X_{ij}<0.1\quad(\text{必须有的维度 }H\text{ 不达标}),\qquad m_i=0.5\;\;\text{若格子没有预测}$$
+  <p>\(m_i=0\) 最符合，\(m_i=1\) 最不符合。</p>
+</section>
+
+<section>
+  <h2><span class="n">5</span>从格子到路段</h2>
+  $$\bar{\mathbf m}=A\,\mathbf m,\qquad \bar m_e=\frac{1}{|C_e|}\sum_{i\in C_e} m_i$$
+  <p>每条路段取它经过的格子的平均不匹配度（建路网时每 40 米取一个格子）。</p>
+</section>
+
+<section>
+  <h2><span class="n">6</span>路段代价和最短路</h2>
+  $$\mathbf c(s)=\boldsymbol\ell\odot\big(\mathbf 1+s\,\bar{\mathbf m}\big),\qquad s\in\mathcal S=\{\,0.25\cdot 2^{k/2}: k=0,\dots,24\,\}=\{0.25,\dots,1024\}$$
+  $$P^*(s)=\arg\min_{P:\,o\to t,\;P\subseteq E_\delta}\;\sum_{e\in P} c_e(s)\qquad(\text{Dijkstra})$$
+  <p>\(s=0\) 就是最短路线 \(P_0\)；\(s\) 越大，越愿意为景色绕路。25 个 \(s\) 给出一组候选路线。</p>
+</section>
+
+<section>
+  <h2><span class="n">7</span>评价每条路线</h2>
+  $$L(P)=\sum_{e\in P}\ell_e,\qquad \operatorname{match}(P)=1-\frac{\sum_{e\in P}\ell_e\,\bar m_e}{L(P)},\qquad \operatorname{detour}(P)=\frac{L(P)}{L(P_0)}-1$$
+  <p>match：按长度加权，路线有多少比例符合描述（1 = 全程都符合）。</p>
+</section>
+
+<section>
+  <h2><span class="n">8</span>选出三条</h2>
+  $$\mathcal C=\big\{P^*(s)\;:\;s\in\mathcal S,\;\operatorname{match}(P)>\operatorname{match}(P_0)+0.005\big\}$$
+  $$P_k=\arg\max_{P\in\mathcal C}\;\operatorname{match}(P)\quad\text{s.t.}\quad \operatorname{detour}(P)\le f_k\,\delta_{\max},\;\;f_k\in\{0.2,\,0.5,\,1.0\},\;\;\operatorname{overlap}(P,\cdot)<0.7$$
+  <p>每个绕路预算里取最符合的一条，三条互相重合不超过 70%（相距 60 米以内算同一条街）、长度至少差 3%，而且越长的 match 越高。命名：最符合的叫 preferred，最短的叫 efficient，中间那条叫 balanced。\(\delta_{\max}\) 从 0.5 开始，不够三条就放宽到 0.75、1.0；还不够时，给已选路线用过的路段加价（惩罚法），找出不同的路线，标为 alternative。</p>
+  <p class="note">地图上的热力图用的是同一个 \(t_i\)，只是标准化的参照换成了当前已打分的格子（<code>score_math.combine</code>），权重用 \(\mathbf w\) 而不是 \(\mathbf d\)。</p>
+</section>
+
+<section>
+  <h2>LaTeX 源码</h2>
+  <p class="note">可以直接粘到 Overleaf、Notion 或 Google Docs 的公式里。</p>
+  <details open><summary>一行版本</summary>
+<pre>P^*(s)=\arg\min_{P\,\subseteq\,E_\delta}\;\mathbf 1_P^{\top}\Big[\boldsymbol\ell\odot\Big(\mathbf 1+s\,A\,\phi\big(\operatorname{clip}\big((X-\mathbf 1\boldsymbol\mu^{\top})\Sigma^{-1}\big)\,\mathbf d\big)\Big)\Big]</pre></details>
+  <details><summary>矩阵乘法（第 3 步）</summary>
+<pre>\underbrace{\begin{bmatrix} t_1\\ \vdots\\ t_N\end{bmatrix}}_{\mathbf t}
+=\underbrace{\begin{bmatrix} z_{1,1} &amp; \cdots &amp; z_{1,15}\\ \vdots &amp; \ddots &amp; \vdots\\ z_{N,1} &amp; \cdots &amp; z_{N,15}\end{bmatrix}}_{Z\;(N\times 15)}
+\underbrace{\begin{bmatrix} d_1\\ \vdots\\ d_{15}\end{bmatrix}}_{\mathbf d}</pre></details>
+  <details><summary>标准化、不匹配度、代价（第 2、4、6 步）</summary>
+<pre>Z=\operatorname{clip}\big((X-\mathbf 1\boldsymbol\mu^{\top})\Sigma^{-1},-3,3\big),\quad \sigma_j=\max(\operatorname{std}(B_{:,j}),0.05)
+
+m_i=1-\operatorname{clip}\left(\frac{t_i-p_{10}(\mathbf t^{B})}{p_{90}(\mathbf t^{B})-p_{10}(\mathbf t^{B})},0,1\right)
+
+\mathbf c(s)=\boldsymbol\ell\odot(\mathbf 1+s\,A\,\mathbf m),\qquad \operatorname{match}(P)=1-\frac{\sum_{e\in P}\ell_e\bar m_e}{\sum_{e\in P}\ell_e}</pre></details>
+</section>
+</main>
+<script>
+addEventListener('DOMContentLoaded', () => renderMathInElement(document.body, {
+  delimiters: [{left: '$$', right: '$$', display: true}, {left: '\\(', right: '\\)', display: false}],
+  ignoredTags: ['pre', 'code', 'script', 'style'],
+}));
+</script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 990" width="1600" height="990" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="GreenPath: one route request"><title>GreenPath: one route request</title><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#6b7782"/></marker></defs><rect width="1600" height="990" fill="#ffffff"/><text x="40" y="52" font-size="28" font-weight="750" fill="#1f2933" text-anchor="start">GreenPath · One Route Request</text>
+<text x="40" y="78" font-size="14.5" font-weight="400" fill="#5d6974" text-anchor="start">From “plan my ride” to three scenic routes on the map: what api-service does, step by step</text>
+<rect x="330" y="104" width="1210" height="54" rx="6" fill="#fff" stroke="#9b8fb5" stroke-width="1.6"/>
+<text x="935" y="137" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Frontend · Next.js PWA — ride text, start &amp; end on the map</text>
+<rect x="330" y="292" width="1230" height="532" rx="10" fill="none" stroke="#c7a7a7" stroke-width="1.6" stroke-dasharray="8 6"/>
+<text x="346" y="814" font-size="15" font-weight="700" fill="#b56b6b" text-anchor="start">api-service · FastAPI</text>
+<rect x="40" y="330" width="250" height="232" rx="8" fill="#fff" stroke="#5c6f9e" stroke-width="1.8"/>
+<text x="165" y="356" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">In the api-service image</text>
+<rect x="54" y="368" width="222" height="182" rx="6" fill="none" stroke="#5c6f9e" stroke-width="1.3" stroke-dasharray="5 4"/>
+<rect x="66" y="378" width="198" height="76" rx="8" fill="#e4e8f3" stroke="none" stroke-width="1.2"/>
+<text x="165" y="402" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Road graph</text>
+<text x="165" y="421" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">OSM bike graph,</text>
+<text x="165" y="437" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">H3 cells along each edge</text>
+<rect x="66" y="464" width="198" height="76" rx="8" fill="#e4e8f3" stroke="none" stroke-width="1.2"/>
+<text x="165" y="488" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Area baseline</text>
+<text x="165" y="507" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">mean and σ of every</text>
+<text x="165" y="523" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">dimension in the area</text>
+<text x="165" y="582" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">built offline by routing-graph</text>
+<polyline points="290,416 360,416" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<rect x="360" y="330" width="210" height="232" rx="8" fill="#ffffff" stroke="#c7a7a7" stroke-width="1.8"/>
+<text x="465.0" y="358" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Prepare</text>
+<text x="465.0" y="376" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">route_search.prepare</text>
+<rect x="391.1" y="388" width="147.7" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="465.0" y="403.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">snap ends to the roads</text>
+<rect x="398.8" y="416" width="132.3" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="465.0" y="431.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">detour ellipse ≤ 0.5×</text>
+<rect x="409.7" y="444" width="110.7" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="465.0" y="459.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">H3 cells inside it</text>
+<rect x="630" y="300" width="210" height="130" rx="8" fill="#ffffff" stroke="#c7a7a7" stroke-width="1.8"/>
+<text x="735.0" y="328" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Preference Agent</text>
+<text x="735.0" y="346" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">agent.py</text>
+<rect x="676.3" y="358" width="117.4" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="735.0" y="373.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">15 weights in (−1, 1)</text>
+<rect x="665.6" y="386" width="138.8" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="735.0" y="401.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">must-haves · ≤ 3 tries</text>
+<rect x="630" y="470" width="210" height="130" rx="8" fill="#ffffff" stroke="#c7a7a7" stroke-width="1.8"/>
+<text x="735.0" y="498" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Model Client</text>
+<text x="735.0" y="516" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">model_client.py</text>
+<rect x="659.0" y="528" width="152.1" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="735.0" y="543.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">≤ 30 batches, in parallel</text>
+<rect x="683.7" y="556" width="102.6" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="735.0" y="571.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">retry 429 / 5xx</text>
+<text x="735" y="455" font-size="11.5" font-weight="500" fill="#5d6974" text-anchor="middle" font-style="italic">both run at the same time</text>
+<rect x="890" y="300" width="190" height="130" rx="8" fill="#eee3fb" stroke="#8a63cf" stroke-width="2"/>
+<text x="985" y="334" font-size="16" font-weight="750" fill="#1f2933" text-anchor="middle">Gemini</text>
+<text x="985" y="354" font-size="12.5" font-weight="600" fill="#6b47b0" text-anchor="middle">3.1 Flash-Lite</text>
+<text x="985" y="380" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">Vertex AI · HTTPS 443</text>
+<text x="985" y="398" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">JSON checked by Pydantic</text>
+<text x="985" y="414" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">all-zero fallback</text>
+<rect x="890" y="470" width="190" height="130" rx="8" fill="#fde5d1" stroke="#d9853f" stroke-width="2"/>
+<text x="985" y="504" font-size="15" font-weight="750" fill="#1f2933" text-anchor="middle">Model Service ×4</text>
+<text x="985" y="524" font-size="12" font-weight="600" fill="#a9622a" text-anchor="middle">DINOv2-S · HTTP 8080</text>
+<text x="985" y="550" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">aerial tile from GCS</text>
+<text x="985" y="568" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">→ 15 scores (0–1)</text>
+<text x="985" y="584" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">per H3 cell</text>
+<rect x="1130" y="330" width="200" height="232" rx="8" fill="#ffffff" stroke="#c7a7a7" stroke-width="1.8"/>
+<text x="1230.0" y="358" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Score Cells</text>
+<text x="1230.0" y="376" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">route_search.py</text>
+<rect x="1167.3" y="388" width="125.4" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="1230.0" y="403.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">z-score vs baseline</text>
+<rect x="1178.2" y="416" width="103.6" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="1230.0" y="431.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">clip ±3, σ ≥ 0.05</text>
+<rect x="1168.8" y="444" width="122.4" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="1230.0" y="459.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">mismatch m per cell</text>
+<rect x="1181.9" y="472" width="96.2" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="1230.0" y="487.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">no score → 0.5</text>
+<rect x="1130" y="618" width="200" height="150" rx="8" fill="#ffffff" stroke="#c7a7a7" stroke-width="1.8"/>
+<text x="1230.0" y="646" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Route Search</text>
+<text x="1230.0" y="664" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">Dijkstra</text>
+<rect x="1163.6" y="676" width="132.8" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="1230.0" y="691.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">edge cost ℓ·(1 + s·m̄)</text>
+<rect x="1172.0" y="704" width="116.0" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="1230.0" y="719.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">25 sensitivities s</text>
+<rect x="1164.1" y="732" width="131.9" height="22" rx="11.0" fill="#e7eaf0"/>
+<text x="1230.0" y="747.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">pick distinct routes</text>
+<rect x="1370" y="330" width="170" height="232" rx="8" fill="#fff" stroke="#1f2933" stroke-width="2"/>
+<text x="1455" y="358" font-size="15.5" font-weight="750" fill="#1f2933" text-anchor="middle">Routes</text>
+<rect x="1420.2" y="372" width="69.5" height="22" rx="11.0" fill="#d9dde3"/>
+<text x="1455" y="387.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">shortest</text>
+<rect x="1420.0" y="402" width="70.0" height="22" rx="11.0" fill="#d9dde3"/>
+<text x="1455" y="417.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">efficient</text>
+<rect x="1421.7" y="432" width="66.5" height="22" rx="11.0" fill="#d9dde3"/>
+<text x="1455" y="447.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">balanced</text>
+<rect x="1417.0" y="462" width="76.0" height="22" rx="11.0" fill="#d9dde3"/>
+<text x="1455" y="477.14" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">preferred</text>
+<text x="1455" y="510" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">+ recommended one</text>
+<text x="1455" y="527" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">+ score profile per</text>
+<text x="1455" y="543" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">dimension</text>
+<polygon points="1455,635 1537,693 1455,751 1373,693" fill="#fff6d8" stroke="#d1a92b" stroke-width="1.8"/>
+<text x="1455" y="689" font-size="13" font-weight="700" fill="#1f2933" text-anchor="middle">3 different</text>
+<text x="1455" y="706" font-size="13" font-weight="700" fill="#1f2933" text-anchor="middle">routes?</text>
+<polyline points="465,158 465,206" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="465" y="226" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Input</text>
+<text x="465" y="244" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">POST /api/route/stream</text>
+<text x="465" y="260" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">text · origin · destination · region</text>
+<polyline points="465,270 465,328" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="1455,330 1455,268" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="1455" y="228" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Output</text>
+<text x="1455" y="246" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">NDJSON event stream</text>
+<text x="1455" y="262" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">preference · cells · result</text>
+<polyline points="1455,210 1455,160" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="1230,330 1230,160" fill="none" stroke="#b07a2a" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="1220" y="236" font-size="12" font-weight="700" fill="#b07a2a" text-anchor="end">cells</text>
+<text x="1220" y="252" font-size="11" font-weight="400" fill="#5d6974" text-anchor="end">heat map, as each</text>
+<text x="1220" y="266" font-size="11" font-weight="400" fill="#5d6974" text-anchor="end">batch comes back</text>
+<polyline points="570,365 630,365" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="600" y="357" font-size="11" font-weight="500" fill="#5d6974" text-anchor="middle">text</text>
+<polyline points="570,535 630,535" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="600" y="527" font-size="11" font-weight="500" fill="#5d6974" text-anchor="middle">cell ids</text>
+<polyline points="840,365 890,365" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<polyline points="840,535 890,535" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<polyline points="1080,365 1130,365" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="1105" y="357" font-size="11" font-weight="500" fill="#5d6974" text-anchor="middle">weights</text>
+<polyline points="1080,535 1130,535" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="1105" y="527" font-size="11" font-weight="500" fill="#5d6974" text-anchor="middle">scores</text>
+<polyline points="1230,562 1230,618" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="1330,693 1373,693" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="1455,635 1455,562" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="1465" y="616" font-size="12.5" font-weight="700" fill="#3d8a4f" text-anchor="start">Yes</text>
+<polyline points="1455,751 1455,790 735,790 735,600" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="1445" y="772" font-size="12.5" font-weight="700" fill="#b54848" text-anchor="end">No</text>
+<text x="1090" y="782" font-size="11.5" font-weight="500" fill="#5d6974" text-anchor="middle">widen the detour: 0.75×, then 1.0× · score only the new cells</text>
+<text x="40" y="876" font-size="15" font-weight="700" fill="#1f2933" text-anchor="start">Follow-up · ask about the route</text>
+<text x="40" y="895" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="start">RAG over a cycling knowledge base</text>
+<rect x="330" y="872" width="210" height="62" rx="8" fill="#ffffff" stroke="#9b8fb5" stroke-width="1.8"/>
+<text x="435.0" y="898" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Chat panel</text>
+<text x="435.0" y="918" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">frontend</text>
+<polyline points="540,903 580,903" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="580" y="872" width="210" height="62" rx="8" fill="#ffffff" stroke="#c7a7a7" stroke-width="1.8"/>
+<text x="685.0" y="898" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">api-service</text>
+<text x="685.0" y="918" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">/api/rag/chat · proxy</text>
+<polyline points="790,903 830,903" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="830" y="872" width="210" height="62" rx="8" fill="#e6e1f4" stroke="#8879c2" stroke-width="1.8"/>
+<text x="935.0" y="898" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">RAG Service</text>
+<text x="935.0" y="918" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">embed the question</text>
+<polyline points="1040,903 1080,903" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="1080" y="872" width="210" height="62" rx="8" fill="#eef0f3" stroke="#8f99a4" stroke-width="1.8"/>
+<text x="1185.0" y="898" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Vector DB</text>
+<text x="1185.0" y="918" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">Chroma · top-k chunks</text>
+<polyline points="1290,903 1330,903" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="1330" y="872" width="210" height="62" rx="8" fill="#eee3fb" stroke="#8a63cf" stroke-width="1.8"/>
+<text x="1435.0" y="898" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Gemini</text>
+<text x="1435.0" y="918" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">answers from the chunks</text></svg>
