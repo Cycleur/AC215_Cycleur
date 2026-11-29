@@ -18,7 +18,7 @@ def baseline_check(monkeypatch):
     return check
 
 
-def live_lookup(model_max=3, model_concurrency=8, missing=None):
+def live_lookup(model_max=6, model_concurrency=8, missing=None):
     # Fake Cloud Run lookups: upstream URLs, and how many calls the live model-service takes at once (for the API budget check)
     def lookup(*, name):
         if missing and name.endswith("/" + missing):
@@ -62,7 +62,7 @@ def test_deploy_settings_and_access(monkeypatch, service, new, baseline_check):
     assert template.revision.startswith(s["name"] + "-")
     assert container.image.endswith(f"/greenpath/{s['name']}:test")
     # the numbers that must not get mixed up between services
-    expected = {"model": (3, 8, "8", "32Gi"), "api": (1, 20, "2", "2Gi"), "frontend": (3, 20, "1", "512Mi")}[service]
+    expected = {"model": (6, 8, "8", "32Gi"), "api": (1, 20, "2", "2Gi"), "frontend": (3, 20, "1", "512Mi")}[service]
     assert (template.scaling.max_instance_count, template.max_instance_request_concurrency,
             container.resources.limits["cpu"], container.resources.limits["memory"]) == expected
     assert config.scaling.max_instance_count == expected[0]
@@ -81,7 +81,7 @@ def test_deploy_settings_and_access(monkeypatch, service, new, baseline_check):
     if service == "model":
         assert env == {"GREENPATH_BUCKET": cli.BUCKET, "DATASETS": "1026_Full_data", "TORCH_THREADS": "8"}
     elif service == "api":
-        assert env["MODEL_MAX_CONCURRENCY"] == "24" and env["MODEL_SERVICE_URL"] == "https://model.run.app"
+        assert env["MODEL_MAX_CONCURRENCY"] == "48" and env["MODEL_SERVICE_URL"] == "https://model.run.app"
         assert env["RAG_SERVICE_URL"] == "https://rag.run.app" and env["LLM_PROVIDER"] == "gemini"
     else:
         assert env == {"API_SERVICE_URL": "https://api.run.app"}
@@ -99,12 +99,12 @@ def test_deploy_settings_and_access(monkeypatch, service, new, baseline_check):
 
 
 def test_api_budget_must_fit_model_instances(monkeypatch, baseline_check):
-    # the live model-service takes 3 instances x 8 requests = 24, the API wants 30 calls at once: refuse before touching anything
+    # the live model-service takes 6 instances x 8 requests = 48, the API wants 60 calls at once: refuse before touching anything
     client = Mock()
     client.get_service.side_effect = live_lookup()
     monkeypatch.setattr(cli.run_v2, "ServicesClient", Mock(return_value=client))
     with pytest.raises(SystemExit, match="Deploy the model first"):
-        cli.deploy("api", model_concurrency=30)
+        cli.deploy("api", model_concurrency=60)
     client.update_service.assert_not_called()
     client.create_service.assert_not_called()
     # the old CPU model-service (30 instances x 1 request each) takes 30

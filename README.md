@@ -42,6 +42,7 @@ What is still to do, then what changed in this milestone. The full previous READ
 **Evaluation**
 
 - [ ] Model Evaluation: Comparing our model with Gemini 2.5 flash to discuss the necessity of the model training with street view. ![Hailang](https://img.shields.io/badge/Hailang-e07a1f?style=flat-square)![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
+- [ ] Service speed test (Model running time/downloading time) (CPUs/GPUs) (GKE/Cloud Run) ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
 
 
 **Later (12.1-12.14), smaller ideas**
@@ -127,8 +128,8 @@ The same app, two deployments; they can run at the same time.
 
 | | Cloud Run (live now) | GKE (new) |
 |---|---|---|
-| Model service | **GPU**: up to 3 instances in us-east4, 1 NVIDIA L4 each, 8 batches at a time | **CPU**: 4 pods × 3 CPUs, one batch at a time each |
-| API → model concurrency | `MODEL_MAX_CONCURRENCY=24` | `MODEL_MAX_CONCURRENCY=4` (per API copy) |
+| Model service | **GPU**: up to 6 instances in us-east4, 1 NVIDIA L4 each, 8 batches at a time | **CPU**: 4 pods × 3 CPUs, one batch at a time each |
+| API → model concurrency | `MODEL_MAX_CONCURRENCY=48` | `MODEL_MAX_CONCURRENCY=4` (per API copy) |
 | Speed (Boston, 2098 cells) | Fast | About 2 minutes |
 | Model image | `greenpath-model-service:gpu` | The same image; with no GPU it scores on the CPU |
 | Scaling and cost | Scales to 0, pay per use | Fixed 7 nodes, billed every hour it runs |
@@ -136,6 +137,6 @@ The same app, two deployments; they can run at the same time.
 | Service-to-service calls | HTTPS with ID tokens | Plain HTTP inside the cluster |
 | Deploy with | `python cli.py --deploy` / `--test` | Pulumi + `scripts/deploy-k8s.sh` |
 
-Why GKE is on CPU: our 3 L4s are Cloud Run quota. GKE uses the separate Compute Engine GPU quota, which allows
+Why GKE is on CPU: our 6 L4s are Cloud Run quota. GKE uses the separate Compute Engine GPU quota, which allows
 only 1 GPU for the whole project, and L4 machines are often unavailable in the zone. With more quota, GKE moves to
 GPU by adding an L4 node pool and `nvidia.com/gpu: 1` to the model pods; the image does not change.

@@ -22,9 +22,9 @@ Locally, use an `http://` URL and no token: `gcloud run services proxy greenpath
 
 ## Speed and batching
 
-- Up to 3 instances (our quota is 3 L4 in us-east4), each 8 vCPU / 32 GiB + 1 L4, 0 when idle. It takes 8 requests at a time, so tiles for some batches download while the GPU scores others.
+- Up to 6 instances (our quota is 6 L4 in us-east4), each 8 vCPU / 32 GiB + 1 L4, 0 when idle. It takes 8 requests at a time, so tiles for some batches download while the GPU scores others. A new GPU instance needs about 40 s to start, so a short ride is mostly scored by the instances that are already warm.
 - Each request logs `download_s`, `decode_s` and `model_s` (bucket, CPU, GPU) next to `seconds`, to see which part is slow.
-- api-service still splits a region into up to 30 batches of at least 10 cells, and sends at most 24 at once (`MODEL_MAX_CONCURRENCY`, 3 instances x 8), shared by all users.
+- api-service still splits a region into up to 30 batches of at least 10 cells, and sends at most 48 at once (`MODEL_MAX_CONCURRENCY`, 6 instances x 8), shared by all users; one request alone sends at most its 30.
 - A GPU instance is billed while it is up (Cloud Run requires instance-based billing for GPUs), and stops about 15 minutes after the last request.
 - Cold start pulls a bigger image (CUDA torch) and starts the GPU. Cloud Run may reject calls to a cold service (500, 429, 503), so `model_client.py` retries 429/5xx after waiting 2, 4, 8, then 15 s, up to 8 retries and about 90 s of waiting per batch. Time spent in Cloud Run's queue does not count, because Cloud Run can hold a request for 2 minutes before rejecting it. Request timeout is 300 s.
 - The image uses the CUDA 12.6 build of torch on amd64 (it falls back to CPU without a GPU). A local build on an Apple chip Mac gets the CPU build.

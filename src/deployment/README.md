@@ -10,11 +10,11 @@ RAG is deployed separately (`src/rag-service/deploy`). Settings for each service
 
 | service | region | who can call it | instances | requests per instance | CPU / memory |
 |---|---|---|---|---|---|
-| model | us-east4 | api-service only | 0-3, one L4 GPU each | 8 | 8 / 32 GiB |
+| model | us-east4 | api-service only | 0-6, one L4 GPU each | 8 | 8 / 32 GiB |
 | api | us-central1 | frontend only | 0-1 | 20 | 2 / 2 GiB |
 | frontend | us-central1 | everyone | 0-3 | 20 | 1 / 512 MiB |
 
-The API sends at most `--model-concurrency` model calls at once (default: what model-service takes, 3 instances x 8 = 24). `--deploy --service api` refuses to deploy if the live model-service cannot take that many, so deploy the model first.
+The API sends at most `--model-concurrency` model calls at once (default: what model-service takes, 6 instances x 8 = 48). `--deploy --service api` refuses to deploy if the live model-service cannot take that many, so deploy the model first.
 The model image is `:gpu` by default; `--tag latest` deploys the old CPU image.
 
 Routing baselines are versioned by `src/api-service/data/baselines/manifest.json`.

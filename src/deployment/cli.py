@@ -49,12 +49,13 @@ BASELINE_MANIFEST = Path(__file__).resolve().parents[1] / "api-service" / "data"
 # Everything that differs between the three services
 #   invoker: who may call it, "allUsers" means public, otherwise the service account of the caller
 #   region / tag: only written when different from GCP_REGION / latest
-#   model: up to 3 instances, each with one L4 GPU (our quota is 3 L4 in us-east4); 8 CPUs and 32 GiB is Cloud Run's recommended
+#   model: up to 6 instances, each with one L4 GPU (our quota is 6 L4 in us-east4); 8 CPUs and 32 GiB is Cloud Run's recommended
 #          size for an L4 (at least 4 and 16 GiB), the CPUs decode the aerial tiles for the GPU; each instance takes 8 requests at a
-#          time, so some batches download their tiles while the GPU scores others
+#          time, so some batches download their tiles while the GPU scores others (16 was tried: an instance is already
+#          full at 8, each batch just took twice as long, and Cloud Run scaled out later)
 #   api: a single instance, so all users share one budget of MODEL_MAX_CONCURRENCY model calls; 20 requests at a time
 SERVICES = {
-    "model": dict(name="greenpath-model-service", cpu="8", memory="32Gi", max_instances=3, concurrency=8, timeout=300,
+    "model": dict(name="greenpath-model-service", cpu="8", memory="32Gi", max_instances=6, concurrency=8, timeout=300,
                   region="us-east4", gpu="nvidia-l4", tag="gpu",
                   invoker="greenpath-api-service", local_url="http://host.docker.internal:8080"),
     "api": dict(name="greenpath-api-service", cpu="2", memory="2Gi", max_instances=1, concurrency=20, timeout=900,
