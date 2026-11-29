@@ -77,6 +77,36 @@ def test_route_card_describes_the_chosen_route_without_coordinates():
     assert "-71.0" not in card and "42.3" not in card
 
 
+CONDITIONS = dict(speed_limit_mapped=0.88, speed_limit_max_mph=30, over_25mph=0.14, lit=0.67, unlit=0, bike_path=0.1,
+                  bike_lane=0.19, shared_lane=0.07, unpaved=0, surface_mapped=1, traffic_lights=14, against_one_way_m=2193,
+                  restricted_turns=0)
+
+
+def with_conditions(**changes):
+    route = body()["route"]
+    for option in route["routes"]:
+        option["conditions"] = {**CONDITIONS, **changes}
+    return ChatRequest(**body(route=route))
+
+
+def test_route_card_reports_the_streets_and_what_is_unknown():
+    card = context.route_card(with_conditions())
+    assert "posted limits up to 30 mph, 14% of the route is above 25 mph; mapped for 88%" in card
+    assert "67% mapped as lit, 33% not mapped (unknown)" in card and "14 junctions with traffic lights" in card
+    assert "2193 m of the route goes against one-way streets" in card and "signed as not allowed" not in card
+    assert "14 traffic lights, 29% on bike paths or lanes, 2193 m against one-way streets" in card
+
+
+def test_a_route_without_road_data_says_nothing_about_streets():
+    assert "Street data" not in context.route_card(ChatRequest(**body()))
+    assert "not mapped (unknown)" in context.route_card(with_conditions(speed_limit_max_mph=None))
+
+
+def test_unknown_condition_fields_are_refused():
+    with pytest.raises(ValueError):
+        with_conditions(surprise=1)
+
+
 def test_time_is_shown_in_the_area_of_the_route():
     card = context.route_card(request(client={"now": "2026-11-27T20:10:00Z", "tz": "Asia/Shanghai"}))
     assert "2026-11-27 15:10" in card

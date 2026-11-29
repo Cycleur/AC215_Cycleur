@@ -49,6 +49,8 @@ const DataService = {
         if (!answer) throw new Error('No answer came back. Please try again.');
         return answer;
     },
+    // Places matching what has been typed, inside the supported area
+    Geocode: async (q, signal) => (await (await post('/geocode', { q, region_id: REGION }, signal)).json()).places,
     // Route calculation stays in the backend; the map only displays returned results.
     Route: (body) => request('/route', body),
     // The shortest route and the cells that will be predicted, instantly (no text needed)

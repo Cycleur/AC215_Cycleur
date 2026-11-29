@@ -15,7 +15,8 @@ NUMBER = re.compile(r"(?:(?<![0-9])-)?\d+(?:[.:]\d+)?")
 MINUS_SIGNS = str.maketrans({"\u2212": "-", "\uff0d": "-", ",": " "})
 
 INSTRUCTION = """Now answer the rider with ride advice, as JSON.
-- "summary": one or two sentences that answer their question overall. Preferably no numbers.
+- "summary": first answer their question overall, judging by the weather, daylight and hills. Preferably no numbers.
+  Then, only if the route goes against one-way streets, add one more sentence that warns about it.
 - "weather", "sunset", "elevation": one or two sentences each: what that fact means for this rider and what to do.
 - Write every field in the same language as the rider's question quoted below (not the language of these instructions).
 - Use only numbers written in the facts below, copied exactly (times stay in 24-hour form). Do not convert or compute.
@@ -45,7 +46,7 @@ def _fallback(result: ToolResult) -> str:
 
 
 def compose(model, system: str, contents: list, question: str, results: dict[str, ToolResult], route_facts,
-            timeout_s: float):
+            timeout_s: float, street_facts=()):
     """Return (summary, recommendations, (prompt tokens, output tokens))."""
     facts = {topic: ({"status": "ok", "facts": dict(results[topic].scores)} if results[topic].ok
                      else {"status": "unavailable"}) for topic in TOPICS}
@@ -53,7 +54,8 @@ def compose(model, system: str, contents: list, question: str, results: dict[str
     ask = types.Part(text=f"{INSTRUCTION}\n<data>\nRider's question: {quoted}\nFacts: {json.dumps(facts, ensure_ascii=False)}\n</data>")
     turn = types.Content(role="user", parts=[*contents[-1].parts, ask])      # one user turn, after the tool results
     allowed = {topic: (_allowed(results[topic].scores + route_facts) if results[topic].ok else set()) for topic in TOPICS}
-    allowed["summary"] = set().union(*allowed.values()) | _allowed(route_facts)
+    # street numbers belong in the summary only (the one-way warning), not in the weather, sunset or hill texts
+    allowed["summary"] = set().union(*allowed.values()) | _allowed(route_facts) | _allowed(list(street_facts))
     advice, wrong, tokens = None, {}, [0, 0]
     for _ in range(2):
         reply = model.generate(system, [*contents[:-1], turn], [], timeout_s, schema=Advice)

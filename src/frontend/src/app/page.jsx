@@ -11,6 +11,7 @@ import ConversationPanel, { resultSummary } from '@/components/ConversationPanel
 import PointMenu from '@/components/PointMenu';
 import RouteInfo from '@/components/RouteInfo';
 import HomeScreen from '@/components/Home';
+import RoutePicker from '@/components/RoutePicker';
 import Sidebar from '@/components/Sidebar';
 import { Icon } from '@/components/icons';
 import { DEFAULT_CUSTOM, ROUTE_LABELS, makeScale } from '@/components/palette';
@@ -23,6 +24,8 @@ const HexMap = dynamic(() => import('@/components/HexMap'), { ssr: false });
 // Outline of the supported area, [[south, west], [north, east]]: the bounding box of the Boston road graph
 const AREA = [[42.3309, -71.1224], [42.3815, -71.0522]];
 const inArea = ({ lat, lng }) => lat >= AREA[0][0] && lat <= AREA[1][0] && lng >= AREA[0][1] && lng <= AREA[1][1];
+const NO_POINTS = { origin: null, destination: null };
+const samePoint = (a, b) => a === b || (!!a && !!b && a.lat === b.lat && a.lng === b.lng);
 const toLatLng = routes => routes.flatMap(r => r.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
 
 const RIDES_KEY = 'cycleur-rides-v2';
@@ -51,7 +54,8 @@ export default function Home() {
     const [rideId, setRideId] = useState(null);
     const rideRef = useRef(null);
     rideRef.current = rideId;
-    const [points, setPoints] = useState({ origin: null, destination: null });
+    const [points, setPoints] = useState({ origin: null, destination: null });   // the confirmed start and destination
+    const [draft, setDraft] = useState(NO_POINTS);           // what the two fields show; becomes `points` on Confirm
     const [phase, setPhase] = useState('idle');              // idle (picking points) | planning | ready | running | done
     const [plan, setPlan] = useState(null);                  // {shortest, cells}
     const [values, setValues] = useState({});                // H3 cell -> match (0 poor .. 1 good, null = no score)
@@ -249,13 +253,12 @@ export default function Home() {
         wasTalking.current = talking;
     }, [talking]);
 
-    // Esc stops moving a point
+    // Esc gives up point changes that were not confirmed
     useEffect(() => {
-        if (!adjusting) return undefined;
-        const key = e => { if (e.key === 'Escape') setAdjusting(null); };
+        const key = e => { if (e.key === 'Escape') cancelPoints(); };
         window.addEventListener('keydown', key);
         return () => window.removeEventListener('keydown', key);
-    }, [adjusting]);
+    }, [adjusting, draft, points, phase]);      // eslint-disable-line react-hooks/exhaustive-deps
 
     function nextJob() {
         job.current.abort?.abort();
@@ -278,7 +281,7 @@ export default function Home() {
         stopAdvisor();
         setAdvisorSteps([]);
         collected.current = {};
-        setPoints({ origin: null, destination: null }); setPhase('idle'); setPlan(null); setValues({});
+        setPoints({ origin: null, destination: null }); setDraft(NO_POINTS); setPhase('idle'); setPlan(null); setValues({});
         setProgress({ done: 0, total: 0 }); setUnderstood(null); setExpand(null); setResult(null); setAsked('');
         setThinking(null); setFailure(''); setMessage(''); setSelected(null); setPin(null); setHover(null);
         setChosen(null); setLocked(false); setMessages([]); setPending(false); setHeat('off'); setScanKey(null);
@@ -335,6 +338,7 @@ export default function Home() {
         collected.current = ride.values || {};
         setRideId(ride.id);
         setPoints(ride.points || { origin: null, destination: null });
+        setDraft(ride.points || NO_POINTS);
         setPlan(ride.plan || null);
         setValues(collected.current);
         setUnderstood(ride.understood || null);
@@ -362,50 +366,57 @@ export default function Home() {
         if (narrow) setSidebarOpen(false);
     }
 
-    // Two taps set the start and the destination. After that a tap only matters while a point is being moved (its
-    // "Adjust" button); a new ride starts from the sidebar.
-    async function pickPoint(latlng) {
-        if (adjusting) { movePoint(adjusting, latlng); return; }
-        if (phase !== 'idle' || points.destination) return;
-        if (!inArea(latlng)) { setMessage('Tap inside the dashed outline: that is the area we cover.'); return; }
+    // The two fields (RoutePicker) and map taps only fill a draft; Confirm turns it into the ride's points and plans.
+    function setDraftPoint(which, point) {
+        if (point && !inArea(point)) { setMessage('Choose a spot inside the dashed outline: that is the area we cover.'); return; }
         setMessage('');
-        if (!points.origin) { setPoints({ origin: latlng, destination: null }); return; }
-        const current = nextJob();
-        setPoints({ ...points, destination: latlng });
-        setPhase('planning');
-        try {
-            const planned = await DataService.RoutePlan({
-                origin: { lat: points.origin.lat, lon: points.origin.lng },
-                destination: { lat: latlng.lat, lon: latlng.lng },
-            }, current.abort.signal);
-            if (current.id !== job.current.id) return;
-            setPlan(planned);
-            setFocus({ key: `plan-${current.id}`, points: toLatLng([planned.shortest]) });
-            setPhase('ready');
-        } catch (error) {
-            if (current.id !== job.current.id) return;
-            setPoints({ origin: points.origin, destination: null });
-            setPhase('idle');
-            setMessage(error.status === 422 ? 'No route between those two spots. Try another pair.' : 'Could not plan a route. Please try again.');
+        const next = { ...draft, [which]: point };
+        setDraft(next);
+        // a typed place may be out of view: show both ends (a tapped one is on screen already)
+        if (point?.name && next.origin && next.destination) {
+            setFocus({ key: `points-${point.lat},${point.lng}`, points: [[next.origin.lat, next.origin.lng], [next.destination.lat, next.destination.lng]] });
         }
+        // the next tap fills what is still missing; with both set, taps do nothing until a field is picked again
+        setAdjusting(!point ? which : !next.origin ? 'origin' : !next.destination ? 'destination' : null);
     }
 
-    // Move the start or the destination: the earlier turn goes to the history and a new shortest route is planned
-    async function movePoint(which, latlng) {
-        if (!inArea(latlng)) { setMessage('Tap inside the dashed outline: that is the area we cover.'); return; }
-        const before = points;
-        const moved = { ...points, [which]: latlng };
-        archiveTurn();
+    // A tap on the map fills the field that is waiting for it
+    function pickPoint(latlng) {
+        if (phase === 'planning' || phase === 'running') return;
+        const which = adjusting || (phase === 'idle' ? (!draft.origin ? 'origin' : !draft.destination ? 'destination' : null) : null);
+        if (which) setDraftPoint(which, { lat: latlng.lat, lng: latlng.lng });
+    }
+
+    function swapPoints() {
+        setMessage('');
+        setAdjusting(null);
+        setDraft({ origin: draft.destination, destination: draft.origin });
+    }
+
+    // Give up the changes that were not confirmed
+    function cancelPoints() {
+        setMessage('');
+        setAdjusting(null);
+        if (phase !== 'idle') setDraft(points);
+    }
+
+    // Confirm: plan the shortest route between the two drafted points. A ride that already had routes keeps its earlier
+    // turn in the history, and gets new routes once it is described again.
+    async function confirmPoints() {
+        const next = draft;
+        if (!next.origin || !next.destination) return;
+        const before = points, had = phase !== 'idle';
+        if (had) archiveTurn();
         const current = nextJob();
         collected.current = {};
         setMessage(''); setAdjusting(null); setPointHover(null);
-        setPoints(moved); setPhase('planning');
+        setPoints(next); setPhase('planning');
         setResult(null); setValues({}); setUnderstood(null); setExpand(null); setAsked(''); setThinking(null); setFailure('');
         setSelected(null); setPin(null); setHover(null); setChosen(null); setLocked(false); setHeat('off'); setScanKey(null);
         try {
             const planned = await DataService.RoutePlan({
-                origin: { lat: moved.origin.lat, lon: moved.origin.lng },
-                destination: { lat: moved.destination.lat, lon: moved.destination.lng },
+                origin: { lat: next.origin.lat, lon: next.origin.lng },
+                destination: { lat: next.destination.lat, lon: next.destination.lng },
             }, current.abort.signal);
             if (current.id !== job.current.id) return;
             setPlan(planned);
@@ -413,9 +424,9 @@ export default function Home() {
             setPhase('ready');
         } catch (error) {
             if (current.id !== job.current.id) return;
-            setPoints(before);
-            setPhase('ready');
-            setMessage(error.status === 422 ? 'No route to that spot. Try another one.' : 'Could not plan a route. Please try again.');
+            setPoints(before);                      // the fields keep what was typed, so it can be corrected
+            setPhase(had ? 'ready' : 'idle');
+            setMessage(error.status === 422 ? 'No route between those two spots. Try another pair.' : 'Could not plan a route. Please try again.');
         }
     }
 
@@ -542,7 +553,7 @@ export default function Home() {
     function submit(event) {
         event.preventDefault();
         const sent = text.trim();
-        if (!sent || phase === 'planning' || phase === 'running' || pending || adjusting) return;
+        if (!sent || phase === 'planning' || phase === 'running' || pending || editing) return;
         setConvoHidden(false);
         // Before the points are set, the words wait for them; with a route but nothing locked or chosen, they describe
         // the ride again for the same points; once a route is locked or chosen, they are questions about it
@@ -579,28 +590,34 @@ export default function Home() {
     const hasValues = useMemo(() => Object.keys(values).length > 0, [values]);
     const hasConvo = !!asked || messages.length > 0 || !!failure || !!pendingAsk || history.length > 0;
     const convoOpen = hasConvo && !convoHidden;
+    const unconfirmed = !samePoint(draft.origin, points.origin) || !samePoint(draft.destination, points.destination);
+    const editing = phase !== 'idle' && unconfirmed;         // routes on screen, and the fields no longer match them
+    const planningBusy = phase === 'planning' || phase === 'running';
+    const bothDrafted = !!draft.origin && !!draft.destination;
     const hint = message
-        || (adjusting ? `Tap the map to move the ${adjusting === 'origin' ? 'start' : 'destination'} · Esc to cancel`
-        : phase === 'idle' ? (points.origin ? 'Tap the map to set the destination' : 'Tap the map to set the start')
+        || (adjusting && phase !== 'idle' && !planningBusy ? `Tap the map to set the ${adjusting === 'origin' ? 'start' : 'destination'} · Esc to cancel`
+        : editing ? (bothDrafted ? 'Confirm to update the routes · Esc to cancel' : 'Set both points, or press Esc to cancel')
+        : phase === 'idle' ? (bothDrafted ? 'Check the two points, then Confirm'
+            : draft.origin ? 'Set the destination: type it or tap the map' : 'Set the start: type it or tap the map')
             : phase === 'planning' ? 'Finding the shortest route…'
                 : phase === 'ready' && !asked ? `Shortest route ${(plan.shortest.distance_m / 1000).toFixed(1)} km. Now describe your ride` : '');
-    const placeholder = pendingAsk ? (points.origin ? 'Tap the destination on the map…' : 'Tap the start on the map…')
+    const placeholder = pendingAsk ? (bothDrafted ? 'Confirm the two points…' : draft.origin ? 'Now set the destination…' : 'Now set the start…')
         : phase === 'planning' ? 'Finding the shortest route…'
         : phase === 'running' ? 'Working on your routes…'
             : talking ? `Ask for advice on the ${ROUTE_LABELS[chosen || selected] || 'chosen'} route…`
                 : phase === 'ready' && !asked ? 'Describe the ride you want'
                     : phase === 'done' ? 'Describe a different ride for these two points…'
-                        : 'Describe the ride you want, then tap the start and the destination';
-    const canSend = !!text.trim() && phase !== 'planning' && phase !== 'running' && !pending && !adjusting;
+                        : 'Describe the ride you want';
+    const canSend = !!text.trim() && phase !== 'planning' && phase !== 'running' && !pending && !editing;
     const legendOn = hasValues && (heat === 'scan' || heat === 'settle' || heat === 'shown');
     const heatToggle = phase === 'done' && hasValues && (heat === 'hidden' || heat === 'shown');
     // Pixels the panels cover, so the map frames the routes in the open part
     const inset = narrow
-        ? { top: 130, right: 16, bottom: convoOpen ? window.innerHeight * 0.48 : 120, left: 16 }
-        : { top: 72, right: 16, bottom: 120, left: (sideOpen ? sideWidth : SIDE_RAIL) + (convoOpen ? PANEL_GAP + panelW : 0) + 16 };
+        ? { top: phase === 'idle' ? 130 : 250, right: 16, bottom: convoOpen ? window.innerHeight * 0.48 : 40, left: 16 }
+        : { top: phase === 'idle' ? 72 : 190, right: 16, bottom: 120, left: (sideOpen ? sideWidth : SIDE_RAIL) + (convoOpen ? PANEL_GAP + panelW : 0) + 16 };
 
     // The cards over the route lines: the pinned one, and the one under the pointer
-    const routeCards = project => !adjusting && result && result.routes.map(r => {
+    const routeCards = project => !editing && result && result.routes.map(r => {
         if (locked && r.kind !== selected) return null;
         const pinned = r.kind === selected && !!pin;
         const hovered = hover?.kind === r.kind;
@@ -614,12 +631,12 @@ export default function Home() {
 
     return (
         <main ref={appRef} className="app" data-view={view} data-side={sidebarOpen === null ? 'auto' : sideOpen ? 'open' : 'closed'} data-convo={convoOpen ? 'open' : 'closed'}
-            data-tone={basemap === 'satellite' ? 'dark' : 'light'} data-resizing={resizing || undefined} data-adjusting={adjusting || undefined} style={{ '--side-w': `${sideWidth}px` }}>
+            data-tone={basemap === 'satellite' ? 'dark' : 'light'} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px` }}>
             <div className="map-area">
                 <HexMap scan={scan} values={values} heat={heat} colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
-                    points={points} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
+                    points={draft} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
                     onRouteHover={(kind, latlng) => setHover(kind ? { kind, latlng } : null)} onRouteSelect={selectRoute}
-                    adjustable={!!points.destination && (phase === 'ready' || phase === 'done') && !adjusting} onPointHover={hoverPoint} faded={!!adjusting || phase === 'planning'}
+                    adjustable={!!points.destination && (phase === 'ready' || phase === 'done') && !adjusting && !editing} onPointHover={hoverPoint} faded={editing || phase === 'planning'}
                     basemap={basemap} labels={labels} mapColours={mapColours} area={AREA} focus={focus} inset={inset} overlay={project => (
                         <>
                             {routeCards(project)}
@@ -635,6 +652,12 @@ export default function Home() {
                     <div key={`${phase}-${message ? 'm' : ''}`} className={message ? 'status warn' : 'status'} role="status">
                         {phase === 'planning' && <span className="spinner" />}{hint}
                     </div>
+                )}
+
+                {view === 'map' && (
+                    <RoutePicker draft={draft} armed={adjusting} busy={planningBusy} canConfirm={unconfirmed && bothDrafted && !planningBusy}
+                        canCancel={editing && !planningBusy} within={inArea} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
+                        onSwap={swapPoints} onConfirm={confirmPoints} onCancel={cancelPoints} />
                 )}
 
                 <div className="map-controls">

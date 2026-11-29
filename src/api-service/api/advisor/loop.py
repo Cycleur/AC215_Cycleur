@@ -140,7 +140,7 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
                     try:
                         summary, recommendations, tokens = briefing.compose(
                             model, system, contents, request.message, {k: v[1] for k, v in topics.items()}, route_facts,
-                            deadline - time.monotonic())
+                            deadline - time.monotonic(), context.street_facts(chosen.conditions))
                     except Exception as error:
                         if time.monotonic() >= deadline:
                             raise AdvisorTimeout("The assistant took too long. Please try again.") from error

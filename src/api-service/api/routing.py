@@ -44,6 +44,23 @@ class RouteGeometry(BaseModel):
     coordinates: list[tuple[float, float]] = Field(min_length=2)    # GeoJSON order: (lon, lat)
 
 
+class RoadConditions(BaseModel):
+    """What OpenStreetMap records about a route's streets. Shares are of the route's length; untagged parts are unknown."""
+    speed_limit_mapped: float = Field(ge=0, le=1)
+    speed_limit_max_mph: float | None = None
+    over_25mph: float = Field(ge=0, le=1)
+    lit: float = Field(ge=0, le=1)
+    unlit: float = Field(ge=0, le=1)
+    bike_path: float = Field(ge=0, le=1, description="Away from cars")
+    bike_lane: float = Field(ge=0, le=1)
+    shared_lane: float = Field(ge=0, le=1, description="Only painted sharrows")
+    unpaved: float = Field(ge=0, le=1)
+    surface_mapped: float = Field(ge=0, le=1)
+    traffic_lights: int = Field(ge=0)
+    against_one_way_m: int = Field(ge=0, description="Metres ridden against a one-way street (the search does not obey them)")
+    restricted_turns: int = Field(ge=0, description="Turns along the route that are signed as not allowed")
+
+
 class RouteOption(BaseModel):
     kind: RouteKind
     geometry: RouteGeometry
@@ -53,6 +70,7 @@ class RouteOption(BaseModel):
     alternative: bool = Field(default=False, description="True for an option that is no better than another route on both length and match "
                                                          "(for example the shortest route): it only offers other streets")
     profile: dict[str, float] = Field(description="Mean predicted score along the route for each dimension the user cares about")
+    conditions: RoadConditions | None = None
 
 
 class RouteCandidate(BaseModel):
@@ -215,7 +233,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         return RouteOption(
             kind=kind, geometry=RouteGeometry(coordinates=graph.route_coords(candidate.nodes, candidate.edges)),
             distance_m=round(candidate.length_m, 1), detour=round(candidate.length_m / prep.base_length - 1, 4),
-            match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()})
+            match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()},
+            conditions=graph.conditions(candidate.nodes, candidate.edges))
 
     routes = [option("shortest", result.shortest)] + [option(kind, c) for kind, c in result.options.items()]
     for r in routes[1:]:        # an option that another route (the shortest one included) beats on length and on match only offers other streets

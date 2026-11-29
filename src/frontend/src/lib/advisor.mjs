@@ -67,6 +67,7 @@ export function buildRoute({ result, kind, locked, points, asked }) {
         routes: result.routes.map(r => ({
             kind: r.kind, distance_m: r.distance_m, detour: r.detour, match: r.match,
             alternative: !!r.alternative, profile: topFive(r.profile),
+            ...(r.conditions ? { conditions: r.conditions } : {}),      // rides saved before the road data have none
         })),
         recommended: result.recommended,
         selected: kind,

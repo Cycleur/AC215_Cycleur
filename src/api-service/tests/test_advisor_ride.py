@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
+from google.genai import types
+
 from api.advisor import briefing, loop
 from api.advisor.model import MockModel, Reply
 from api.advisor.schemas import ChatRequest
@@ -305,6 +307,14 @@ def test_an_unavailable_topic_has_no_numbers_or_facts():
 def test_unreadable_json_falls_back_to_the_facts():
     summary, items, _ = compose(Scripted(Reply(text="sorry"), Reply(text="sorry")), results())
     assert len(items) == 3 and items[2]["text"] == "Total climb: 38 m."
+
+
+def test_street_numbers_are_allowed_in_the_summary_only():
+    streets = [["One-way streets", "2193 m of the route goes against one-way streets"]]
+    model = Scripted(advice(summary="Careful: 2193 m is against one-way streets.", weather="Walk 2193 m."), advice(weather="Walk 2193 m."))
+    summary, recs, _ = briefing.compose(model, "s", [types.Content(role="user", parts=[types.Part(text="q")])], "q", results(), [], 5,
+                                        streets)
+    assert recs[0]["text"] == "Temperature: 6 °C. Wind: 18 km/h."        # a weather text may not quote it
 
 
 def test_two_data_tools_bring_in_the_third_and_give_advice(monkeypatch):

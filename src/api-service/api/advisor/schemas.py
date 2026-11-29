@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from api.routing import Coordinate, RouteKind
+from api.routing import Coordinate, RoadConditions, RouteKind
 from api.schemas import DimensionName
 
 MAX_HISTORY = 12           # messages: 6 turns
@@ -51,6 +51,10 @@ class Wish(Strict):
     must_have: list[DimensionName] = Field(default_factory=list, max_length=15)
 
 
+class Conditions(RoadConditions):
+    model_config = ConfigDict(extra="forbid")
+
+
 class RouteSummary(Strict):
     kind: RouteKind
     distance_m: float = Field(ge=0)
@@ -58,6 +62,7 @@ class RouteSummary(Strict):
     match: float = Field(ge=0, le=1)
     alternative: bool = False
     profile: dict[DimensionName, float] = Field(default_factory=dict, max_length=5)
+    conditions: Conditions | None = None      # what OpenStreetMap records about the streets of this route
 
 
 class Route(Strict):
