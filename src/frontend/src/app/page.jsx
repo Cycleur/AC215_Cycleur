@@ -105,6 +105,7 @@ export default function Home() {
     // The cells on the map. heat: off | scan (predicting) | settle (done, fading by itself) | hidden | shown (toggle)
     const [heat, setHeat] = useState('off');
     const [scanKey, setScanKey] = useState(null);
+    const [scoring, setScoring] = useState(null);            // {done, total} while the places are scored ahead of planning
     const [basemap, setBasemap] = useState('satellite');
     const [labels, setLabels] = useState(true);
     // Cell colours: {id: aurora | viridis | custom, custom: {poor, middle, good}}
@@ -282,7 +283,7 @@ export default function Home() {
         setAdvisorSteps([]);
         collected.current = {};
         setPoints({ origin: null, destination: null }); setDraft(NO_POINTS); setPhase('idle'); setPlan(null); setValues({});
-        setProgress({ done: 0, total: 0 }); setUnderstood(null); setExpand(null); setResult(null); setAsked('');
+        setProgress({ done: 0, total: 0 }); setUnderstood(null); setExpand(null); setResult(null); setAsked(''); setScoring(null);
         setThinking(null); setFailure(''); setMessage(''); setSelected(null); setPin(null); setHover(null);
         setChosen(null); setLocked(false); setMessages([]); setPending(false); setHeat('off'); setScanKey(null);
         setConvoHidden(false); setPendingAsk(''); setHistory([]); setAdjusting(null); setPointHover(null);
@@ -400,6 +401,28 @@ export default function Home() {
         if (phase !== 'idle') setDraft(points);
     }
 
+    // Score the places around the confirmed points straight away, so a description is answered from what is already there.
+    // The same signal as the planning job: new points or a description end the progress report (the server finishes and
+    // keeps what it scored, so after moving a point only the places not covered before are new).
+    async function scoreAhead(next, planned, current) {
+        setScoring({ done: 0, total: planned.cells.length });
+        setScanKey(`score-${current.id}`);
+        setHeat('scan');
+        try {
+            await DataService.Prescore({
+                origin: { lat: next.origin.lat, lon: next.origin.lng },
+                destination: { lat: next.destination.lat, lon: next.destination.lng },
+            }, e => {
+                if (current.id === job.current.id && e.type === 'progress') setScoring({ done: e.done, total: e.total });
+            }, current.abort.signal);
+        } catch {
+            if (current.id !== job.current.id) return;      // nothing to tell: planning scores whatever is missing
+        }
+        if (current.id !== job.current.id) return;
+        setScoring(null);
+        setHeat('hidden');
+    }
+
     // Confirm: plan the shortest route between the two drafted points. A ride that already had routes keeps its earlier
     // turn in the history, and gets new routes once it is described again.
     async function confirmPoints() {
@@ -412,7 +435,7 @@ export default function Home() {
         setMessage(''); setAdjusting(null); setPointHover(null);
         setPoints(next); setPhase('planning');
         setResult(null); setValues({}); setUnderstood(null); setExpand(null); setAsked(''); setThinking(null); setFailure('');
-        setSelected(null); setPin(null); setHover(null); setChosen(null); setLocked(false); setHeat('off'); setScanKey(null);
+        setSelected(null); setPin(null); setHover(null); setChosen(null); setLocked(false); setHeat('off'); setScanKey(null); setScoring(null);
         try {
             const planned = await DataService.RoutePlan({
                 origin: { lat: next.origin.lat, lon: next.origin.lng },
@@ -422,6 +445,7 @@ export default function Home() {
             setPlan(planned);
             setFocus({ key: `plan-${current.id}`, points: toLatLng([planned.shortest]) });
             setPhase('ready');
+            if (!pendingAsk) scoreAhead(next, planned, current);       // a waiting description is planned right away instead
         } catch (error) {
             if (current.id !== job.current.id) return;
             setPoints(before);                      // the fields keep what was typed, so it can be corrected
@@ -444,7 +468,7 @@ export default function Home() {
         if (asked || messages.length || failure) archiveTurn();
         const current = nextJob();
         collected.current = {};
-        setSelected(null); setPin(null); setHover(null); setChosen(null); setLocked(false); setAdjusting(null);
+        setSelected(null); setPin(null); setHover(null); setChosen(null); setLocked(false); setAdjusting(null); setScoring(null);
         setAsked(description);
         setText('');
         setFailure('');
@@ -600,7 +624,8 @@ export default function Home() {
         : phase === 'idle' ? (bothDrafted ? 'Check the two points, then Confirm'
             : draft.origin ? 'Set the destination: type it or tap the map' : 'Set the start: type it or tap the map')
             : phase === 'planning' ? 'Finding the shortest route…'
-                : phase === 'ready' && !asked ? `Shortest route ${(plan.shortest.distance_m / 1000).toFixed(1)} km. Now describe your ride` : '');
+                : phase === 'ready' && !asked ? `Shortest route ${(plan.shortest.distance_m / 1000).toFixed(1)} km. Now describe your ride`
+                    + (scoring ? ` · reading the satellite images ${scoring.done} of ${scoring.total}` : '') : '');
     const placeholder = pendingAsk ? (bothDrafted ? 'Confirm the two points…' : draft.origin ? 'Now set the destination…' : 'Now set the start…')
         : phase === 'planning' ? 'Finding the shortest route…'
         : phase === 'running' ? 'Working on your routes…'

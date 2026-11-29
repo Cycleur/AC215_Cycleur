@@ -60,7 +60,7 @@ class RequestLoggingMiddleware:
                 failed = status >= 400 or "error_type" in context
                 route = scope["path"] == "/route" or scope["path"].startswith("/route/")
                 event = "route_failed" if route and failed else "route_completed" if route else "request_failed" if failed else "request_completed"
-                fields = {k: context[k] for k in ("region", "cell_count", "model_batch_count", "route_count",
+                fields = {k: context[k] for k in ("region", "cell_count", "model_batch_count", "cells_cached", "route_count",
                                                  "used_fallback", "error_type", "stream_status_code") if k in context}
                 log_event(event, "Route request completed" if route and not failed else "Request failed" if failed else "Request completed",
                           severity="ERROR" if failed else "INFO", http_method=scope["method"],

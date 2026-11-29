@@ -51,6 +51,15 @@ const DataService = {
     },
     // Places matching what has been typed, inside the supported area
     Geocode: async (q, signal) => (await (await post('/geocode', { q, region_id: REGION }, signal)).json()).places,
+    // Score the places around two points before the ride is described. onEvent gets {type: 'progress', done, total}; an
+    // `error` event rejects. Planning works without it, it just has to score then.
+    Prescore: async (body, onEvent, signal) => {
+        const response = await post('/route/prescore', body, signal);
+        for await (const event of readNdjson(response.body)) {
+            if (event.type === 'error') throw new Error(event.detail);
+            onEvent(event);
+        }
+    },
     // Route calculation stays in the backend; the map only displays returned results.
     Route: (body) => request('/route', body),
     // The shortest route and the cells that will be predicted, instantly (no text needed)

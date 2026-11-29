@@ -8,8 +8,8 @@ Steps (see plan_route in routing.py for the orchestration):
      are offered, spread over the allowed extra length (20 %, 50 % and 100 % of the maximum detour), clearly different
      from each other and from the shortest route (they run along each other for at most MAX_OVERLAP of their length) and in length (at least
      MIN_LENGTH_STEP apart), each longer one fitting the preference better than the shorter ones. When the preference
-     does not yield three such routes, the caller widens the maximum detour (LADDER) and, as a last resort, different
-     routes are added with a penalty method, so that every request gets three options whenever the road network allows.
+     does not yield three such routes, different routes are added with a penalty method, so that every request gets three
+     options whenever the road network allows inside the maximum detour (detour_limit).
 
 The preference weights are split into a direction (what to look for, scaled so the largest weight is 1) and an
 intensity (the largest absolute weight). Mismatch uses the direction only; the intensity only chooses which of the
@@ -29,8 +29,10 @@ from api.road_graph import Graph, NoRouteError
 SENSITIVITIES = tuple(0.25 * 2 ** (k / 2) for k in range(25))      # 0.25 ... 1024
 OPTION_NAMES = ("efficient", "balanced", "preferred")
 WANTED_OPTIONS = len(OPTION_NAMES)      # every request should get this many options besides the shortest route
-LADDER = (0.5, 0.75, 1.0)               # maximum detour tried in turn until WANTED_OPTIONS different routes exist
-MAX_DETOUR = LADDER[0]
+# The search area is fixed once the two points are known: routes at most this much longer than the shortest one. The extra
+# length is also capped in metres, or a long trip would cover (and score) the whole area.
+MAX_DETOUR = 0.5
+MAX_EXTRA_M = 2000.0
 TIER_FRACTIONS = (0.2, 0.5, 1.0)        # the three options are the best routes within these fractions of the maximum detour
 MIN_GAIN = 0.005                        # a route improves on the shortest one only if its match is higher by this much
 ALTERNATIVE_SENSITIVITY = 8             # the s used to look for different routes when the preference gives too few
@@ -81,8 +83,13 @@ class SearchResult:
     improved: bool = False            # at least one option fits the preference better than the shortest route
 
 
-def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], max_detour: float = MAX_DETOUR) -> Prepared:
-    """start, end: (lon, lat)."""
+def detour_limit(base_length: float) -> float:
+    """The largest extra length, as a fraction of the shortest route: MAX_DETOUR, but at most MAX_EXTRA_M metres."""
+    return min(MAX_DETOUR, MAX_EXTRA_M / base_length) if base_length > 0 else MAX_DETOUR
+
+
+def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], max_detour: float | None = None) -> Prepared:
+    """start, end: (lon, lat). max_detour: default detour_limit of the shortest route."""
     s, s_m = graph.snap(*start)
     t, t_m = graph.snap(*end)
     if max(s_m, t_m) > MAX_SNAP_M:
@@ -91,6 +98,8 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
     if base is None:
         raise NoRouteError("Start and end are not connected on the road graph")
     base_length = float(graph.length[base[1]].sum())
+    if max_detour is None:
+        max_detour = detour_limit(base_length)
     ellipse = road_graph.ellipse_mask(graph, road_graph.distances(graph, s), road_graph.distances(graph, t), base_length, max_detour)
     allowed = np.flatnonzero(ellipse)
     cells = _nearest_first(graph, graph.edge_cells(allowed), graph.route_coords(*base))
@@ -265,7 +274,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
 
     reference: raw scores of the area baseline used to standardize cells (default: the scored cells of X).
     add_alternatives: when fewer than WANTED_OPTIONS different routes fit the preference, add routes that merely differ
-    (see _alternatives); the caller sets it once the maximum detour cannot be widened any more."""
+    (see _alternatives)."""
     direction, intensity = split_preference(weights)
     cell_mis = np.full(len(graph.cell_list), np.nan)
     mismatch = cell_mismatch(X, direction, list(must_have), reference) if intensity > 0 else np.full(len(X), 0.0)
@@ -285,7 +294,6 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
 
     improving = [c for c in found.values() if c.match > shortest.match + MIN_GAIN]
     chosen = _select(graph, shortest, improving, prep.base_length, prep.max_detour)
-    improved = bool(chosen)
     candidates = list(found.values())
     if add_alternatives:
         # Fill up to three. Routes whose lengths are spread out come first: other routes that fit better than the shortest one
@@ -306,6 +314,8 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
             chosen += extra
             candidates += extra
     options = _name(chosen)
+    # judged on what is offered, so the flag never contradicts the numbers shown (an added route can fit better too)
+    improved = any(c.match > shortest.match + MIN_GAIN for c in chosen)
     return SearchResult(shortest, options, recommend(intensity, list(options)), intensity, mismatch, candidates, improved)
 
 
