@@ -113,7 +113,8 @@ def env_for(service, client, model_concurrency):
     if budget > capacity:
         sys.exit(f"API would send up to {budget} model calls at once but model-service takes only {capacity} "
                  f"(instances x requests per instance). Deploy the model first or lower --model-concurrency.")
-    return {"GCP_PROJECT": GCP_PROJECT, "GREENPATH_BUCKET": BUCKET,
+    return {"GCP_PROJECT": GCP_PROJECT, "FIREBASE_PROJECT_ID": os.getenv("FIREBASE_PROJECT_ID", GCP_PROJECT),
+            "GREENPATH_BUCKET": BUCKET,
             "MODEL_SERVICE_URL": model.uri, "MODEL_MAX_CONCURRENCY": str(model_concurrency),
             "RAG_SERVICE_URL": client.get_service(name=f"{PARENT}/services/greenpath-rag-service").uri,
             "LLM_PROVIDER": "gemini", "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
@@ -278,12 +279,21 @@ def test_app(service, local=False, full=False):
     if service == "api" and not local:
         assert requests.get(url, timeout=60).status_code in (401, 403), "API must remain private"
     requests.get(url, headers=headers, timeout=120).raise_for_status()
+    token = os.getenv("FIREBASE_ID_TOKEN")
+    if not token:
+        if full:
+            sys.exit("--full requires FIREBASE_ID_TOKEN from a signed-in Firebase user.")
+        print(f"{service}: root/IAM passed; set FIREBASE_ID_TOKEN to check authenticated regions and ride history.", flush=True)
+        return
+    headers = ({"X-Serverless-Authorization": headers["Authorization"]} if service == "api" and not local else {})
+    headers["Authorization"] = f"Bearer {token}"
     prefix = "" if service == "api" else "/api"      # the frontend forwards /api/* to the API
     response = requests.get(f"{url}{prefix}/regions", headers=headers, timeout=120)
     response.raise_for_status()
     served = sorted(r["region_id"] for r in response.json()["regions"])
     assert TEST_REGION in served, f"{TEST_REGION} is not served (regions: {served})"
-    print(f"{service}: root and regions passed: {', '.join(served)}", flush=True)
+    requests.get(f"{url}{prefix}/rides", headers=headers, timeout=120).raise_for_status()
+    print(f"{service}: root, regions and authenticated ride history passed: {', '.join(served)}", flush=True)
     if full:
         response = requests.post(f"{url}{prefix}/route", headers=headers, timeout=960,
                                  json={**TEST_RIDE, "region_id": TEST_REGION, "score_source": "live"})

@@ -1,5 +1,5 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, linkWithPopup, signInWithPopup } from 'firebase/auth';
+import { EmailAuthProvider, getAuth, GoogleAuthProvider, linkWithPopup, reauthenticateWithCredential, reauthenticateWithPopup, signInWithPopup } from 'firebase/auth';
 
 // Public web configuration; Admin credentials stay in the API service.
 export function firebaseAuth() {
@@ -21,4 +21,13 @@ export async function googleSignIn(switchAccount = false) {
     provider.setCustomParameters({ prompt: 'select_account' });
     return auth.currentUser?.isAnonymous && !switchAccount
         ? linkWithPopup(auth.currentUser, provider) : signInWithPopup(auth, provider);
+}
+
+
+export async function reauthenticateUser(password) {
+    const user = firebaseAuth().currentUser;
+    if (user.providerData.some(p => p.providerId === 'google.com')) {
+        return reauthenticateWithPopup(user, new GoogleAuthProvider());
+    }
+    return reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
 }

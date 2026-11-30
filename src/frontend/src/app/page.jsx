@@ -7,6 +7,7 @@ import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/AuthProvider';
 import DataService from '@/services/DataService';
+import useRideHistory from '@/hooks/useRideHistory';
 import Composer from '@/components/Composer';
 import ConversationPanel, { resultSummary } from '@/components/ConversationPanel';
 import PointMenu from '@/components/PointMenu';
@@ -31,7 +32,6 @@ const NO_POINTS = { origin: null, destination: null };
 const samePoint = (a, b) => a === b || (!!a && !!b && a.lat === b.lat && a.lng === b.lng);
 const toLatLng = routes => routes.flatMap(r => r.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
 
-const MAX_RIDES = 20;
 const SIDE_DEFAULT = 272, SIDE_MIN = 220, SIDE_MAX = 420, SIDE_RAIL = 60, SIDE_COLLAPSE = 150;   // narrower than SIDE_COLLAPSE on release: rail
 const BASEMAP_NAMES = [['satellite', 'Satellite'], ['street', 'Map'], ['plain', 'Plain']];
 // Past the ends of the drag range the sidebar follows less and less, like a rubber band
@@ -56,7 +56,7 @@ export default function Home() {
     const MAP_COLOURS_KEY = 'cycleur-map-colours' + ':' + user.uid;
     const SOURCE_KEY = 'cycleur-score-source' + ':' + user.uid;
     const LIMITS_KEY = 'cycleur-detour-limits' + ':' + user.uid;
-    const RIDES_KEY = `cycleur-rides-v2:${user.uid}`;
+    const { rides, saveRide, getRide, adoptRide, deleteRide, clearRides: clearSavedRides, error: persistenceError } = useRideHistory(user.uid);
     // The ride on screen. A ride starts with two taps on the map and a description; later messages are questions.
     const [rideId, setRideId] = useState(null);
     const rideRef = useRef(null);
@@ -64,6 +64,9 @@ export default function Home() {
     const [points, setPoints] = useState({ origin: null, destination: null });   // the confirmed start and destination
     const [draft, setDraft] = useState(NO_POINTS);           // what the two fields show; becomes `points` on Confirm
     const [phase, setPhase] = useState('idle');              // idle (picking points) | planning | ready | running | done
+    const [versionId, setVersionId] = useState(null);
+    const restored = useRef(null);
+    const savedActivity = useRef(null);
     const [plan, setPlan] = useState(null);                  // {shortest, cells}
     const [values, setValues] = useState({});                // H3 cell -> match (0 poor .. 1 good, null = no score)
     const collected = useRef({});                            // the same values, readable from inside the stream callback
@@ -140,8 +143,7 @@ export default function Home() {
     const [panelW, setPanelW] = useState(380);
     const sideOpen = sidebarOpen ?? !narrow;
 
-    const [rides, setRides] = useState([]);
-    const [ridesLoaded, setRidesLoaded] = useState(false);
+    const [settingsLoaded, setSettingsLoaded] = useState(false);
 
     // Light around the message box while the app works: 'on' springs in and turns, 'settle' swells once and fades
     const busy = phase === 'running' || pending;
@@ -157,7 +159,13 @@ export default function Home() {
     }, [glow]);
 
     useEffect(() => {
-        try { localStorage.removeItem('cycleur-rides-v2'); } catch { /* Discard unowned legacy history. */ }
+        // Discard legacy ride storage without reading or uploading its contents.
+        try {
+            for (let i = localStorage.length - 1; i >= 0; i--) {
+                const key = localStorage.key(i);
+                if (key === 'cycleur-rides-v2' || key?.startsWith('cycleur-rides-v2:')) localStorage.removeItem(key);
+            }
+        } catch { /* Device settings and Firebase auth storage are left intact. */ }
         setRideId(newId());
         const phone = window.matchMedia('(max-width: 600px)');
         const apply = () => { setNarrow(phone.matches); setSidebarOpen(!phone.matches); };
@@ -176,42 +184,35 @@ export default function Home() {
             if (painted && typeof painted === 'object') setMapColours({ ...DEFAULT_MAP_COLOURS, ...painted });
             const colours = JSON.parse(localStorage.getItem(SCHEME_KEY) || 'null');
             if (colours && ['aurora', 'viridis', 'custom'].includes(colours.id)) setScheme({ id: colours.id, custom: { ...DEFAULT_CUSTOM, ...colours.custom } });
-            const saved = JSON.parse(localStorage.getItem(RIDES_KEY) || '[]');
-            if (Array.isArray(saved)) setRides(saved.filter(r => r?.id && typeof r.text === 'string'));
-        } catch { /* no saved rides */ }
-        setRidesLoaded(true);
+        } catch { /* Device settings are unavailable. */ }
+        setSettingsLoaded(true);
         return () => { phone.removeEventListener('change', apply); window.removeEventListener('resize', resize); };
     }, []);
 
     useEffect(() => {
-        if (!ridesLoaded) return;
-        try { localStorage.setItem(RIDES_KEY, JSON.stringify(rides)); } catch { /* storage full or blocked: keep them in memory */ }
-    }, [rides, ridesLoaded]);
-
-    useEffect(() => {
-        if (!ridesLoaded) return;
+        if (!settingsLoaded) return;
         try { localStorage.setItem(WIDTH_KEY, String(sideWidth)); } catch { /* not kept */ }
-    }, [sideWidth, ridesLoaded]);
+    }, [sideWidth, settingsLoaded]);
 
     useEffect(() => {
-        if (!ridesLoaded) return;
+        if (!settingsLoaded) return;
         try { localStorage.setItem(SCHEME_KEY, JSON.stringify(scheme)); } catch { /* not kept */ }
-    }, [scheme, ridesLoaded]);
+    }, [scheme, settingsLoaded]);
 
     useEffect(() => {
-        if (!ridesLoaded) return;
+        if (!settingsLoaded) return;
         try { localStorage.setItem(MAP_COLOURS_KEY, JSON.stringify(mapColours)); } catch { /* not kept */ }
-    }, [mapColours, ridesLoaded]);
+    }, [mapColours, settingsLoaded]);
 
     useEffect(() => {
-        if (!ridesLoaded) return;
+        if (!settingsLoaded) return;
         try { localStorage.setItem(SOURCE_KEY, scoreSource); } catch { /* not kept */ }
-    }, [scoreSource, ridesLoaded]);
+    }, [scoreSource, settingsLoaded]);
 
     useEffect(() => {
-        if (!ridesLoaded) return;
+        if (!settingsLoaded) return;
         try { localStorage.setItem(LIMITS_KEY, JSON.stringify(limits)); } catch { /* not kept */ }
-    }, [limits, ridesLoaded]);
+    }, [limits, settingsLoaded]);
 
     useEffect(() => {
         DataService.Regions().then(setRegions, () => setMessage('Could not load the areas we cover. Please reload the page.'));
@@ -259,24 +260,23 @@ export default function Home() {
         else setSideWidth(Math.min(SIDE_MAX, next));
     }
 
-    // Keep the ride on screen in the history once it has something to show (not while the routes are being planned)
+    // Persist completed snapshots only; streaming steps stay in memory until the answer completes.
     useEffect(() => {
-        if (!rideId || (!asked && !messages.length && !history.length) || phase === 'running' || phase === 'planning') return;
-        const ride = {
-            id: rideId, at: Date.now(), text: history.find(m => m.role === 'user')?.text || asked || messages.find(m => m.role === 'user')?.text || 'Ride',
-            points, plan, result, values: result ? collected.current : {}, understood, expand, thinking,
+        if (!rideId || !versionId || !plan || phase === 'running' || phase === 'planning' || pending || (asked && !result)) return;
+        if (restored.current === rideId) { restored.current = null; return; }
+        const activity = { id: rideId, versionId, count: history.length + messages.length };
+        const previous = savedActivity.current;
+        const grew = previous?.id !== rideId || previous?.versionId !== versionId || previous?.count !== activity.count;
+        const at = grew ? Date.now() : previous.at;
+        savedActivity.current = { ...activity, at };
+        saveRide({ id: rideId, at, version_id: versionId,
+            text: history.find(m => m.role === 'user')?.text || asked || messages.find(m => m.role === 'user')?.text || 'Ride',
+            points, plan, result, values: result ? collected.current : {}, understood, expand, thinking, progress,
             selected, chosen, locked, messages: messages.filter(m => !m.error), history, asked,
-        };
-        setRides(list => {
-            // Opening an earlier ride keeps its place in the list; new routes or messages move it to the top
-            const before = list.find(r => r.id === rideId);
-            const grew = !before || before.result !== ride.result || (before.messages?.length ?? 0) !== ride.messages.length
-                || (before.history?.length ?? 0) !== ride.history.length;
-            const saved = { ...ride, at: grew ? ride.at : before.at };
-            return [saved, ...list.filter(r => r.id !== rideId)].sort((x, y) => y.at - x.at).slice(0, MAX_RIDES);
+            summary: result ? resultSummary(result) : '',
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [rideId, asked, result, messages, history, selected, chosen, locked, phase]);
+    }, [rideId, versionId, plan, asked, result, messages, history, selected, chosen, locked, phase, pending]);
 
     // Locking or choosing a route turns the message box from "describe a ride" into "ask about this route": ripple once
     const talking = !!(locked || chosen);
@@ -312,6 +312,7 @@ export default function Home() {
     function clearRide() {
         nextJob();
         stopAdvisor();
+        setVersionId(null);
         setAdvisorSteps([]);
         collected.current = {};
         setPoints({ origin: null, destination: null }); setDraft(NO_POINTS); setPhase('idle'); setPlan(null); setValues({});
@@ -325,8 +326,8 @@ export default function Home() {
     function archiveTurn() {
         stopAdvisor();
         const items = [];
-        if (asked) items.push({ id: uid(), role: 'user', text: asked });
-        if (result) items.push({ id: uid(), role: 'assistant', text: resultSummary(result) });
+        if (asked) items.push({ id: result ? `${versionId}-question` : uid(), route_version_id: versionId, role: 'user', text: asked });
+        if (result) items.push({ id: `${versionId}-result`, route_version_id: versionId, role: 'assistant', text: resultSummary(result) });
         else if (failure) items.push({ id: uid(), role: 'assistant', text: failure, error: true });
         items.push(...messages.filter(m => !m.error));
         if (items.length) setHistory(list => [...list, ...items]);
@@ -364,10 +365,21 @@ export default function Home() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [phase, plan, pendingAsk]);
 
-    function restore(ride) {
+    async function restore(summary) {
+        const current = nextJob();
+        stopAdvisor();
+        let ride;
+        try { ride = await getRide(summary.id); }
+        catch (error) { if (current.id === job.current.id && error.name !== 'AbortError') setMessage(error.message); return; }
+        if (current.id !== job.current.id) return;
+        adoptRide(ride);
         clearRide();
         setView('map');
-        const current = job.current;
+        const restoredJob = job.current;
+        restored.current = ride.id;
+        savedActivity.current = { id: ride.id, versionId: ride.version_id, count: (ride.history?.length || 0) + (ride.messages?.length || 0), at: ride.at };
+        setVersionId(ride.version_id);
+        setProgress(ride.progress || { done: 0, total: 0 });
         collected.current = ride.values || {};
         setRideId(ride.id);
         setPoints(ride.points || { origin: null, destination: null });
@@ -390,11 +402,11 @@ export default function Home() {
             if (route) setPin({ latlng: middleOf(route), delay: 700 });
             setPhase('done');
             setHeat('hidden');
-            setScanKey(`ride-${current.id}`);
-            setFocus({ key: `ride-${current.id}`, points: toLatLng(ride.result.routes) });
+            setScanKey(`ride-${restoredJob.id}`);
+            setFocus({ key: `ride-${restoredJob.id}`, points: toLatLng(ride.result.routes) });
         } else if (ride.plan) {
             setPhase('ready');
-            setFocus({ key: `ride-${current.id}`, points: toLatLng([ride.plan.shortest]) });
+            setFocus({ key: `ride-${restoredJob.id}`, points: toLatLng([ride.plan.shortest]) });
         }
         if (narrow) setSidebarOpen(false);
     }
@@ -479,6 +491,7 @@ export default function Home() {
         const current = nextJob();
         collected.current = {};
         setMessage(''); setAdjusting(null); setPointHover(null);
+        setVersionId(null);
         setPoints(next); setPhase('planning');
         setResult(null); setValues({}); setUnderstood(null); setExpand(null); setAsked(''); setThinking(null); setFailure('');
         setSelected(null); setPin(null); setHover(null); setChosen(null); setLocked(false); setHeat('off'); setScanKey(null); setScoring(null);
@@ -489,6 +502,7 @@ export default function Home() {
                 region_id: region.region_id, ...limitFields,
             }, current.abort.signal);
             if (current.id !== job.current.id) return;
+            setVersionId(uid());
             setPlan(planned);
             setFocus({ key: `plan-${current.id}`, points: toLatLng([planned.shortest]) });
             setPhase('ready');
@@ -518,6 +532,7 @@ export default function Home() {
         const current = nextJob();
         collected.current = {};
         setSelected(null); setPin(null); setHover(null); setChosen(null); setLocked(false); setAdjusting(null); setScoring(null);
+        setVersionId(null);
         setAsked(description);
         setText('');
         setFailure('');
@@ -547,6 +562,7 @@ export default function Home() {
                     setProgress(p => ({ ...p, done: p.done + e.values.length }));
                 } else if (e.type === 'result') {
                     const recommended = e.routes.find(r => r.kind === e.recommended) || e.routes[0];
+                    setVersionId(uid());
                     setResult(e);
                     setSelected(recommended.kind);
                     setPin({ latlng: middleOf(recommended), delay: 900 });
@@ -581,7 +597,7 @@ export default function Home() {
         setText('');
         setPending(true);
         setAdvisorSteps([]);
-        setMessages(list => (retryId ? list.filter(m => m.id !== retryId) : [...list, { id: uid(), role: 'user', text: question }]));
+        setMessages(list => (retryId ? list.filter(m => m.id !== retryId) : [...list, { id: uid(), route_version_id: versionId, role: 'user', text: question }]));
         const abort = new AbortController();
         advisorJob.current = abort;
         const current = () => rideRef.current === id && advisorJob.current === abort;
@@ -605,7 +621,7 @@ export default function Home() {
             if (!current()) return;
             if (typeof reply.answer !== 'string' || !reply.answer.trim()) throw new Error('No answer came back. Please try again.');
             setMessages(list => [...list, {
-                id: uid(), role: 'assistant', text: reply.answer, question,
+                id: uid(), route_version_id: versionId, role: 'assistant', text: reply.answer, question,
                 sources: Array.isArray(reply.sources) ? reply.sources : [],
                 recommendations: Array.isArray(reply.recommendations) ? reply.recommendations : undefined,
                 steps: steps.map(s => ({ ...s, live: false })),
@@ -668,7 +684,7 @@ export default function Home() {
     const editing = phase !== 'idle' && unconfirmed;         // routes on screen, and the fields no longer match them
     const planningBusy = phase === 'planning' || phase === 'running';
     const bothDrafted = !!draft.origin && !!draft.destination;
-    const hint = message
+    const hint = message || persistenceError
         || (adjusting && phase !== 'idle' && !planningBusy ? `Tap the map to set the ${adjusting === 'origin' ? 'start' : 'destination'} · Esc to cancel`
         : editing ? (bothDrafted ? 'Confirm to update the routes · Esc to cancel' : 'Set both points, or press Esc to cancel')
         : phase === 'idle' ? (bothDrafted ? 'Check the two points, then Confirm'
@@ -725,7 +741,7 @@ export default function Home() {
                     )} />
 
                 {hint && (
-                    <div key={`${phase}-${message ? 'm' : ''}`} className={message ? 'status warn' : 'status'} role="status">
+                    <div key={`${phase}-${message || persistenceError ? 'm' : ''}`} className={message || persistenceError ? 'status warn' : 'status'} role="status">
                         {phase === 'planning' && <span className="spinner" />}{hint}
                     </div>
                 )}
@@ -784,10 +800,11 @@ export default function Home() {
                 onPointerDown={startResize} onKeyDown={resizeByKey} onDoubleClick={() => { setSidebarOpen(true); setSideWidth(SIDE_DEFAULT); }}
                 title="Drag to resize · double-click to reset" />
             <Sidebar open={sideOpen} onToggle={() => setSidebarOpen(!sideOpen)} rides={rides} currentId={rideId}
-                onRestore={ride => (ride.id === rideId ? setConvoHidden(false) : restore(ride))} onNewRide={newRide}
+                onRestore={restore} onNewRide={newRide}
+                onDeleteRide={async id => { if (id === rideId) { clearRide(); setRideId(newId()); } await deleteRide(id); }}
                 basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
                 limits={limits} setLimits={setLimits} scheme={scheme} setScheme={setScheme} gradient={scale.gradient} mapColours={mapColours} setMapColours={setMapColours}
-                onClearRides={() => setRides([])} onHome={goHome} />
+                onClearRides={async () => { clearRide(); setRideId(newId()); await clearSavedRides(); }} onHome={goHome} />
             <button type="button" className="menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open rides" aria-controls="sidebar">
                 <Icon name="sidebar" />
             </button>

@@ -192,7 +192,7 @@ function Settings({ basemap, setBasemap, labels, setLabels, scoreSource, setScor
             <hr />
             <button type="button" className={confirm ? 'settings-danger armed' : 'settings-danger'} disabled={!rideCount}
                 onClick={() => { if (confirm) { onClear(); setConfirm(false); } else setConfirm(true); }}>
-                {confirm ? 'Click again to clear all rides' : 'Clear ride history'}
+                {confirm ? 'Click again to delete all rides and chats' : 'Clear rides and conversations'}
             </button>
         </div>
     );
@@ -200,10 +200,12 @@ function Settings({ basemap, setBasemap, labels, setLabels, scoreSource, setScor
 
 export default function Sidebar({
     open, onToggle, rides, currentId, onRestore, onNewRide, basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient,
-    mapColours, setMapColours, onClearRides, onHome,
+    mapColours, setMapColours, onClearRides, onDeleteRide, onHome,
 }) {
     const { user, openAccount } = useAuth();
     const [settings, setSettings] = useState(false);
+    const [deleteId, setDeleteId] = useState(null);
+    const [deletingId, setDeletingId] = useState(null);
     return (
         <nav id="sidebar" className="sidebar" aria-label="Rides">
             <div className="side-top">
@@ -223,17 +225,25 @@ export default function Sidebar({
                 {rides.length > 0 && <h3>Rides</h3>}
                 <ul>
                     {rides.map(ride => (
-                        <li key={ride.id}>
+                        <li key={ride.id} className="side-ride-row">
                             <button type="button" className={ride.id === currentId ? 'side-ride on' : 'side-ride'} aria-current={ride.id === currentId || undefined}
-                                onClick={() => onRestore(ride)} title={ride.text}>
+                                disabled={deletingId === ride.id} onClick={() => { setDeleteId(null); onRestore(ride); }} title={ride.text}>
                                 <span>{ride.text}</span><Icon name="chevron" size={14} />
                             </button>
+                            <button type="button" className="side-icon side-delete" disabled={deletingId === ride.id}
+                                aria-label={deleteId === ride.id ? 'Confirm delete ride and conversation' : 'Delete ride and conversation'}
+                                title={deleteId === ride.id ? 'Click again to permanently delete this ride and conversation' : 'Delete ride and conversation'}
+                                onClick={async () => {
+                                    if (deleteId !== ride.id) { setDeleteId(ride.id); return; }
+                                    setDeletingId(ride.id);
+                                    try { await onDeleteRide(ride.id); } finally { setDeleteId(null); setDeletingId(null); }
+                                }}><Icon name={deleteId === ride.id ? 'check' : 'trash'} size={16} /></button>
                         </li>
                     ))}
                 </ul>
             </div>
             <div className="side-bottom">
-                {user?.isAnonymous && <p className="side-auth-hint">Guest rides stay on this browser. <button type="button" onClick={openAccount}>Sign in for future sync and saved history.</button></p>}
+                {user?.isAnonymous && <p className="side-auth-hint">Keep access to your guest rides. <button type="button" onClick={openAccount}>Sign in to continue across devices.</button></p>}
                 <button type="button" className="side-item" onClick={openAccount} title={user?.email || 'Account'} aria-label="Account">
                     <Icon name="account" /><span>{user?.isAnonymous ? 'Guest account' : user?.email || 'Account'}</span>
                 </button>

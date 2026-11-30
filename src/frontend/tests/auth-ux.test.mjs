@@ -6,24 +6,34 @@ import React from 'react';
 
 const require = createRequire(import.meta.url);
 const { transformSync } = require('next/dist/build/swc');
-function loadComponent(path, imports) {
+function loadComponent(path, imports, globals = {}) {
     const source = readFileSync(new URL(path, import.meta.url), 'utf8');
     const { code } = transformSync(source, {
         jsc: { parser: { syntax: 'ecmascript', jsx: true }, transform: { react: { runtime: 'automatic' } } },
         module: { type: 'commonjs' },
     });
     const module = { exports: {} };
-    new Function('require', 'module', 'exports', code)(name => imports[name] ?? require(name), module, module.exports);
+    new Function('require', 'module', 'exports', ...Object.keys(globals), code)(name => imports[name] ?? require(name), module, module.exports, ...Object.values(globals));
     return module.exports;
 }
 
 // Exercise provider handlers and Firebase events without a browser or real accounts.
-function providerHarness() {
+function providerHarness(options = {}) {
     const slots = [], effects = [];
     let cursor = 0, before, token;
-    const calls = { guest: 0, reset: 0, ready: 0 };
+    const calls = { guest: 0, reset: 0, ready: 0, reload: 0 };
+    function surface() {
+        const listeners = new Map();
+        return {
+            addEventListener: (name, callback) => { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(callback); },
+            removeEventListener: (name, callback) => listeners.get(name)?.delete(callback),
+            emit: name => Promise.all([...(listeners.get(name) || [])].map(callback => callback())),
+        };
+    }
+    const window = surface(), document = { ...surface(), visibilityState: 'visible' };
     const hooks = {
         ...React,
+        useCallback: callback => callback,
         useState(initial) {
             const index = cursor++;
             if (!(index in slots)) slots[index] = initial;
@@ -33,27 +43,33 @@ function providerHarness() {
             const index = cursor++;
             return slots[index] ??= { current: initial };
         },
-        useEffect(effect) {
-            const index = cursor++;
-            if (!(index in slots)) { slots[index] = true; effects.push(effect); }
+        useEffect(effect, dependencies) {
+            const index = cursor++, previous = slots[index];
+            if (!previous || dependencies.some((value, i) => !Object.is(value, previous.dependencies[i]))) {
+                const state = slots[index] = { dependencies };
+                effects.push(() => { previous?.cleanup?.(); state.cleanup = effect(); });
+            }
         },
     };
     const auth = { currentUser: null, authStateReady: async () => { calls.ready++; } };
-    function change(user) { before(user); auth.currentUser = user; token(user); }
+    async function change(user) { await before(user); auth.currentUser = user; token(user); }
     const { default: Provider } = loadComponent('../src/components/AuthProvider.jsx', {
         react: hooks,
         'firebase/auth': {
             beforeAuthStateChanged: (_, callback) => { before = callback; return () => {}; },
             onIdTokenChanged: (_, callback) => { token = callback; return () => {}; },
-            signInAnonymously: async () => { calls.guest++; change({ uid: 'guest', isAnonymous: true }); },
+            signInAnonymously: async () => { calls.guest++; await change({ uid: 'guest', isAnonymous: true }); },
             signOut: async () => change(null),
+            reload: async user => { calls.reload++; await options.reload?.(user); },
+            deleteUser: async user => { options.events?.push('delete-auth:' + user.uid); await change(null); },
         },
-        '@/lib/firebase': { firebaseAuth: () => auth },
+        '@/lib/firebase': { firebaseAuth: () => auth, reauthenticateUser: async () => { options.events?.push('reauthenticate'); if (options.reauthError) throw options.reauthError; } },
+        '@/services/DataService': { SyncUser: async () => ({}), DeleteAccountData: async uid => { options.events?.push('delete-data:' + uid); if (options.deleteError) throw options.deleteError; } },
         '@/lib/auth-session.mjs': { resetAuthSession: () => calls.reset++ },
         '@/lib/auth-errors.mjs': { messageFor: () => 'Sign-in failed' },
         './AuthModal': 'AuthModal',
         './Home': 'HomeScreen',
-    });
+    }, { window, document });
     function render() {
         cursor = 0;
         const tree = Provider({ children: 'private application' });
@@ -61,17 +77,17 @@ function providerHarness() {
         const [scope, modal] = tree.props.children;
         return { context: tree.props.value, scope, modal, hero: scope.props.children };
     }
-    return { render, change, calls };
+    return { render, change, calls, focus: () => window.emit('focus'), visibility: state => { document.visibilityState = state; return document.emit('visibilitychange'); } };
 }
 
-test('the public hero is first; email/account modal opens only on an explicit action', () => {
+test('the public hero is first; email/account modal opens only on an explicit action', async () => {
     const app = providerHarness();
     let view = app.render();
     assert.equal(view.scope.type, 'main');
     assert.equal(view.hero.type, 'HomeScreen');
     assert.equal(view.modal, false);
     assert.equal(app.calls.guest, 0);
-    app.change(null);
+    await app.change(null);
     view = app.render();
     assert.equal(view.modal, false);
     view.context.openAccount();
@@ -79,13 +95,13 @@ test('the public hero is first; email/account modal opens only on an explicit ac
     assert.equal(view.modal.type, 'AuthModal');
     view.modal.props.onClose();
     assert.equal(app.render().modal, false);
-    app.change({ uid: 'email-user', emailVerified: false, isAnonymous: false });
+    await app.change({ uid: 'email-user', emailVerified: false, isAnonymous: false });
     assert.equal(app.render().modal, false);
 });
 
 test('opening a ride waits for auth, enters guest mode and preserves the typed description', async () => {
     const app = providerHarness();
-    app.render(); app.change(null);
+    app.render(); await app.change(null);
     const entering = app.render().hero.props.onStart('Along the water');
     assert.equal(app.render().context.busy, true);
     await entering;
@@ -102,16 +118,16 @@ test('opening a ride waits for auth, enters guest mode and preserves the typed d
 
 test('guest linking keeps account state; switching and sign-out reset it without automatic modals', async () => {
     const app = providerHarness();
-    app.render(); app.change(null);
+    app.render(); await app.change(null);
     await app.render().hero.props.onExplore();
     let view = app.render();
     view.context.consumeEntry();
     const guestKey = view.scope.key, resets = app.calls.reset;
-    app.change({ uid: 'guest', isAnonymous: false });
+    await app.change({ uid: 'guest', isAnonymous: false });
     view = app.render();
     assert.equal(view.scope.key, guestKey);
     assert.equal(app.calls.reset, resets);
-    app.change({ uid: 'other-user', isAnonymous: false });
+    await app.change({ uid: 'other-user', isAnonymous: false });
     view = app.render();
     assert.notEqual(view.scope.key, guestKey);
     assert.equal(app.calls.reset, resets + 1);
@@ -145,4 +161,124 @@ test('Google entry uses popup sign-in, links guests, and switches only when expl
     await googleSignIn();
     await googleSignIn(true);
     assert.deepEqual(calls, ['sign-in', 'link:guest', 'sign-in']);
+});
+
+
+test('sign-out waits for pending ride saves before cancelling the account scope', async () => {
+    const app = providerHarness();
+    app.render(); await app.change(null);
+    await app.render().hero.props.onExplore();
+    let finish;
+    app.render().context.registerHistoryFlush(() => new Promise(resolve => { finish = resolve; }));
+    const leaving = app.render().context.logout();
+    assert.equal(app.render().context.user.uid, 'guest');
+    finish(); await leaving;
+    assert.equal(app.render().context.user, null);
+});
+
+
+test('account deletion reauthenticates, removes data, then deletes the Firebase login without flushing old saves', async () => {
+    const events = [];
+    const app = providerHarness({ events });
+    app.render();
+    await app.change({ uid: 'registered', isAnonymous: false, getIdToken: async () => events.push('refresh-token') });
+    app.render().context.registerHistoryFlush(async () => { throw new Error('Deletion must discard pending history'); });
+    await app.render().context.removeAccount('password');
+    assert.deepEqual(events, ['reauthenticate', 'refresh-token', 'delete-data:registered', 'delete-auth:registered']);
+    assert.equal(app.render().context.user, null);
+});
+
+test('failed data deletion preserves Firebase login and pauses the app for retry', async () => {
+    const events = [];
+    const app = providerHarness({ events, deleteError: new Error('Firestore unavailable') });
+    app.render();
+    await app.change({ uid: 'registered', isAnonymous: false, getIdToken: async () => {} });
+    await assert.rejects(app.render().context.removeAccount('password'), /Firestore unavailable/);
+    assert.equal(app.render().context.deleting, true);
+    assert.equal(app.render().scope.type, 'main');
+    assert.ok(!events.some(e => e.startsWith('delete-auth:')));
+});
+
+test('failed reauthentication cannot delete data or pause the app', async () => {
+    const events = [];
+    const app = providerHarness({ events, reauthError: new Error('Wrong password') });
+    app.render();
+    await app.change({ uid: 'registered', isAnonymous: false });
+    await assert.rejects(app.render().context.removeAccount('bad-password'), /Wrong password/);
+    assert.deepEqual(events, ['reauthenticate']);
+    assert.equal(app.render().context.deleting, false);
+});
+
+
+test('sidebar deletion needs confirmation and targets only the chosen conversation', async () => {
+    const slots = [];
+    let cursor = 0;
+    const { default: Sidebar } = loadComponent('../src/components/Sidebar.jsx', {
+        react: { ...React, useState(initial) {
+            const i = cursor++;
+            if (!(i in slots)) slots[i] = initial;
+            return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
+        } },
+        './AuthProvider': { useAuth: () => ({ user: { uid: 'owner' }, openAccount() {} }) },
+        './icons': { Icon: 'Icon' }, './Wordmark': 'Wordmark',
+        './mapStyle': { DEFAULT_MAP_COLOURS: {}, MAP_COLOURS: [] },
+        '@/services/DataService': {},
+    });
+    const removed = [];
+    const props = { rides: [{ id: 'ride-1', text: 'Quiet roads' }, { id: 'ride-2', text: 'Waterfront' }],
+        onDeleteRide: async id => removed.push(id) };
+    function buttons() {
+        cursor = 0;
+        const result = [];
+        function visit(node) {
+            if (!node || typeof node !== 'object') return;
+            if (Array.isArray(node)) { node.forEach(visit); return; }
+            if (node.type === 'button' && node.props.className === 'side-icon side-delete') result.push(node);
+            visit(node.props?.children);
+        }
+        visit(Sidebar(props));
+        return result;
+    }
+    await buttons()[0].props.onClick();
+    assert.deepEqual(removed, []);
+    assert.equal(buttons()[0].props['aria-label'], 'Confirm delete ride and conversation');
+    await buttons()[0].props.onClick();
+    assert.deepEqual(removed, ['ride-1']);
+});
+
+
+test('returning to the tab refreshes verification claims without remounting the account', async () => {
+    let tokens = 0;
+    const app = providerHarness({ reload: async user => { user.emailVerified = true; } });
+    app.render();
+    await app.change({ uid: 'email-user', isAnonymous: false, emailVerified: false,
+        getIdToken: async force => { assert.equal(force, true); tokens++; } });
+    const before = app.render();
+    await app.visibility('hidden');
+    assert.equal(app.calls.reload, 0);
+    await Promise.all([app.visibility('visible'), app.focus()]);
+    const after = app.render();
+    assert.equal(after.context.user.emailVerified, true);
+    assert.equal(tokens, 1);
+    assert.equal(app.calls.reload, 1);
+    assert.equal(after.scope.key, before.scope.key);
+    await app.focus();
+    assert.equal(app.calls.reload, 1);
+});
+
+test('a verification check finishing after account switching cannot refresh the previous account', async () => {
+    let finish, oldTokens = 0;
+    const waiting = new Promise(resolve => { finish = resolve; });
+    const app = providerHarness({ reload: async user => { await waiting; user.emailVerified = true; } });
+    app.render();
+    await app.change({ uid: 'old', emailVerified: false, getIdToken: async () => oldTokens++ });
+    app.render();
+    const checking = app.focus();
+    await app.change({ uid: 'new', isAnonymous: true });
+    app.render();
+    finish(); await checking;
+    assert.equal(app.render().context.user.uid, 'new');
+    assert.equal(oldTokens, 0);
+    await app.focus();
+    assert.equal(app.calls.reload, 1);
 });

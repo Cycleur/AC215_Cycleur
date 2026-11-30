@@ -1,7 +1,8 @@
 ﻿'use client';
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { beforeAuthStateChanged, onIdTokenChanged, signInAnonymously, signOut } from 'firebase/auth';
-import { firebaseAuth } from '@/lib/firebase';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { beforeAuthStateChanged, deleteUser, onIdTokenChanged, reload, signInAnonymously, signOut } from 'firebase/auth';
+import { firebaseAuth, reauthenticateUser } from '@/lib/firebase';
+import DataService from '@/services/DataService';
 import { resetAuthSession } from '@/lib/auth-session.mjs';
 import { messageFor } from '@/lib/auth-errors.mjs';
 import AuthModal from './AuthModal';
@@ -16,18 +17,26 @@ export default function AuthProvider({ children }) {
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [modal, setModal] = useState(false);
+    const [deleting, setDeleting] = useState(false);
     const [revision, setRevision] = useState(0);
     const [session, setSession] = useState(0);
     const [visitorText, setVisitorText] = useState('');
     const [entry, setEntry] = useState(null);
     const uid = useRef(null);
     const guestJob = useRef(null);
+    const historyFlush = useRef(null);
+    const registerHistoryFlush = useCallback(callback => {
+        historyFlush.current = callback;
+        return () => { if (historyFlush.current === callback) historyFlush.current = null; };
+    }, []);
     useEffect(() => {
         let stopBefore, stopToken;
         try {
             const auth = firebaseAuth();
-            stopBefore = beforeAuthStateChanged(auth, next => {
+            stopBefore = beforeAuthStateChanged(auth, async next => {
                 if (uid.current !== (next?.uid ?? null)) {
+                    if (uid.current) await historyFlush.current?.();
+                    setDeleting(false); setError('');
                     resetAuthSession();
                     setUser(null);
                     setSession(s => s + 1);
@@ -40,10 +49,42 @@ export default function AuthProvider({ children }) {
                 setReady(true);
                 if (!next) setModal(false);
                 setRevision(r => r + 1);
+                if (next) DataService.SyncUser(next.uid).catch(error => {
+                    if (uid.current === next.uid && error.name !== 'AbortError') {
+                        setError(error.message);
+                        if (error.status === 410) { setDeleting(true); setModal(true); }
+                    }
+                });
             });
         } catch { setError('Could not initialize sign-in. Check the Firebase web configuration.'); setReady(true); }
         return () => { stopBefore?.(); stopToken?.(); resetAuthSession(); };
     }, []);
+    useEffect(() => {
+        if (!user || user.isAnonymous || user.emailVerified || deleting) return;
+        let stopped = false, pending = false;
+        async function checkVerification() {
+            if (stopped || pending || document.visibilityState !== 'visible') return;
+            const auth = firebaseAuth();
+            if (auth.currentUser !== user) return;
+            pending = true;
+            try {
+                await reload(user);
+                if (stopped || auth.currentUser !== user || !user.emailVerified) return;
+                await user.getIdToken(true); // Refresh verified claims for the API and profile sync.
+                if (!stopped && auth.currentUser === user) {
+                    setUser(user); setRevision(r => r + 1);
+                }
+            } catch { /* A return while offline should not interrupt the app; manual refresh remains available. */ }
+            finally { pending = false; }
+        }
+        window.addEventListener('focus', checkVerification);
+        document.addEventListener('visibilitychange', checkVerification);
+        return () => {
+            stopped = true;
+            window.removeEventListener('focus', checkVerification);
+            document.removeEventListener('visibilitychange', checkVerification);
+        };
+    }, [user, user?.isAnonymous, user?.emailVerified, deleting]);
     async function enterGuest(text = '') {
         if (guestJob.current) return guestJob.current;
         setEntry({ view: 'map', text }); setBusy(true); setError('');
@@ -57,12 +98,34 @@ export default function AuthProvider({ children }) {
         })();
         return guestJob.current;
     }
+    async function removeAccount(password) {
+        const current = firebaseAuth().currentUser;
+        if (!current || current.isAnonymous) return;
+        await reauthenticateUser(password); // Firebase requires a recent login for permanent deletion.
+        await current.getIdToken(true);
+        historyFlush.current = null;
+        setDeleting(true); // Unmount the app and discard pending saves before removing server data.
+        resetAuthSession();
+        await DataService.DeleteAccountData(current.uid);
+        await deleteUser(current);
+        try {
+            for (let i = localStorage.length - 1; i >= 0; i--) {
+                const key = localStorage.key(i);
+                if (key?.startsWith('cycleur-') && key.endsWith(':' + current.uid)) localStorage.removeItem(key);
+            }
+        } catch { /* Device storage may be unavailable. */ }
+        setModal(false); setDeleting(false); setError('');
+    }
     // Only authenticated application state mounts; the public hero needs no API requests.
-    return <AuthContext.Provider value={{ user, ready, busy, error, entry, consumeEntry: () => setEntry(null),
+    return <AuthContext.Provider value={{ user, ready, busy, error, entry, deleting, removeAccount, registerHistoryFlush, consumeEntry: () => setEntry(null),
         openAccount: () => setModal(true),
-        refreshUser: () => { setUser(firebaseAuth().currentUser); setRevision(r => r + 1); },
+        refreshUser: async () => {
+            const current = firebaseAuth().currentUser;
+            if (current) await current.getIdToken(true); // Linking must refresh the provider/verification claims.
+            if (firebaseAuth().currentUser?.uid === current?.uid) { setUser(current); setRevision(r => r + 1); }
+        },
         logout: () => signOut(firebaseAuth()), revision }}>
-        {user ? <AccountScope key={`account:${user.uid}:${session}`} blocked={modal}>{children}</AccountScope>
+        {user && !deleting ? <AccountScope key={`account:${user.uid}:${session}`} blocked={modal}>{children}</AccountScope>
             : <main key={`visitor:${session}`} className="app" data-view="home" inert={modal || undefined}>
                 <HomeScreen open value={visitorText} onChange={setVisitorText} onStart={enterGuest} onExplore={() => enterGuest()} />
             </main>}

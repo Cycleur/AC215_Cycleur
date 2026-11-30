@@ -18,7 +18,7 @@ export async function apiHeaders(base, request) {
 // Next.js route handlers supply fixed API paths; browser input never chooses the upstream host.
 export async function proxyApi(path, request) {
     let body;
-    if (request && request.method !== 'GET') {
+    if (request && !['GET', 'DELETE'].includes(request.method)) {
         try { body = await request.json(); }
         catch { return Response.json({ detail: 'Send valid JSON.' }, { status: 400 }); }
     }
@@ -27,7 +27,7 @@ export async function proxyApi(path, request) {
     const signal = request?.signal ? AbortSignal.any([timeout, request.signal]) : timeout; // Full-region inference can take several minutes.
     try {
         const upstream = await fetch(`${base}${path}`, {
-            method: body === undefined ? 'GET' : 'POST',
+            method: request?.method || 'GET',
             headers: { ...(await apiHeaders(base, request)), 'Content-Type': 'application/json' },
             body: body === undefined ? undefined : JSON.stringify(body),
             cache: 'no-store', signal,

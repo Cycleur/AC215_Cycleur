@@ -65,3 +65,9 @@ def test_gpu_scheduler_tick_keeps_existing_access(monkeypatch):
     from api import gpu_warm
     monkeypatch.setattr(gpu_warm, "tick", lambda: {"on": False})
     assert client.post("/gpu/tick").status_code == 200
+
+
+@pytest.mark.parametrize("path,method", [("/users/me","put"),("/users/me","delete"),("/rides","get"),("/rides/ride-1","get"),
+    ("/rides/ride-1","put"),("/rides/ride-1","delete"),("/rides","delete"),("/rides/ride-1/versions","get")])
+def test_history_endpoints_require_identity(path, method):
+    assert getattr(client, method)(path).status_code == 401

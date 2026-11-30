@@ -82,6 +82,9 @@ def test_deploy_settings_and_access(monkeypatch, service, new, baseline_check):
         assert env == {"GREENPATH_BUCKET": cli.BUCKET, "DATASETS": "1026_Full_data", "TORCH_THREADS": "8"}
     elif service == "api":
         assert env["MODEL_MAX_CONCURRENCY"] == "48" and env["MODEL_SERVICE_URL"] == "https://model.run.app"
+        assert env["FIREBASE_PROJECT_ID"] == cli.GCP_PROJECT
+        assert "FIRESTORE_APPLICATION_CREDENTIALS" not in env
+        assert "GREENPATH_STORAGE_CREDENTIALS" not in env
         assert env["RAG_SERVICE_URL"] == "https://rag.run.app" and env["LLM_PROVIDER"] == "gemini"
     else:
         assert env == {"API_SERVICE_URL": "https://api.run.app"}
@@ -138,6 +141,7 @@ def test_model_parity_test_passes_and_fails(monkeypatch, baseline_check):
 
 @pytest.mark.parametrize("full", [False, True])
 def test_local_smoke_keeps_expensive_scoring_optional(monkeypatch, full, baseline_check):
+    monkeypatch.setenv("FIREBASE_ID_TOKEN", "firebase-user-token")
     monkeypatch.setattr(cli.run_v2, "ServicesClient", Mock(side_effect=AssertionError("local test must not contact Cloud Run")))
     response = Mock()
     response.json.return_value = {"regions": [{"region_id": cli.TEST_REGION}]}
@@ -152,6 +156,7 @@ def test_local_smoke_keeps_expensive_scoring_optional(monkeypatch, full, baselin
 
 
 def test_private_api_smoke_uses_id_token(monkeypatch, baseline_check):
+    monkeypatch.setenv("FIREBASE_ID_TOKEN", "firebase-user-token")
     client = Mock()
     client.get_service.return_value.uri = "https://api.run.app"
     monkeypatch.setattr(cli.run_v2, "ServicesClient", Mock(return_value=client))
@@ -159,11 +164,12 @@ def test_private_api_smoke_uses_id_token(monkeypatch, baseline_check):
     monkeypatch.setattr(cli, "id_token", token)
     region = Mock()
     region.json.return_value = {"regions": [{"region_id": cli.TEST_REGION}]}
-    get = Mock(side_effect=[Mock(status_code=403), Mock(), region])
+    get = Mock(side_effect=[Mock(status_code=403), Mock(), region, Mock()])
     monkeypatch.setattr(cli.requests, "get", get)
     cli.test_app("api")
     token.assert_called_once_with("https://api.run.app")
-    assert get.call_args.kwargs["headers"] == {"Authorization": "Bearer test-token"}
+    assert get.call_args.kwargs["headers"] == {"X-Serverless-Authorization": "Bearer test-token",
+                                                  "Authorization": "Bearer firebase-user-token"}
 
 
 @pytest.mark.parametrize("run_id,training_id,valid", [(cli.RUN_ID, cli.TRAINING_ID, True),

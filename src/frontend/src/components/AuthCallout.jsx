@@ -11,7 +11,7 @@ export default function AuthCallout({ onGuest }) {
     if (user && !user.isAnonymous) return null;
     async function google() {
         setSigningIn(true); setFailure('');
-        try { await googleSignIn(); refreshUser(); }
+        try { await googleSignIn(); await refreshUser(); }
         catch (error) { setFailure(messageFor(error, user?.isAnonymous)); }
         finally { setSigningIn(false); }
     }

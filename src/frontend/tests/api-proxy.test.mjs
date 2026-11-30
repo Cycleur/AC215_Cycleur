@@ -121,3 +121,46 @@ test('GKE HTTPS skips IAM; Cloud Run custom domains accept an explicit audience'
         authorization:'Bearer user-token', 'X-Serverless-Authorization':'Bearer server-token',
     });
 });
+
+
+test('persistence PUT and DELETE retain their HTTP methods and Firebase tokens', async () => {
+    const received = [];
+    mock.method(globalThis, 'fetch', async (_, options) => {
+        received.push(options);
+        return Response.json({revision:1});
+    });
+    for (const method of ['PUT','DELETE']) {
+        const request = new Request('http://frontend/api/rides/ride-1', {method,
+            headers:{authorization:'Bearer owner-token'}, body:method==='PUT'?'{}':undefined});
+        assert.equal((await proxyApi('/rides/ride-1',request)).status,200);
+    }
+    assert.deepEqual(received.map(r=>r.method),['PUT','DELETE']);
+    assert.ok(received.every(r=>r.headers.authorization==='Bearer owner-token'));
+    assert.equal(received[1].body,undefined);
+});
+
+
+test('merged GPU handlers forward Firebase status identity and accept a bodyless scheduler tick', async () => {
+    const { readFile } = await import('node:fs/promises');
+    async function handler(path) {
+        const source = (await readFile(new URL('../src/app/api/gpu/' + path, import.meta.url), 'utf8'))
+            .replace('@/lib/api-proxy.mjs', new URL('../src/lib/api-proxy.mjs', import.meta.url).href);
+        return import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+    }
+    const calls = [];
+    mock.method(globalThis, 'fetch', async (url, options) => {
+        calls.push({ url, ...options });
+        return Response.json({ on: false });
+    });
+    const status = await handler('route.js');
+    assert.equal((await status.GET(new Request('http://frontend/api/gpu', {
+        headers: { authorization: 'Bearer firebase-user-token' },
+    }))).status, 200);
+    assert.equal(calls[0].headers.authorization, 'Bearer firebase-user-token');
+    assert.equal(calls[0].method, 'GET');
+    const tick = await handler('tick/route.js');
+    assert.equal((await tick.POST(new Request('http://frontend/api/gpu/tick', { method: 'POST' }))).status, 200);
+    assert.equal(calls[1].method, 'POST');
+    assert.equal(calls[1].url, 'http://localhost:9000/gpu/tick');
+    assert.equal(calls[1].headers.authorization, undefined);
+});

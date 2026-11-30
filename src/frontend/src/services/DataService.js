@@ -4,7 +4,24 @@ import { readNdjson } from '@/lib/ndjson.mjs';
 
 // Browser requests stay on the frontend origin; Next.js authenticates to the private API.
 const BASE_API_URL = '/api';
-const authFetch = (input, options) => sessionFetch(firebaseAuth().currentUser, input, options);
+const authFetch = (input, options, expectedUid) => {
+    const user = firebaseAuth().currentUser;
+    if (expectedUid && user?.uid !== expectedUid) return Promise.reject(new DOMException('Account changed', 'AbortError'));
+    return sessionFetch(user, input, options);
+};
+
+async function historyRequest(path, method, body, signal, expectedUid) {
+    const response = await authFetch(BASE_API_URL + path, { method, signal,
+        headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }, expectedUid);
+    const result = await response.json();
+    signal?.throwIfAborted();
+    if (!response.ok) {
+        const error = new Error(typeof result.detail === 'string' ? result.detail : 'Could not save or load ride history.');
+        error.status = response.status;
+        throw error;
+    }
+    return result;
+}
 
 async function request(path, body) {
     const response = await authFetch(BASE_API_URL + path, body === undefined ? undefined : {
@@ -29,6 +46,13 @@ async function post(path, body, signal) {
 }
 
 const DataService = {
+    DeleteAccountData: expectedUid => historyRequest('/users/me', 'DELETE', undefined, undefined, expectedUid),
+    SyncUser: expectedUid => historyRequest('/users/me', 'PUT', {}, undefined, expectedUid),
+    Rides: (signal, expectedUid) => historyRequest('/rides', 'GET', undefined, signal, expectedUid),
+    GetRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'GET', undefined, signal, expectedUid),
+    SaveRide: (id, body, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'PUT', body, signal, expectedUid),
+    DeleteRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'DELETE', undefined, signal, expectedUid),
+    ClearRides: (signal, expectedUid) => historyRequest('/rides', 'DELETE', undefined, signal, expectedUid),
     RagChat: async (question) => {
         const response = await authFetch('/api/rag/chat', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },

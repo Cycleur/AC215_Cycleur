@@ -811,14 +811,14 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 
 /* Account controls use the same soft surface and rounded buttons as the sidebar. */
 .auth-backdrop { position: fixed; inset: 0; z-index: 3000; background: #28203355; display: grid; place-items: center; padding: 20px; backdrop-filter: blur(8px); }
-.auth-modal { position: relative; background: #fff; color: var(--ink); width: min(100%, 390px); padding: 30px; border-radius: var(--r-lg); box-shadow: var(--float-lg); max-height: 90dvh; overflow: auto; outline: none; }
-.auth-modal h2 { font-size: 21px; margin: 0 30px 20px 0; }
+.auth-modal { text-align: center; position: relative; background: #fff; color: var(--ink); width: min(100%, 390px); padding: 30px; border-radius: var(--r-lg); box-shadow: var(--float-lg); max-height: 90dvh; overflow: auto; outline: none; }
+.auth-modal h2 { font-size: 21px; margin: 0 30px 20px; }
 .auth-modal p { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
-.auth-modal button:not(.auth-close) { display: block; width: 100%; padding: 11px 14px; margin-top: 10px; border: 1px solid #e7e2ec; border-radius: var(--r-md); background: var(--fill); color: inherit; cursor: pointer; font: inherit; font-size: 14px; }
+.auth-modal button:not(.auth-close) { text-align: center; display: block; width: 100%; padding: 11px 14px; margin-top: 10px; border: 1px solid #e7e2ec; border-radius: var(--r-md); background: var(--fill); color: inherit; cursor: pointer; font: inherit; font-size: 14px; }
 .auth-modal button.auth-primary { background: var(--ink); color: white; }
 .auth-modal button:disabled { opacity: .55; cursor: wait; }
 .auth-modal label { display: block; margin-top: 14px; font-size: 13px; }
-.auth-modal input { display: block; width: 100%; box-sizing: border-box; border: 1px solid #dcd5e2; border-radius: var(--r-ctl); padding: 11px; margin-top: 6px; font: inherit; }
+.auth-modal input { text-align: center; display: block; width: 100%; box-sizing: border-box; border: 1px solid #dcd5e2; border-radius: var(--r-ctl); padding: 11px; margin-top: 6px; font: inherit; }
 .auth-modal :focus-visible { outline: 2px solid #a477c0; outline-offset: 3px; }
 .auth-close { position: absolute; top: 18px; right: 16px; }
 .auth-error { color: #a3274c; }
@@ -848,3 +848,10 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .home-auth { padding: 16px; }
 }
 @media (max-width: 360px) { .home-auth-actions { flex-direction: column; } }
+
+/* A separate action keeps opening a saved conversation distinct from deleting it. */
+.side-ride-row { display: flex; align-items: center; gap: 2px; }
+.side-ride-row .side-ride { flex: 1; min-width: 0; }
+.side-delete { flex: 0 0 28px; color: var(--ink-4); }
+.side-delete:hover { color: #b42342; }
+.app[data-side="closed"] .side-delete { display: none; }
