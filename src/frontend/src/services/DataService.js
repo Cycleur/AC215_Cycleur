@@ -101,7 +101,6 @@ const DataService = {
     },
     // The areas we cover: [{region_id, name, bbox: [west, south, east, north], timezone}]
     Regions: async () => (await request('/regions')).regions,
-    Region: (regionId) => request(`/regions/${encodeURIComponent(regionId)}`),
     // Warm GPUs for live scores: {configured, on, gpus, starting, off_in_s, ...}; warming and turning off need the password
     GpuStatus: () => request('/gpu'),
     GpuWarm: async (password) => (await post('/gpu/warm', { password })).json(),

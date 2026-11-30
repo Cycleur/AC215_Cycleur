@@ -22,7 +22,7 @@ REQUEST_TIMEOUT = 300
 MAX_CONCURRENCY = int(os.getenv("MODEL_MAX_CONCURRENCY", "10"))
 if not 1 <= MAX_CONCURRENCY <= 100:
     raise ValueError("MODEL_MAX_CONCURRENCY must be between 1 and 100")
-# All /score requests in this process share the same outgoing request budget.
+# All model calls in this process (planning and scoring ahead, every request) share the same outgoing budget.
 # With one API instance and a budget of 100, three requests (30 batches each) run fully in parallel.
 _request_slots = BoundedSemaphore(MAX_CONCURRENCY)
 last_run_id: str | None = None     # the model that answered last (score_cache drops its entries when it changes)

@@ -9,8 +9,7 @@ from api.service import app
 client = TestClient(app)
 
 
-@pytest.mark.parametrize("path,method", [("/regions", "get"), ("/regions/city_ma_boston_big", "get"),
-    ("/score", "post"), ("/route", "post"), ("/route/stream", "post"),
+@pytest.mark.parametrize("path,method", [("/regions", "get"), ("/route", "post"), ("/route/stream", "post"),
     ("/route/plan", "post"), ("/route/prescore", "post"), ("/geocode", "post"),
     ("/advisor/chat", "post"), ("/rag/chat", "post"), ("/auth/me", "get"),
     ("/gpu", "get"), ("/gpu/warm", "post"), ("/gpu/off", "post")])
@@ -71,3 +70,9 @@ def test_gpu_scheduler_tick_keeps_existing_access(monkeypatch):
     ("/rides/ride-1","put"),("/rides/ride-1","delete"),("/rides","delete"),("/rides/ride-1/versions","get")])
 def test_history_endpoints_require_identity(path, method):
     assert getattr(client, method)(path).status_code == 401
+
+
+@pytest.mark.parametrize("path,method", [("/score", "post"), ("/regions/city_ma_boston_big", "get"),
+    ("/rag/ready", "get"), ("/rag/query", "post")])
+def test_removed_legacy_endpoints_stay_removed(path, method):
+    assert getattr(client, method)(path).status_code == 404
