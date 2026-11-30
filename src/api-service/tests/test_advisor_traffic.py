@@ -1,6 +1,7 @@
 """Live traffic: TomTom and the model are faked. The test route runs due east for about 1.6 km."""
 import json
 import logging
+import re
 
 import httpx
 import pytest
@@ -9,7 +10,10 @@ from api.advisor import loop, persistence
 from api.advisor.model import Call, Reply
 from api.advisor.schemas import MAX_FULL_POINTS, ChatRequest
 from api.advisor.tools import ToolContext, elevation, sunset, tomtom, traffic, weather
+from api import ride_store as store
 from tests.test_advisor import Scripted, body, wants
+from test_advisor_persistence import UID, request as saved_request, seed
+from test_rides import database  # noqa: F401  (the Firestore fake)
 from tests.test_advisor_ride import forecast, heights
 
 LAT, WEST, EAST = 42.36, -71.10, -71.08
@@ -96,8 +100,9 @@ def test_slow_stretch_and_the_part_without_data(monkeypatch):
     service(monkeypatch, flow=lambda lat, lon: segment(WEST, middle, current=10, free=40) if lon < middle else None)
     result = check()
     assert result.ok
-    share, rest = facts(result)["Traffic speed data"].removeprefix("covers ").split("%", 1)
-    assert 48 <= int(share) <= 53 and rest == " of the route; the rest is unknown"
+    known, unknown = map(int, re.findall(r"(\d+)%", facts(result)["Traffic speed data"]))
+    assert 48 <= known <= 53 and known + unknown == 100 and "unknown for the other" in facts(result)["Traffic speed data"]
+    assert f"unknown for {unknown}%" in result.summary
     assert facts(result)["Slow traffic"] == "0.8 km in all; the longest stretch from 0.0 km to 0.8 km after the start"
     assert facts(result)["Incident reports"] == "none along the route"
     assert "0.8 km slow" in result.summary and len(result.summary) <= 160
@@ -210,3 +215,49 @@ def test_saved_routes_keep_their_own_shape():
     kept = persistence.thin(line)
     assert len(kept) <= MAX_FULL_POINTS and kept[0] == line[0] and kept[-1] == line[-1]
     assert persistence.thin(ROUTE) == ROUTE
+
+
+# ---------- the route colours for the map ----------
+
+def spans(result):
+    return [name for _, _, name in result.overlay["spans"]]
+
+
+def test_the_map_gets_the_route_cut_by_status(monkeypatch):
+    third = (EAST - WEST) / 3
+    service(monkeypatch, flow=lambda lat, lon: (segment(WEST, WEST + third, current=10) if lon < WEST + third else
+                                                segment(WEST + third, WEST + 2 * third) if lon < WEST + 2 * third else None))
+    result = check()
+    assert result.overlay["route_kind"] == request().route.selected and len(result.overlay["checked_at"]) == 5
+    assert spans(result) == ["slow", "ok", "unknown"]
+    cuts = result.overlay["spans"]
+    assert cuts[0][0] == 0 and cuts[-1][1] == 1 and all(a[1] == b[0] for a, b in zip(cuts, cuts[1:]))   # no gaps
+    assert abs(cuts[0][1] - 1 / 3) < 0.03 and abs(cuts[1][1] - 2 / 3) < 0.03
+
+
+def test_reported_jams_and_closures_are_coloured_too(monkeypatch):
+    service(monkeypatch, flow=lambda lat, lon: segment(WEST, EAST), found=[
+        incident("jam", [[-71.095, LAT], [-71.093, LAT]], start="Jam Rd"),
+        incident("roadClosed", [[-71.086, LAT], [-71.084, LAT]], start="Closed Ln"),
+        incident("roadWorks", [[-71.091, LAT], [-71.089, LAT]], start="Works Ave"),      # in the text only
+    ])
+    assert spans(check()) == ["ok", "slow", "ok", "closed", "ok"]
+
+
+def test_nothing_known_means_nothing_to_colour(monkeypatch):
+    service(monkeypatch)
+    assert check().overlay is None
+
+
+def test_the_answer_carries_the_colours_but_they_are_not_saved(monkeypatch):
+    answer, *_ = advise(monkeypatch, wants("get_weather", "get_sunset"))
+    assert [name for _, _, name in answer["traffic"]["spans"]] == ["slow"]
+
+
+def test_saved_conversations_hold_no_old_traffic(database):
+    seed()
+    turn = persistence.begin(UID, saved_request())
+    sent = persistence.complete(turn, {"text": "Busy.", "traffic": {"route_kind": "preferred", "checked_at": "17:00",
+                                                                    "spans": [[0, 1, "slow"]]}}, [], 1)
+    assert sent["traffic"]["spans"] == [[0, 1, "slow"]]
+    assert all("traffic" not in message for message in store.get_ride(UID, "ride-1")["messages"])

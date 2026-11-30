@@ -138,7 +138,7 @@ function Memory({ memories, loadError, onForget, onForgetAll }) {
     );
 }
 
-function Settings({ memory, basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient, mapColours, setMapColours, rideCount, onClear, onClose }) {
+function Settings({ memory, trafficColours, setTrafficColours, basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient, mapColours, setMapColours, rideCount, onClear, onClose }) {
     const [confirm, setConfirm] = useState(false);
     const [palette, setPalette] = useState(false);
     const box = useRef(null);
@@ -161,6 +161,7 @@ function Settings({ memory, basemap, setBasemap, labels, setLabels, scoreSource,
                 </div>
             </div>
             <Switch checked={labels} onChange={setLabels} label="Place names" />
+            <Switch checked={trafficColours} onChange={setTrafficColours} label="Traffic colours" />
             <hr />
             <div className="settings-row">
                 <span>Scores</span>
@@ -246,6 +247,7 @@ function Settings({ memory, basemap, setBasemap, labels, setLabels, scoreSource,
 export default function Sidebar({
     open, onToggle, rides, currentId, onRestore, onNewRide, basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient,
     mapColours, setMapColours, onClearRides, onDeleteRide, onHome, memories = [], memoryError, onForget, onForgetAll,
+    trafficColours = true, setTrafficColours,
 }) {
     const { user, openAccount } = useAuth();
     const [settings, setSettings] = useState(false);
@@ -296,7 +298,8 @@ export default function Sidebar({
                     <Icon name="gear" /><span>Settings</span>
                 </button>
                 {settings && (
-                    <Settings memory={{ memories, loadError: memoryError, onForget, onForgetAll }} basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
+                    <Settings memory={{ memories, loadError: memoryError, onForget, onForgetAll }}
+                        trafficColours={trafficColours} setTrafficColours={setTrafficColours} basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
                         limits={limits} setLimits={setLimits} scheme={scheme} setScheme={setScheme} gradient={gradient} mapColours={mapColours} setMapColours={setMapColours} rideCount={rides.length}
                         onClear={onClearRides} onClose={() => setSettings(false)} />
                 )}

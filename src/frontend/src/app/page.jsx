@@ -9,6 +9,7 @@ import { useAuth } from '@/components/AuthProvider';
 import DataService from '@/services/DataService';
 import useRideHistory from '@/hooks/useRideHistory';
 import useMemories from '@/hooks/useMemories';
+import TrafficLegend from '@/components/TrafficLegend';
 import Composer from '@/components/Composer';
 import ConversationPanel, { resultSummary } from '@/components/ConversationPanel';
 import PointMenu from '@/components/PointMenu';
@@ -57,6 +58,7 @@ export default function Home() {
     const MAP_COLOURS_KEY = 'cycleur-map-colours' + ':' + user.uid;
     const SOURCE_KEY = 'cycleur-score-source' + ':' + user.uid;
     const LIMITS_KEY = 'cycleur-detour-limits' + ':' + user.uid;
+    const TRAFFIC_KEY = 'cycleur-traffic-colours' + ':' + user.uid;
     const { rides, saveRide, persistRide, getRide, adoptRide, deleteRide, clearRides: clearSavedRides, error: persistenceError } = useRideHistory(user.uid);
     const { memories, error: memoryError, remember, forget, forgetAll } = useMemories(user.uid);
     // The ride on screen. A ride starts with two taps on the map and a description; later messages are questions.
@@ -90,6 +92,9 @@ export default function Home() {
     const [hover, setHover] = useState(null);                // {kind, latlng}
     const [chosen, setChosen] = useState(null);
     const [locked, setLocked] = useState(false);
+    // Traffic the advisor last looked at, for colouring the route it was about. Never saved: it is old in minutes.
+    const [traffic, setTraffic] = useState(null);
+    const [trafficColours, setTrafficColours] = useState(true);
 
     // Follow-up conversation. Once a route is chosen or locked, questions go to the ride advisor, which is given that
     // route and the earlier turns of the ride.
@@ -180,6 +185,7 @@ export default function Home() {
             const width = Number(localStorage.getItem(WIDTH_KEY));
             if (width >= SIDE_MIN && width <= SIDE_MAX) setSideWidth(width);
             if (localStorage.getItem(SOURCE_KEY) === 'live') setScoreSource('live');
+            if (localStorage.getItem(TRAFFIC_KEY) === 'off') setTrafficColours(false);
             const savedLimits = JSON.parse(localStorage.getItem(LIMITS_KEY) || 'null');
             if (DETOUR_CHOICES.includes(savedLimits?.detour) && EXTRA_KM_CHOICES.includes(savedLimits?.km)) setLimits({ detour: savedLimits.detour, km: savedLimits.km });
             const painted = JSON.parse(localStorage.getItem(MAP_COLOURS_KEY) || 'null');
@@ -215,6 +221,11 @@ export default function Home() {
         if (!settingsLoaded) return;
         try { localStorage.setItem(LIMITS_KEY, JSON.stringify(limits)); } catch { /* not kept */ }
     }, [limits, settingsLoaded]);
+
+    useEffect(() => {
+        if (!settingsLoaded) return;
+        try { localStorage.setItem(TRAFFIC_KEY, trafficColours ? 'on' : 'off'); } catch { /* not kept */ }
+    }, [trafficColours, settingsLoaded]);
 
     useEffect(() => {
         DataService.Regions().then(setRegions, () => setMessage('Could not load the areas we cover. Please reload the page.'));
@@ -324,6 +335,7 @@ export default function Home() {
         setProgress({ done: 0, total: 0 }); setUnderstood(null); setExpand(null); setResult(null); setAsked(''); setScoring(null);
         setThinking(null); setFailure(''); setMessage(''); setSelected(null); setPin(null); setHover(null);
         setChosen(null); setLocked(false); setMessages([]); setPending(false); setHeat('off'); setScanKey(null);
+        setTraffic(null);
         setConvoHidden(false); setPendingAsk(''); setHistory([]); setAdjusting(null); setPointHover(null);
     }
 
@@ -615,6 +627,7 @@ export default function Home() {
                 setAdvisorSteps(steps);
             }, abort.signal);
             if (!current()) return;
+            if (reply.traffic) setTraffic({ ...reply.traffic, version_id: versionId });
             setMessages(list => [...list.filter(m => m.id !== reply.message_id), {
                 id: reply.message_id, turn_id: turnId, route_version_id: versionId,
                 role: 'assistant', text: reply.text, question,
@@ -696,6 +709,9 @@ export default function Home() {
                         : 'Describe the ride you want';
     const canSend = !!text.trim() && phase !== 'planning' && phase !== 'running' && !pending && !editing;
     const legendOn = hasValues && (heat === 'scan' || heat === 'settle' || heat === 'shown');
+    // Colours only for the route the traffic was checked on, while that route is still the one on screen
+    const trafficShown = useMemo(() => (trafficColours && !editing && traffic && traffic.version_id === versionId
+        && traffic.route_kind === (chosen ?? selected) ? traffic : null), [trafficColours, editing, traffic, versionId, chosen, selected]);
     const heatToggle = phase === 'done' && hasValues && (heat === 'hidden' || heat === 'shown');
     // Pixels the panels cover, so the map frames the routes in the open part
     const inset = narrow
@@ -719,7 +735,7 @@ export default function Home() {
         <main ref={appRef} className="app" data-view={view} data-side={sidebarOpen === null ? 'auto' : sideOpen ? 'open' : 'closed'} data-convo={convoOpen ? 'open' : 'closed'}
             data-tone={basemap === 'satellite' ? 'dark' : 'light'} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px` }}>
             <div className="map-area">
-                <HexMap scan={scan} values={values} heat={heat} colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
+                <HexMap traffic={trafficShown} scan={scan} values={values} heat={heat} colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
                     points={draft} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
                     onRouteHover={(kind, latlng) => setHover(kind ? { kind, latlng } : null)} onRouteSelect={selectRoute}
                     adjustable={!!points.destination && (phase === 'ready' || phase === 'done') && !adjusting && !editing} onPointHover={hoverPoint} faded={editing || phase === 'planning'}
@@ -770,6 +786,8 @@ export default function Home() {
                     </div>
                 </div>
 
+                {trafficShown && <TrafficLegend traffic={trafficShown} />}
+
                 {hasConvo && convoHidden && (
                     <button type="button" className="ctl-button convo-tab pop" onClick={() => setConvoHidden(false)} aria-controls="conversation">
                         <Icon name="chat" size={18} />Conversation
@@ -801,7 +819,8 @@ export default function Home() {
                 basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
                 limits={limits} setLimits={setLimits} scheme={scheme} setScheme={setScheme} gradient={scale.gradient} mapColours={mapColours} setMapColours={setMapColours}
                 onClearRides={async () => { clearRide(); setRideId(newId()); await clearSavedRides(); }} onHome={goHome}
-                memories={memories} memoryError={memoryError} onForget={forget} onForgetAll={forgetAll} />
+                memories={memories} memoryError={memoryError} onForget={forget} onForgetAll={forgetAll}
+                trafficColours={trafficColours} setTrafficColours={setTrafficColours} />
             <button type="button" className="menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open rides" aria-controls="sidebar">
                 <Icon name="sidebar" />
             </button>

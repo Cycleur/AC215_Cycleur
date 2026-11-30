@@ -12,6 +12,7 @@ import { DEFAULT_MAP_COLOURS, MAP_ATTRIBUTION, loadMapStyle, paintMap, paintStyl
 import { HexField } from './HexField';
 import { ROUTE_EDGES, ROUTE_LINES } from './palette';
 import { spring, settleTime, springEasing, reducedMotion } from './spring';
+import { cutRoute, TRAFFIC_COLORS } from '@/lib/traffic.mjs';
 
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
 // street is a vector map whose names are text layers inside it; the raster maps get names from a separate tile layer.
@@ -98,7 +99,7 @@ function pop(layer) {
 // inset: {top, right, bottom, left} pixels covered by panels.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, selected, chosen, locked, onRouteHover, onRouteSelect,
-    adjustable, onPointHover, faded, basemap, labels, mapColours, areas, onCentre, focus, inset, overlay,
+    adjustable, onPointHover, faded, basemap, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic,
 }) {
     const container = useRef(null);
     const map = useRef(null);
@@ -290,6 +291,15 @@ export default function HexMap({
                 pane: 'routes', renderer: renderers.current.routes, lineCap: dashed ? 'butt' : 'round', lineJoin: dashed ? 'miter' : 'round', interactive: false,
                 color: palette[r.kind], weight, opacity: dim ? 0.35 : on ? 1 : 0.85, dashArray: dashed ? (on ? '12 7' : '9 6') : undefined,
             }).addTo(group);
+            // Traffic on the streets beside this route, painted over its own colour (its edge still shows which route it is)
+            if (traffic?.route_kind === r.kind && !faded) {
+                for (const part of cutRoute(r.geometry.coordinates, traffic.spans)) {
+                    L.polyline(part.path, {
+                        pane: 'routes', renderer: renderers.current.routes, lineCap: 'butt', lineJoin: 'round', interactive: false,
+                        color: TRAFFIC_COLORS[part.status], weight: weight + 1, opacity: 1,
+                    }).addTo(group);
+                }
+            }
             const hit = L.polyline(path, {
                 pane: 'routes', renderer: renderers.current.routes, color: '#000000', weight: 22, opacity: 0, interactive: true, bubblingMouseEvents: false,
             }).addTo(group);
@@ -315,7 +325,7 @@ export default function HexMap({
             state.drawn.add(routeKey(r));
         });
         state.group = group;
-    }, [routes, selected, chosen, locked, basemap, faded]);
+    }, [routes, selected, chosen, locked, basemap, faded, traffic]);
 
     // Fly to the routes, keeping them clear of the panels
     useEffect(() => {

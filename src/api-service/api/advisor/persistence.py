@@ -192,7 +192,8 @@ def complete(value, answer, steps, seconds):
         # Conversation writes do not invalidate the frontend's route/selection revision.
         transaction.set(ref, {"at": int(time.time() * 1000)}, merge=True)
     store._transaction(write)
-    return _answer(data)
+    # The route colours are of this moment only: sent with the answer, not kept, so an old ride never shows old traffic.
+    return {**_answer(data), **({"traffic": answer["traffic"]} if answer.get("traffic") else {})}
 
 
 def fail(value):

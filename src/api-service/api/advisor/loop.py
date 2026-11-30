@@ -129,6 +129,8 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
             answer["sources"] = sources
         if proposals:
             answer["memory"] = proposals[:MAX_PROPOSALS]
+        if seen := next((r.overlay for r in reversed(traffic) if r.overlay), None):
+            answer["traffic"] = seen
         return answer
 
     try:
