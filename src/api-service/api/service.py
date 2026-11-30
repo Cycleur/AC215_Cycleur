@@ -5,7 +5,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 
-from api.routers import advisor, geocode, rag, regions, route, score
+from api.routers import advisor, geocode, gpu, rag, regions, route, score
 from api.logging import RequestLoggingMiddleware, record_fields
 
 app = FastAPI(title="SmartPath API", description="Scenery preference parsing + tile scoring", version="v1")
@@ -38,3 +38,4 @@ app.include_router(rag.router)
 app.include_router(route.router)
 app.include_router(advisor.router)
 app.include_router(geocode.router)
+app.include_router(gpu.router)

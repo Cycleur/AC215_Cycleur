@@ -3,7 +3,7 @@
 A cell's scores depend only on the model and its aerial image, never on the rider's words, so one prediction serves every
 description and every pair of points that covers the cell. A cell being predicted for one request is not sent again by
 another: the second one waits for it. Entries expire after TTL_S, and all of them are dropped when the Model Service
-answers with another model (run_id)."""
+answers with another model (run_id). Live scores (score_source "live") skip it: they always come from the Model Service."""
 import queue
 import threading
 import time
@@ -98,10 +98,11 @@ def _request(cells: list[str], cached: list[TileScore], report) -> None:
         _release(cells)
 
 
-def predict(cell_ids: list[str], on_batch=None, ready=()) -> list[TileScore]:
+def predict(cell_ids: list[str], on_batch=None, ready=(), cache: bool = True) -> list[TileScore]:
     """Predictions for the cells, in the same order. on_batch(rows), called from this thread, reports them as they become
     available: `ready` first (rows known in advance: a region's precomputed scores), then the cached ones, then each
-    batch of the Model Service."""
+    batch of the Model Service. cache=False (live scores): every other cell goes to the Model Service now, and nothing is
+    read from or kept in the cache."""
     report = on_batch or (lambda rows: None)
     cells = list(dict.fromkeys(cell_ids))
     got: dict[str, TileScore] = {row.h3_index: row for row in ready}
@@ -112,6 +113,13 @@ def predict(cell_ids: list[str], on_batch=None, ready=()) -> list[TileScore]:
     def take(rows):
         got.update((row.h3_index, row) for row in rows)
         report(rows)
+
+    if not cache:
+        if missing := [c for c in cells if c not in got]:
+            rows = model_client.predict([Tile(h3_index=c) for c in missing], take)
+            if rest := [row for row in rows if row.h3_index not in got]:     # a client that does not report batches
+                take(rest)
+        return [got[c] for c in cell_ids]
 
     first = True
     while missing := [c for c in cells if c not in got]:

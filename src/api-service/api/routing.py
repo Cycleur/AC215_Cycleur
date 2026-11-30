@@ -17,7 +17,7 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from api import model_client, preference_parser, regions, road_graph, route_search, score_cache
-from api.schemas import DIMENSION_NAMES, DimensionWeight
+from api.schemas import DEFAULT_REGION, DIMENSION_NAMES, DimensionWeight
 from api.logging import record_fields
 
 RouteKind = Literal["shortest", "efficient", "balanced", "preferred"]
@@ -31,13 +31,13 @@ class Coordinate(BaseModel):
 class RoutePlanRequest(BaseModel):
     origin: Coordinate
     destination: Coordinate
-    region_id: str = "city_ma_boston_big"
+    region_id: str = DEFAULT_REGION
     # precomputed: the region's scores computed in advance (instant); live: the Model Service scores the cells now
     score_source: Literal["precomputed", "live"] = "precomputed"
     # How much longer than the shortest route the options may be: a share of it and metres, the smaller one wins
     # (default route_search.MAX_DETOUR and MAX_EXTRA_M). Larger values search, and score, a larger area.
     max_detour: float | None = Field(default=None, gt=0, le=1)
-    max_extra_m: float | None = Field(default=None, gt=0, le=5000)
+    max_extra_m: float | None = Field(default=None, gt=0, le=10000)
 
 
 class RouteRequest(RoutePlanRequest):
@@ -187,7 +187,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
                                               for row, m in zip(rows, mismatch)]})
             streamed = True
 
-        rows = score_cache.predict(new, on_batch, _precomputed(request, new))
+        rows = score_cache.predict(new, on_batch, _precomputed(request, new), cache=request.score_source != "live")
         for row, vector in zip(rows, _scores_matrix(rows)):      # the same rows again, in case the client does not report batches
             scores[row.h3_index] = vector
 
@@ -247,7 +247,9 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     area_mean = {DIMENSION_NAMES[i]: round(float(reference[:, i].mean()), 4) for i in cared} if reference is not None else {}
     lap("response")
 
-    record_fields(cell_count=len(scores), route_count=len(routes), used_fallback=parsed.used_fallback if parsed else False)
+    # one log line per request with where the time went: prepare, parse_and_predict, search, response (ms)
+    record_fields(cell_count=len(scores), route_count=len(routes), used_fallback=parsed.used_fallback if parsed else False,
+                  timings_ms=timings)
     return RouteResponse(
         region_id=request.region_id, geometry=chosen.geometry, distance_m=chosen.distance_m, routes=routes,
         recommended=result.recommended, weights=[w for w in (preference.weights if preference else []) if w.weight != 0],
@@ -307,7 +309,7 @@ def score_stream(request: RoutePlanRequest, graph, prep):
             events.put({"type": "progress", "done": done[0], "total": len(cells)})
 
         try:
-            score_cache.predict(cells, on_batch, _precomputed(request, cells))
+            score_cache.predict(cells, on_batch, _precomputed(request, cells), cache=request.score_source != "live")
             events.put({"type": "done", "cells_total": len(cells)})
         except Exception as exc:
             record_fields(error_type=type(exc).__name__, stream_status_code=error_status(exc))

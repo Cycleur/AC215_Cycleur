@@ -6,13 +6,14 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from api import geocode, road_graph
 from api.logging import record_fields
+from api.schemas import DEFAULT_REGION
 
 router = APIRouter(tags=["places"])
 
 
 class PlaceQuery(BaseModel):
     q: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100)]
-    region_id: str = Field(default="city_ma_boston_big", max_length=100)
+    region_id: str = Field(default=DEFAULT_REGION, max_length=100)
 
 
 class Place(BaseModel):

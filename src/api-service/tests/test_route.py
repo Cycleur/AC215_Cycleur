@@ -199,6 +199,7 @@ def test_the_rider_can_allow_longer_routes(toy):
     assert sorted(capped["cells"]) == sorted(FAN_CELLS[:6])
     assert client.post("/route/plan", json=points | {"max_detour": 2.0}).status_code == 422
     assert client.post("/route/plan", json=points | {"max_extra_m": 50000}).status_code == 422
+    assert client.post("/route/plan", json=points | {"max_extra_m": 10000}).status_code == 200      # the app's +10 km
 
 
 def test_stream_colours_cells_batch_by_batch_then_sends_the_result(toy, monkeypatch):
@@ -254,7 +255,24 @@ def test_stream_preserves_request_id_across_workers(toy, monkeypatch, capsys):
     assert log["event"] == "route_completed" and log["request_id"] == "stream-request"
     result = json.loads(response.text.splitlines()[-1])
     assert log["route_count"] == len(result["routes"]) and log["cell_count"] > 0
+    # where the time went, so a slow request can be explained from the log alone
+    assert log["timings_ms"] == result["timings_ms"]
+    assert set(log["timings_ms"]) == {"prepare", "parse_and_predict", "search", "response"}
+    assert log["score_source"] == "precomputed" and log["cells_precomputed"] == 0
     assert BODY["text"] not in output and "weights" not in output
+
+
+def test_live_scores_always_ask_the_model_and_never_use_the_cache(toy):
+    points = {k: BODY[k] for k in ("origin", "destination")}
+    live = {"score_source": "live"}
+    for _ in range(2):
+        stream_events(BODY | live)
+        with client.stream("POST", "/route/prescore", json=points | live) as response:
+            list(response.iter_lines())
+    assert len(toy) == 4 and all(sorted(cells) == sorted(toy[0]) for cells in toy)     # every request asked the model
+    stream_events(BODY)                                       # not live: asks once, then the cache answers
+    stream_events(BODY)
+    assert len(toy) == 5
 
 
 def test_candidates_show_the_length_match_tradeoff(toy, monkeypatch):

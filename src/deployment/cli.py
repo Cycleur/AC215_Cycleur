@@ -53,12 +53,13 @@ BASELINE_MANIFEST = Path(__file__).resolve().parents[1] / "api-service" / "data"
 #          size for an L4 (at least 4 and 16 GiB), the CPUs decode the aerial tiles for the GPU; each instance takes 8 requests at a
 #          time, so some batches download their tiles while the GPU scores others (16 was tried: an instance is already
 #          full at 8, each batch just took twice as long, and Cloud Run scaled out later)
-#   api: a single instance, so all users share one budget of MODEL_MAX_CONCURRENCY model calls; 20 requests at a time
+#   api: a single instance, so all users share one budget of MODEL_MAX_CONCURRENCY model calls; 20 requests at a time;
+#        8 GiB so several large regions' road graphs fit at once (memory is only billed while a request runs)
 SERVICES = {
     "model": dict(name="greenpath-model-service", cpu="8", memory="32Gi", max_instances=6, concurrency=8, timeout=300,
                   region="us-east4", gpu="nvidia-l4", tag="gpu",
                   invoker="greenpath-api-service", local_url="http://host.docker.internal:8080"),
-    "api": dict(name="greenpath-api-service", cpu="2", memory="2Gi", max_instances=1, concurrency=20, timeout=900,
+    "api": dict(name="greenpath-api-service", cpu="2", memory="8Gi", max_instances=1, concurrency=20, timeout=900,
                 invoker="greenpath-frontend", local_url="http://host.docker.internal:9000"),
     "frontend": dict(name="greenpath-frontend", cpu="1", memory="512Mi", max_instances=3, concurrency=20, timeout=1000,
                      invoker="allUsers", local_url="http://host.docker.internal:3000"),
@@ -118,7 +119,9 @@ def env_for(service, client, model_concurrency):
             "LLM_PROVIDER": "gemini", "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
             "GEMINI_LOCATION": os.getenv("GEMINI_LOCATION", "global"),
             # optional, from .env: without it the advisor computes sunset times itself
-            **({"SUNSETHUE_API_KEY": os.environ["SUNSETHUE_API_KEY"]} if os.getenv("SUNSETHUE_API_KEY") else {})}
+            **({"SUNSETHUE_API_KEY": os.environ["SUNSETHUE_API_KEY"]} if os.getenv("SUNSETHUE_API_KEY") else {}),
+            # optional, from .env: the password of the GPU warm-up for live demos (api/gpu_warm.py); without it there is none
+            **({"GPU_WARM_PASSWORD": os.environ["GPU_WARM_PASSWORD"]} if os.getenv("GPU_WARM_PASSWORD") else {})}
 
 
 # The Cloud Run settings for one service, built from SERVICES
@@ -262,7 +265,13 @@ def test_model(fs, local):
     print("PASS")
 
 
-# --test --service api|frontend: the API must stay private, Boston cells load; --full also scores Boston for real (Gemini + model)
+# --test --service api|frontend: the API must stay private and serve TEST_REGION; --full also plans a ride for real
+# (Gemini, live scores from the model, route search)
+TEST_REGION = "city_ma_greater_boston"
+TEST_RIDE = {"origin": {"lat": 42.3736, "lon": -71.1190}, "destination": {"lat": 42.3550, "lon": -71.0655},   # Cambridge Common to Boston Common
+             "text": "A shady scenic ride by the water, avoid busy roads"}
+
+
 def test_app(service, local=False, full=False):
     check_baseline_model(local=local)
     url, headers = service_url(service, local)
@@ -270,22 +279,21 @@ def test_app(service, local=False, full=False):
         assert requests.get(url, timeout=60).status_code in (401, 403), "API must remain private"
     requests.get(url, headers=headers, timeout=120).raise_for_status()
     prefix = "" if service == "api" else "/api"      # the frontend forwards /api/* to the API
-    response = requests.get(f"{url}{prefix}/regions/city_ma_boston_big", headers=headers, timeout=120)
+    response = requests.get(f"{url}{prefix}/regions", headers=headers, timeout=120)
     response.raise_for_status()
-    ids = response.json()["h3_index"]
-    assert ids, "Empty Boston region"
-    print(f"{service}: root and {len(ids)} Boston cells passed", flush=True)
+    served = sorted(r["region_id"] for r in response.json()["regions"])
+    assert TEST_REGION in served, f"{TEST_REGION} is not served (regions: {served})"
+    print(f"{service}: root and regions passed: {', '.join(served)}", flush=True)
     if full:
-        response = requests.post(f"{url}{prefix}/score", headers=headers, timeout=960,
-                                 json={"text": "A shady scenic ride by the water, avoid busy roads",
-                                       "region_id": "city_ma_boston_big"})
+        response = requests.post(f"{url}{prefix}/route", headers=headers, timeout=960,
+                                 json={**TEST_RIDE, "region_id": TEST_REGION, "score_source": "live"})
         response.raise_for_status()
         result = response.json()
-        assert [c["h3_index"] for c in result["cells"]] == ids
-        assert len(result["weights"]) == 15 and "hilly_terrain" not in result["weights"]
-        assert any(c["value"] is not None for c in result["cells"]), "No usable predictions"
-        assert not result["agent"]["used_fallback"], "Gemini fell back"
-        print(f"{service}: full scoring passed; timings_ms={result['timings_ms']}")
+        assert result["routes"] and result["routes"][0]["kind"] == "shortest", "No route"
+        assert result["cells_scored"] > result["cells_without_score"], "No usable predictions"
+        assert result["weights"] and not result["used_fallback"], "Gemini fell back"
+        print(f"{service}: full ride passed: {len(result['routes'])} routes, {result['cells_scored']} cells scored live; "
+              f"timings_ms={result['timings_ms']}")
 
 
 def main():
@@ -298,7 +306,7 @@ def main():
     p.add_argument("--model-concurrency", type=int, choices=range(1, 101), default=None,
                    help="api only: how many model calls the API sends at once (1-100), default what the model takes at once")
     p.add_argument("--local", action="store_true", help="with --test: test the local container instead of Cloud Run")
-    p.add_argument("--full", action="store_true", help="with --test (api, frontend): also score Boston for real")
+    p.add_argument("--full", action="store_true", help="with --test (api, frontend): also plan a ride for real (Gemini, live scores)")
     a = p.parse_args()
     if (a.deploy or a.test) and not a.service:
         p.error("--deploy and --test need --service model|api|frontend")

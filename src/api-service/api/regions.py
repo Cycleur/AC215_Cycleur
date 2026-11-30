@@ -51,8 +51,15 @@ def read(region_id: str, rel: str) -> bytes:
         raise RegionLoadError(f"Unable to read {rel} of region {region_id}") from exc
 
 
+def arrow(region_id: str, rel: str, columns=None):
+    """A Parquet file of the region as a pyarrow Table (columns stay arrays: no Python object per row). Of `columns`,
+    those the file has (older files lack some)."""
+    file = pq.ParquetFile(BytesIO(read(region_id, rel)))
+    return file.read(columns=None if columns is None else [c for c in columns if c in file.schema_arrow.names])
+
+
 def table(region_id: str, rel: str, columns=None) -> dict:
-    return pq.read_table(BytesIO(read(region_id, rel)), columns=columns).to_pydict()
+    return arrow(region_id, rel, columns).to_pydict()
 
 
 @lru_cache(maxsize=32)
