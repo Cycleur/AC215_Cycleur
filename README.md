@@ -62,6 +62,7 @@ What is still to do, then what changed in this milestone. The full previous READ
 2. [Kubernetes on GKE](#2-kubernetes-on-gke) is a new way to deploy the whole app
 3. [Cloud Run vs GKE](#3-cloud-run-vs-gke): the two deployments side by side
 4. [RAG Agent Evaluation and Prompt Optimization](#4-RAG-Agent-Evaluation-and-Prompt-Optimization) improves the quality of the Cycling Advisor's responses
+5. [ML Model Evaluation](#5-ML-Model-Evaluation) compares the trained model with direct Gemini satellite scoring against human ratings 
 
 ## 1. RAG service
 
@@ -156,3 +157,16 @@ We conducted three rounds of iterative prompt engineering to address these limit
 Compared with the original version, the final version demonstrated qualitative improvements in answer completeness, fidelity to user-provided conditions, and evidence grounding. Repeated tests and question variants were also used to assess robustness. Remaining limitations include knowledge base coverage and inconsistent adherence to retrieval instructions.
 
 For the detailed evaluation methodology, test questions, original and optimized responses, and comparative analysis, see the [RAG Evaluation Report](docs/evaluation/Cycleur_RAG_Appendix.docx).
+
+## 5. ML Model Evaluation
+
+We compared Cycleur's trained ML model with direct Gemini 2.5 Flash satellite scoring against one human annotator's ratings on 50 held-out cells across 15 dimensions. Scores were aligned to 0–1; lower mean absolute error (MAE) indicates closer agreement with human ratings.
+
+| Sample | Cells | ML MAE | Gemini MAE |
+|---|---:|---:|---:|
+| City | 40 | 0.1546 | 0.1566 |
+| Farmland | 10 | 0.1239 | 0.1105 |
+
+ML reduced city MAE by 1.3%, while Gemini performed better on farmland. Both 95% bootstrap intervals for the MAE difference included zero, so this pilot does not establish overall ML superiority. Rank and standardized-score checks assessed sensitivity to rating-scale differences; single-annotator subjectivity remains a limitation.
+
+See the [evaluation report](Evaluation/Cycleur_Model_Evaluation_Report.docx) for methods and analysis, and the [raw data and comparison tables](Evaluation/Cycleur_Evaluation_Data.xlsx) for all three score sources.
