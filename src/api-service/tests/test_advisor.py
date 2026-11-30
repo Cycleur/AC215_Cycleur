@@ -133,28 +133,43 @@ def lines(response):
     return [json.loads(line) for line in response.text.splitlines()]
 
 
-def test_endpoint_streams_steps_then_one_answer(monkeypatch):
+def saved_body(**changes):
+    original = body()
+    return {"v": 2, "message": original["message"], "turn_id": original["turn_id"],
+            "ride_id": original["ride_id"], "route_version_id": "version-1", "client": original["client"], **changes}
+
+
+@pytest.fixture
+def stored_endpoint(monkeypatch):
+    monkeypatch.setattr(router_module, "TOOLS", [fake_tool("library")])
+    monkeypatch.setattr(router_module.persistence, "begin", lambda uid, request: {
+        "request": ChatRequest.model_validate(body()), "public": request})
+    monkeypatch.setattr(router_module.persistence, "complete", lambda turn, answer, steps, seconds: answer)
+    monkeypatch.setattr(router_module.persistence, "fail", lambda turn: None)
+
+
+def test_endpoint_streams_steps_then_one_answer(monkeypatch, stored_endpoint):
     monkeypatch.setattr(router_module, "default_model", MockModel)
-    response = client.post("/advisor/chat", json=body())
+    response = client.post("/advisor/chat", json=saved_body())
     assert response.status_code == 200 and response.headers["content-type"].startswith("application/x-ndjson")
     events = lines(response)
     assert [e["type"] for e in events][-1] == "answer" and sum(e["type"] in ("answer", "error") for e in events) == 1
     assert all(e["type"] == "step" for e in events[:-1])
 
 
-def test_endpoint_reports_failures_without_internals(monkeypatch):
+def test_endpoint_reports_failures_without_internals(monkeypatch, stored_endpoint):
     class Boom:
         def generate(self, *args, **kwargs):
             raise RuntimeError("secret project id in a stack trace")
 
     monkeypatch.setattr(router_module, "default_model", Boom)
-    events = lines(client.post("/advisor/chat", json=body()))
+    events = lines(client.post("/advisor/chat", json=saved_body()))
     assert events[-1] == {"type": "error", "status": 502, "detail": "The assistant could not answer. Please try again."}
 
 
-def test_log_has_no_message_text_or_coordinates(monkeypatch, capsys):
+def test_log_has_no_message_text_or_coordinates(monkeypatch, capsys, stored_endpoint):
     monkeypatch.setattr(router_module, "default_model", MockModel)
-    client.post("/advisor/chat", json=body())
+    client.post("/advisor/chat", json=saved_body())
     out = capsys.readouterr().out
     assert '"event": "advisor_turn"' in out and "I get cold easily" not in out and "-71.0" not in out and "42.3" not in out
 
@@ -164,12 +179,12 @@ def long_history():
 
 
 @pytest.mark.parametrize("change", [
-    {"v": 2}, {"message": "   "}, {"history": long_history()}, {"extra": 1},
+    {"v": 1}, {"message": "   "}, {"history": long_history()}, {"extra": 1},
     {"client": {"now": "2026-11-27T15:10:00", "tz": "America/New_York"}},
     {"client": {"now": "2026-11-27T15:10:00-05:00", "tz": "Mars/Olympus"}},
 ])
 def test_bad_requests_are_rejected(change):
-    assert client.post("/advisor/chat", json=body(**change)).status_code == 422
+    assert client.post("/advisor/chat", json=saved_body(**change)).status_code == 422
 
 
 @pytest.mark.parametrize("field,value", [
@@ -179,4 +194,5 @@ def test_bad_requests_are_rejected(change):
 def test_bad_routes_are_rejected(field, value):
     data = body()
     data["route"][field] = value
-    assert client.post("/advisor/chat", json=data).status_code == 422
+    with pytest.raises(ValueError):
+        ChatRequest.model_validate(data)

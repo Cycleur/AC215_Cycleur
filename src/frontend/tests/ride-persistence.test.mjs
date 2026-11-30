@@ -6,14 +6,12 @@ const fixture = JSON.parse(readFileSync(new URL('./fixtures/ride.json', import.m
 const copy = value => JSON.parse(JSON.stringify(value));
 const setup = save => createRideWriter({ save, delay: 100000, retryDelay: 100000 });
 
-test('the existing ride shape preserves nested facts, completed steps and version associations', () => {
+test('route snapshots keep geometry but never resend server-owned Agent messages', () => {
     const description = describeRide(fixture);
     assert.deepEqual(description.version.data.result.routes[0].geometry, fixture.result.routes[0].geometry);
-    const answer = description.messages.find(m => m.id === 'answer-1');
-    assert.deepEqual(answer.data.recommendations[0].facts, [['Sunset','18:30'],['Duration','20 min']]);
-    assert.equal(answer.data.steps[0].live, false);
-    assert.equal(answer.data.seconds, 3);
-    assert.equal(answer.version_id, fixture.version_id);
+    assert.equal(description.messages.length, 2);
+    assert.ok(description.messages.every(m => m.lane === 'route' && m.version_id === fixture.version_id));
+    assert.ok(!description.messages.some(m => m.id === 'answer-1' || m.id === 'question-1'));
 });
 
 test('metadata-only changes do not resend versions or conversations', async () => {
@@ -57,7 +55,8 @@ test('queued replans retain every version and associate archived messages correc
         writer.submit(second);
         await writer.flush();
         assert.deepEqual(calls.filter(c=>c.version).map(c=>c.version.id), ['version-1','version-2']);
-        assert.ok(calls[1].messages.some(m=>m.id==='answer-1' && m.version_id==='version-1' && m.lane==='history'));
+        assert.ok(calls[1].messages.every(m => m.version_id === 'version-2' && m.lane === 'route'));
+        assert.ok(!calls.flatMap(c => c.messages).some(m => m.id === 'answer-1'));
     } finally { writer.cancel(); }
 });
 
@@ -72,4 +71,23 @@ test('adopting server history is read-only; cancellation drops pending old-user 
     writer.cancel();
     await writer.flush();
     assert.equal(calls,0);
+});
+
+
+test('waiting for persisted context drains generated versions and selection changes before continuing', async () => {
+    const calls = [];
+    let release;
+    const waiting = new Promise(resolve => { release = resolve; });
+    const writer = setup(async (_, body) => { calls.push(body); await waiting; return { revision: body.base_revision + 1 }; });
+    try {
+        writer.submit(fixture);
+        let ready = false;
+        const persisted = writer.flush().then(() => { ready = true; });
+        writer.submit({ ...fixture, chosen: 'preferred', locked: false });
+        assert.equal(ready, false);
+        release(); await persisted;
+        assert.equal(ready, true);
+        assert.equal(calls.at(-1).metadata.chosen, 'preferred');
+        assert.equal(writer.hasPending(), false);
+    } finally { writer.cancel(); }
 });

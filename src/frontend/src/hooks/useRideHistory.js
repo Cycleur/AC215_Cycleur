@@ -35,6 +35,12 @@ export default function useRideHistory(uid) {
         return () => { unregisterFlush(); scope.abort(); writer.cancel(); window.removeEventListener('focus', focus); };
     }, [scope, writer, uid, registerHistoryFlush]);
     const saveRide = useCallback(ride => writer.submit(ride), [writer]);
+    const persistRide = useCallback(async ride => {
+        scope.signal.throwIfAborted();
+        writer.submit(ride);
+        await writer.flush();
+        scope.signal.throwIfAborted();
+    }, [writer, scope]);
     const getRide = useCallback(async id => {
         // A conflict must be resolved by loading the server record, never overwriting it.
         await writer.flush().catch(() => {});
@@ -66,5 +72,5 @@ export default function useRideHistory(uid) {
             if (!scope.signal.aborted) setError(failure.message);
         }
     }, [writer, scope, uid]);
-    return { rides, saveRide, getRide, adoptRide, deleteRide, clearRides, error };
+    return { rides, saveRide, persistRide, getRide, adoptRide, deleteRide, clearRides, error };
 }

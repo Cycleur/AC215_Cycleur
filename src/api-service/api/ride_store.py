@@ -119,14 +119,21 @@ def get_ride(uid, ride_id, version_id=None):
             raise HTTPException(404, "Route version not found.")
         version = snapshot.to_dict()
     records = sorted((s.to_dict() for s in ref.collection("messages").stream()), key=lambda m: (m["order"], m["id"]))
-    # A requested historical version restores that version's conversation only.
-    if version_id:
-        records = [m for m in records if m["version_id"] == version_id]
     decoded = [(m, unpack(m)) for m in records]
+    history, messages = [], []
+    completed = {data.get("turn_id") for meta, data in decoded if data.get("role") == "assistant"}
+    for meta, data in decoded:
+        lane = history if meta["version_id"] != current else messages
+        if meta["version_id"] == current and (meta["lane"] == "route" or data["id"] in (f"{current}-question", f"{current}-result")):
+            continue  # The current route question/result are rendered from the version itself.
+        lane.append(data)
+        if meta.get("response_status") in ("pending", "failed") and data.get("turn_id") not in completed:
+            lane.append({"id": data["turn_id"] + "-error", "turn_id": data["turn_id"],
+                         "route_version_id": meta["version_id"], "role": "assistant", "error": True,
+                         "text": "This reply did not finish. Please try again.", "question": data["text"]})
     value = {"id": ride_id, **{k: v for k, v in parent.items() if k in META_FIELDS | {"revision"}},
              **(unpack(version) if version else {}),
-             "history": [data for meta, data in decoded if meta["lane"] == "history"],
-             "messages": [data for meta, data in decoded if meta["lane"] == "messages"],
+             "history": history, "messages": messages,
              "version_id": current}
     if _existing(ref.get())["revision"] != parent["revision"]:
         raise HTTPException(409, "Ride changed while loading. Reopen it to load the latest version.")
@@ -140,6 +147,15 @@ def versions(uid, ride_id):
     _existing(ref.get())
     return {"versions": [{"id": s.id, "raw_bytes": s.to_dict()["raw_bytes"], "stored_bytes": s.to_dict()["stored_bytes"]}
                          for s in ref.collection("route_versions").stream()]}
+
+
+def next_message_order(ref, parent, transaction):
+    if "next_message_order" in parent:
+        return parent["next_message_order"]
+    # Phase 2 records already have an order; retain them without a migration.
+    latest = list(ref.collection("messages").order_by("order", direction=firestore.Query.DESCENDING)
+                  .limit(1).stream(transaction=transaction))
+    return latest[0].to_dict()["order"] + 1 if latest else 0
 
 
 def save_ride(uid, ride_id, request):
@@ -168,6 +184,8 @@ def save_ride(uid, ride_id, request):
     packed_messages = []
     for message in request.messages:
         valid_id(message.id)
+        if message.id.startswith("advisor-"):
+            raise HTTPException(422, "Advisor messages are saved by the API.")
         valid_id(message.version_id)
         if message.data.get("id") != message.id or message.data.get("route_version_id") != message.version_id:
             raise HTTPException(422, "Message identity must match its route version.")
@@ -200,6 +218,9 @@ def save_ride(uid, ride_id, request):
         if packed_version and existing_versions[active].exists:
             if existing_versions[active].to_dict()["sha256"] != packed_version["sha256"]:
                 raise HTTPException(409, "Completed route versions are immutable.")
+        message_snapshots = {m.id: ref.collection("messages").document(m.id).get(transaction=transaction)
+                             for m, _ in packed_messages}
+        order = next_message_order(ref, previous, transaction)
         if packed_version and not existing_versions[active].exists:
             transaction.set(ref.collection("route_versions").document(active), {
                 **packed_version, "created_at": firestore.SERVER_TIMESTAMP})
@@ -207,9 +228,13 @@ def save_ride(uid, ride_id, request):
         if active and state:
             transaction.set(ref.collection("route_versions").document(active), {"state": state}, merge=True)
         for message, packed in packed_messages:
+            old = message_snapshots[message.id]
+            message_order = old.to_dict()["order"] if old.exists else order
+            if not old.exists:
+                order += 1
             transaction.set(ref.collection("messages").document(message.id), {
-                **packed, "id": message.id, "version_id": message.version_id, "order": message.order, "lane": message.lane})
-        transaction.set(ref, {**metadata, "revision": revision + 1, "last_mutation_id": request.mutation_id,
+                **packed, "id": message.id, "version_id": message.version_id, "order": message_order, "lane": message.lane})
+        transaction.set(ref, {**metadata, "next_message_order": order, "revision": revision + 1, "last_mutation_id": request.mutation_id,
                               "updated_at": firestore.SERVER_TIMESTAMP}, merge=True)
         return {"revision": revision + 1}
     return _transaction(write)
@@ -225,7 +250,7 @@ def delete_ride(uid, ride_id):
             transaction.set(ref, {"deleted": True, "deleted_at": firestore.SERVER_TIMESTAMP,
                                   "revision": old.get("revision", 0) + 1})
     _transaction(mark)
-    for name in ("messages", "route_versions"):
+    for name in ("messages", "route_versions", "advisor_turns"):
         while documents := list(ref.collection(name).limit(200).stream()):
             batch = client().batch()
             for document in documents:

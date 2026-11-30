@@ -18,7 +18,7 @@ import Sidebar, { DEFAULT_LIMITS, DETOUR_CHOICES, EXTRA_KM_CHOICES } from '@/com
 import { Icon } from '@/components/icons';
 import { DEFAULT_CUSTOM, ROUTE_LABELS, makeScale } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
-import { applyStep, buildHistory, buildRequest, buildRoute } from '@/lib/advisor.mjs';
+import { applyStep, buildRequest } from '@/lib/advisor.mjs';
 
 // Leaflet needs the browser's window, so the map is only rendered in the browser
 const HexMap = dynamic(() => import('@/components/HexMap'), { ssr: false });
@@ -56,7 +56,7 @@ export default function Home() {
     const MAP_COLOURS_KEY = 'cycleur-map-colours' + ':' + user.uid;
     const SOURCE_KEY = 'cycleur-score-source' + ':' + user.uid;
     const LIMITS_KEY = 'cycleur-detour-limits' + ':' + user.uid;
-    const { rides, saveRide, getRide, adoptRide, deleteRide, clearRides: clearSavedRides, error: persistenceError } = useRideHistory(user.uid);
+    const { rides, saveRide, persistRide, getRide, adoptRide, deleteRide, clearRides: clearSavedRides, error: persistenceError } = useRideHistory(user.uid);
     // The ride on screen. A ride starts with two taps on the map and a description; later messages are questions.
     const [rideId, setRideId] = useState(null);
     const rideRef = useRef(null);
@@ -260,21 +260,24 @@ export default function Home() {
         else setSideWidth(Math.min(SIDE_MAX, next));
     }
 
-    // Persist completed snapshots only; streaming steps stay in memory until the answer completes.
-    useEffect(() => {
-        if (!rideId || !versionId || !plan || phase === 'running' || phase === 'planning' || pending || (asked && !result)) return;
-        if (restored.current === rideId) { restored.current = null; return; }
+    function rideSnapshot() {
         const activity = { id: rideId, versionId, count: history.length + messages.length };
         const previous = savedActivity.current;
         const grew = previous?.id !== rideId || previous?.versionId !== versionId || previous?.count !== activity.count;
         const at = grew ? Date.now() : previous.at;
         savedActivity.current = { ...activity, at };
-        saveRide({ id: rideId, at, version_id: versionId,
+        return { id: rideId, at, version_id: versionId,
             text: history.find(m => m.role === 'user')?.text || asked || messages.find(m => m.role === 'user')?.text || 'Ride',
             points, plan, result, values: result ? collected.current : {}, understood, expand, thinking, progress,
             selected, chosen, locked, messages: messages.filter(m => !m.error), history, asked,
             summary: result ? resultSummary(result) : '',
-        });
+        };
+    }
+    // Persist route snapshots; Advisor conversations are written by the API.
+    useEffect(() => {
+        if (!rideId || !versionId || !plan || phase === 'running' || phase === 'planning' || pending || (asked && !result)) return;
+        if (restored.current === rideId) { restored.current = null; return; }
+        saveRide(rideSnapshot());
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [rideId, versionId, plan, asked, result, messages, history, selected, chosen, locked, phase, pending]);
 
@@ -582,54 +585,44 @@ export default function Home() {
         }
     }
 
-    // A question, answered in the conversation on the right: by the ride advisor when a route is chosen or locked, else
-    // (a retry after the route was let go) by the knowledge assistant, which only gets the question
+    // Route/selection writes must finish before the API loads context for this turn.
     async function ask(question, retryId) {
         const id = rideRef.current;
-        const kind = chosen || selected;
-        const advised = (chosen || locked) && result?.routes.some(r => r.kind === kind) && points.origin && points.destination;
-        const earlier = [
-            ...history,
-            ...(asked ? [{ role: 'user', text: asked }] : []),
-            ...(result ? [{ role: 'assistant', text: resultSummary(result) }] : []),
-            ...messages,
-        ];
+        if (!versionId) { setMessage('Finish planning or restore a saved ride before asking.'); return; }
+        const previous = messages.find(m => m.id === retryId);
+        const turnId = previous?.turn_id || uid();
         setText('');
         setPending(true);
         setAdvisorSteps([]);
-        setMessages(list => (retryId ? list.filter(m => m.id !== retryId) : [...list, { id: uid(), route_version_id: versionId, role: 'user', text: question }]));
+        setMessages(list => retryId ? list.filter(m => m.id !== retryId) : [...list, {
+            id: `advisor-${turnId}-user`, turn_id: turnId, route_version_id: versionId, role: 'user', text: question,
+        }]);
         const abort = new AbortController();
         advisorJob.current = abort;
         const current = () => rideRef.current === id && advisorJob.current === abort;
-        const startedAt = Date.now();
         let steps = [];
         try {
-            let reply;
-            if (advised) {
-                const answer = await DataService.AgentChat(buildRequest({
-                    question, turnId: uid(), rideId: id, history: buildHistory(earlier, question),
-                    route: buildRoute({ result, kind, locked, points, asked }),
-                }), event => {
-                    if (!current() || event.type !== 'step') return;
-                    steps = applyStep(steps, event);
-                    setAdvisorSteps(steps);
-                }, abort.signal);
-                reply = { ...answer, answer: answer.text };
-            } else {
-                reply = await DataService.RagChat(question);
-            }
+            await persistRide(rideSnapshot());
+            abort.signal.throwIfAborted();
             if (!current()) return;
-            if (typeof reply.answer !== 'string' || !reply.answer.trim()) throw new Error('No answer came back. Please try again.');
-            setMessages(list => [...list, {
-                id: uid(), route_version_id: versionId, role: 'assistant', text: reply.answer, question,
+            const reply = await DataService.AgentChat(buildRequest({
+                question, turnId, rideId: id, versionId,
+            }), event => {
+                if (!current() || event.type !== 'step') return;
+                steps = applyStep(steps, event);
+                setAdvisorSteps(steps);
+            }, abort.signal);
+            if (!current()) return;
+            setMessages(list => [...list.filter(m => m.id !== reply.message_id), {
+                id: reply.message_id, turn_id: turnId, route_version_id: versionId,
+                role: 'assistant', text: reply.text, question,
                 sources: Array.isArray(reply.sources) ? reply.sources : [],
-                recommendations: Array.isArray(reply.recommendations) ? reply.recommendations : undefined,
-                steps: steps.map(s => ({ ...s, live: false })),
-                seconds: Math.max(1, Math.round((Date.now() - startedAt) / 1000)),
+                recommendations: reply.recommendations, steps: reply.steps || [], seconds: reply.seconds,
             }]);
         } catch (error) {
             if (!current()) return;
-            setMessages(list => [...list, { id: uid(), role: 'assistant', error: true, text: error.message || 'Could not connect. Please try again.', question }]);
+            setMessages(list => [...list, { id: `advisor-${turnId}-error`, turn_id: turnId, route_version_id: versionId,
+                role: 'assistant', error: true, text: error.message || 'Could not connect. Please try again.', question }]);
         } finally {
             if (current()) {
                 advisorJob.current = null;

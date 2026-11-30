@@ -1,5 +1,5 @@
 ﻿// Convert the existing ride shape into a metadata update, one immutable route version,
-// and stable conversation records. No localStorage data enters this path.
+// and stable route summary records. No localStorage data enters this path.
 const copy = value => JSON.parse(JSON.stringify(value));
 export const fingerprint = value => JSON.stringify(value);
 export function describeRide(ride) {
@@ -17,12 +17,10 @@ export function describeRide(ride) {
             records.push({ id: message.id, version_id: message.route_version_id, order: records.length, lane, data: message });
         }
     }
-    append(ride.history || [], 'history');
     const route = [];
     if (ride.asked) route.push({ id: `${versionId}-question`, role: 'user', text: ride.asked });
     if (ride.result && ride.summary) route.push({ id: `${versionId}-result`, role: 'assistant', text: ride.summary });
     append(route, 'route');
-    append(ride.messages || [], 'messages');
     return { id: ride.id, metadata, version: { id: versionId, data }, messages: records };
 }
 

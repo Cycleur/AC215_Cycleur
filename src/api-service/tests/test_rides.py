@@ -40,6 +40,9 @@ class Ref:
     def order_by(self, key, **kwargs):
         return Query(self, key=key)
 
+    def where(self, *, filter):
+        return Query(self, before=filter.value)
+
     def limit(self, count):
         return Query(self, count=count)
 
@@ -48,19 +51,25 @@ class Ref:
 
 
 class Query:
-    def __init__(self, ref, key=None, count=10000, after=None):
-        self.ref, self.key, self.count, self.after = ref, key, count, after
+    def __init__(self, ref, key=None, count=10000, after=None, before=None):
+        self.ref, self.key, self.count, self.after, self.before = ref, key, count, after, before
 
     def limit(self, count):
-        return Query(self.ref, self.key, count, self.after)
+        return Query(self.ref, self.key, count, self.after, self.before)
 
     def start_after(self, snapshot):
-        return Query(self.ref, self.key, self.count, snapshot.id)
+        return Query(self.ref, self.key, self.count, snapshot.id, self.before)
 
-    def stream(self):
+    def order_by(self, key, **kwargs):
+        return Query(self.ref, key, self.count, self.after, self.before)
+
+    def stream(self, transaction=None):
+        if transaction:
+            assert not transaction.writes, "Firestore forbids read-after-write"
         rows = [Snapshot(Ref(self.ref.db, path), data) for path, data in self.ref.db.data.items()
                 if path.startswith(self.ref.path + '/') and path.count('/') == self.ref.path.count('/') + 1
-                and (self.key is None or self.key in data)]
+                and (self.key is None or self.key in data)
+                and (self.before is None or data.get("order", 0) < self.before)]
         if self.key:
             rows.sort(key=lambda s: s.value[self.key], reverse=True)
         if self.after:

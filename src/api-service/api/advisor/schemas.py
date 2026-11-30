@@ -1,5 +1,4 @@
-"""Request body of POST /advisor/chat. Unknown fields are rejected on purpose: the page must
-not send geometry of other routes, cells or per-cell values."""
+"""Public saved-record IDs and the bounded internal context built by the API for the Advisor."""
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -103,3 +102,13 @@ class ChatRequest(Strict):
     client: Client
     history: list[Turn] = Field(max_length=MAX_HISTORY)
     route: Route
+
+
+class StoredChatRequest(Strict):
+    """Public contract; route context and earlier turns are loaded only by the API."""
+    v: Literal[2]
+    message: Message
+    turn_id: Id
+    ride_id: Id
+    route_version_id: Id
+    client: Client
