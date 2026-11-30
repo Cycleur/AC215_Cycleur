@@ -15,3 +15,17 @@ def empty_score_cache():
     score_cache.clear()
     yield
     score_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def authenticated_route_tests(request):
+    """Existing route tests exercise routing; auth tests use the real dependency."""
+    if request.node.path.name == "test_auth.py":
+        yield
+        return
+    from api.auth import require_user
+    from api.service import app
+
+    app.dependency_overrides[require_user] = lambda: {"uid": "route-test-user"}
+    yield
+    app.dependency_overrides.pop(require_user, None)

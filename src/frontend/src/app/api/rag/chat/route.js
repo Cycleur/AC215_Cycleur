@@ -20,13 +20,13 @@ export async function POST(request) {
         const base = (process.env.API_SERVICE_URL || 'http://localhost:9000').replace(/\/$/, '');
         const response = await fetch(`${base}/rag/chat`, {
             method: 'POST',
-            headers: { ...(await apiHeaders(base)), 'Content-Type': 'application/json' },
+            headers: { ...(await apiHeaders(base, request)), 'Content-Type': 'application/json' },
             body: JSON.stringify({ question: body.question.trim(), n_results: body.n_results ?? 5 }),
-            signal: controller.signal,
+            signal: AbortSignal.any([controller.signal, request.signal]),
             cache: 'no-store',
         });
         const result = await response.json();
-        return NextResponse.json(result, { status: response.status });
+        return NextResponse.json(result, { status: response.status, headers: { 'Cache-Control': 'no-store' } });
     } catch (error) {
         const timedOut = controller.signal.aborted;
         return NextResponse.json({ detail: timedOut ? 'The assistant timed out. Please try again.' : 'The assistant is unavailable. Please try again later.' },

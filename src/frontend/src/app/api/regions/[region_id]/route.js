@@ -6,5 +6,5 @@ export async function GET(request, { params }) {
     if (!/^[A-Za-z0-9_-]+$/.test(region_id)) {
         return Response.json({ detail: 'Invalid region identifier.' }, { status: 400 });
     }
-    return proxyApi(`/regions/${encodeURIComponent(region_id)}`);
+    return proxyApi(`/regions/${encodeURIComponent(region_id)}`, request);
 }

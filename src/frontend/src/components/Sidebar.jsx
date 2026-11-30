@@ -2,6 +2,7 @@
 // The left sidebar, full height and solid white like a chat app's: start a new ride, open an earlier ride (each ride
 // is one conversation), and settings. Collapsed, it narrows to a rail of icons.
 import { useEffect, useRef, useState } from 'react';
+import { useAuth } from './AuthProvider';
 import { Icon } from './icons';
 import Wordmark from './Wordmark';
 import { DEFAULT_MAP_COLOURS, MAP_COLOURS } from './mapStyle';
@@ -130,6 +131,7 @@ export default function Sidebar({
     open, onToggle, rides, currentId, onRestore, onNewRide, basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient,
     mapColours, setMapColours, onClearRides, onHome,
 }) {
+    const { user, openAccount } = useAuth();
     const [settings, setSettings] = useState(false);
     return (
         <nav id="sidebar" className="sidebar" aria-label="Rides">
@@ -160,6 +162,10 @@ export default function Sidebar({
                 </ul>
             </div>
             <div className="side-bottom">
+                {user?.isAnonymous && <p className="side-auth-hint">Guest rides stay on this browser. <button type="button" onClick={openAccount}>Sign in for future sync and saved history.</button></p>}
+                <button type="button" className="side-item" onClick={openAccount} title={user?.email || 'Account'} aria-label="Account">
+                    <Icon name="account" /><span>{user?.isAnonymous ? 'Guest account' : user?.email || 'Account'}</span>
+                </button>
                 <button type="button" className="side-item" data-settings-trigger aria-expanded={settings} onClick={() => setSettings(s => !s)} title="Settings">
                     <Icon name="gear" /><span>Settings</span>
                 </button>

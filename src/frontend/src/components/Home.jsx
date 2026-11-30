@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { passedCue, playCatch } from './catchLight';
 import Composer from './Composer';
+import AuthCallout from './AuthCallout';
 import HomeLandscape from './HomeLandscape';
 import { Icon } from './icons';
 import Wordmark from './Wordmark';
@@ -145,6 +146,7 @@ export default function Home({ open, value, onChange, onStart, onExplore }) {
                 <button type="button" className="home-explore" onClick={onExplore}>
                     Or open the map first <Icon name="chevron" size={18} />
                 </button>
+                <AuthCallout onGuest={onExplore} />
             </div>
         </section>
     );

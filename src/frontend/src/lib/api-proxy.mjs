@@ -2,27 +2,34 @@ import { GoogleAuth } from 'google-auth-library';
 
 const auth = new GoogleAuth();
 
-// Cloud Run uses the frontend service account. Local HTTP development needs no token.
-export async function apiHeaders(base) {
-    if (new URL(base).protocol !== 'https:') return {};
-    const client = await auth.getIdTokenClient(base);
-    return Object.fromEntries((await client.getRequestHeaders()).entries());
+// Cloud Run uses a separate service token; HTTP and GKE ingress carry only Firebase identity.
+export async function apiHeaders(base, request) {
+    const headers = {};
+    const userToken = request?.headers.get('authorization');
+    if (userToken) headers.authorization = userToken;
+    const audience = process.env.API_SERVICE_AUDIENCE || (new URL(base).hostname.endsWith('.run.app') ? base : null);
+    if (new URL(base).protocol === 'https:' && audience) {
+        const client = await auth.getIdTokenClient(audience);
+        headers['X-Serverless-Authorization'] = (await client.getRequestHeaders()).get('authorization');
+    }
+    return headers;
 }
 
 // Next.js route handlers supply fixed API paths; browser input never chooses the upstream host.
 export async function proxyApi(path, request) {
     let body;
-    if (request) {
+    if (request && request.method !== 'GET') {
         try { body = await request.json(); }
         catch { return Response.json({ detail: 'Send valid JSON.' }, { status: 400 }); }
     }
     const base = (process.env.API_SERVICE_URL || 'http://localhost:9000').replace(/\/+$/, '');
-    const signal = AbortSignal.timeout(900000); // Full-region inference can take several minutes.
+    const timeout = AbortSignal.timeout(900000);
+    const signal = request?.signal ? AbortSignal.any([timeout, request.signal]) : timeout; // Full-region inference can take several minutes.
     try {
         const upstream = await fetch(`${base}${path}`, {
-            method: request ? 'POST' : 'GET',
-            headers: { ...(await apiHeaders(base)), 'Content-Type': 'application/json' },
-            body: request ? JSON.stringify(body) : undefined,
+            method: body === undefined ? 'GET' : 'POST',
+            headers: { ...(await apiHeaders(base, request)), 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
             cache: 'no-store', signal,
         });
         return Response.json(await upstream.json(), {
@@ -42,11 +49,12 @@ export async function proxyApiStream(path, request) {
     try { body = await request.json(); }
     catch { return Response.json({ detail: 'Send valid JSON.' }, { status: 400 }); }
     const base = (process.env.API_SERVICE_URL || 'http://localhost:9000').replace(/\/+$/, '');
-    const signal = AbortSignal.timeout(900000);
+    const timeout = AbortSignal.timeout(900000);
+    const signal = request?.signal ? AbortSignal.any([timeout, request.signal]) : timeout;
     try {
         const upstream = await fetch(`${base}${path}`, {
             method: 'POST',
-            headers: { ...(await apiHeaders(base)), 'Content-Type': 'application/json' },
+            headers: { ...(await apiHeaders(base, request)), 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
             cache: 'no-store', signal,
         });

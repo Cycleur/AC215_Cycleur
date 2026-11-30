@@ -1,5 +1,6 @@
 // Small line icons in the spirit of SF Symbols: 20 x 20, drawn with the current text colour.
 const PATHS = {
+    account: <><circle cx="10" cy="6" r="3" /><path d="M3.5 17v-1.5a6.5 6.5 0 0 1 13 0V17" /></>,
     sidebar: <><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="3" /><path d="M8 4v12" /></>,
     compose: <><path d="M9.5 4.25H6.5a2.75 2.75 0 0 0-2.75 2.75v6.5A2.75 2.75 0 0 0 6.5 16.25H13a2.75 2.75 0 0 0 2.75-2.75v-3" /><path d="m8.75 11.25.4-2.1 6.1-6.1a1.2 1.2 0 0 1 1.7 1.7l-6.1 6.1-2.1.4Z" /></>,
     arrowUp: <path d="M10 15.5v-11M5.25 9 10 4.25 14.75 9" />,

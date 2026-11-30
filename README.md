@@ -3,11 +3,66 @@
 What is still to do, then what changed in this milestone. The full previous README is in the git history
 (`git show a98148d:README.md`).
 
+## Firebase Authentication (Phase 1)
+
+The existing homepage is public and appears first, with a compact Google/guest invitation. Opening
+the map or starting a ride signs visitors in anonymously without a modal, carrying their description
+into the map. Email/account modals open only from explicit actions; signing out returns to the hero.
+Sync benefits are marked as coming soon until Phase 2.
+
+The account button sits above Settings in the sidebar. Google, email/password, verification emails,
+password reset, guest login and sign-out use Firebase Authentication. Guests upgrade by linking a
+credential to their current UID. A credential conflict leaves the guest signed in; choosing
+"Sign in to an existing account instead" explicitly switches accounts without transferring rides.
+
+Run the existing local setup:
+
+```sh
+docker compose up -d --build api-service frontend
+docker compose exec -T api-service /.venv/bin/python -m pytest -q
+docker compose exec -T frontend npm test
+docker compose exec -T frontend node scripts/auth-smoke.mjs
+```
+
+Open http://localhost:3000. Use the same `-p <project>` on every command if an existing Compose
+project owns these containers. The opt-in smoke test uses real Firebase, creates disposable users,
+checks the local proxy, linking, conflicts and password login, then deletes its users. It sends no emails.
+For manual checks, sign in with Google; register with an inbox you control, follow the verification
+email and click "I verified my email"; then request a password reset and sign in with the new password.
+Start a ride as a guest, upgrade it, and confirm the ride remains. Switch to another account and
+confirm its sidebar and conversation do not contain the previous user's rides, including after reload
+and while a route request is pending. Also check sign-out in a second open tab.
+
+Configuration is in `.env.example`. Compose supplies the provided public Firebase web configuration;
+for Next.js outside Docker, put the `NEXT_PUBLIC_FIREBASE_*` values in `src/frontend/.env.local`.
+The Firebase app peer overrides keep Firebase 12 on its matching Node-compatible app packages.
+Production builds accept the same values as Docker build arguments because Next.js embeds them at
+build time. Add localhost (and any eventual application hostname) to Firebase Authentication's
+authorized domains if Google reports `auth/unauthorized-domain`.
+
+For separate local data/LLM accounts, set `GREENPATH_STORAGE_CREDENTIALS=/secrets/data-service-account.json`
+only when that mounted account can read `GREENPATH_BUCKET`. Region files use this optional override;
+Gemini and service-to-service authentication keep the existing API ADC. Cloud defaults remain unchanged.
+
+The API uses `FIREBASE_PROJECT_ID` and existing Application Default Credentials: the local read-only
+service-account mount, or Cloud Run/GKE workload identity. No Admin keys enter the frontend.
+All application endpoints require a Firebase ID token, including anonymous tokens; the health
+endpoint and API documentation remain public. Token verification checks signature, audience, issuer
+and expiry using Firebase Admin. It does not perform the optional per-request revocation lookup.
+Email verification status is shown in Account; unverified users can still plan rides in Phase 1.
+
+The proxy forwards user identity in `Authorization` and puts Cloud Run's separate service identity
+in `X-Serverless-Authorization`. Internal HTTP and GKE ingress do not require a Cloud Run token.
+For a Cloud Run custom domain, set `API_SERVICE_AUDIENCE` to its canonical service URL.
+The provider cancels requests and unmounts account state on UID changes, including changes in another
+tab. Local rides and preferences are keyed by UID; old unowned ride history is discarded, and linking
+keeps the existing guest history. Rides remain browser-local; Firestore ride persistence is not included.
+
 ## Still to do
 **Owners:** ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square) ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square) ![Hailang](https://img.shields.io/badge/Hailang-e07a1f?style=flat-square) ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
 
 **Storage**
-- [ ] User accounts, and storage for each user's history ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
+- [ ] Firestore persistence for each user's history ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
 
 - [ ] Shared data storage for the satellite tiles and the road networks (now packed into the image), plus a tool that
       downloads the road network and tiles for a new area automatically and keeps the files organized (like data-collector) ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
@@ -27,7 +82,7 @@ What is still to do, then what changed in this milestone. The full previous READ
 **Frontend**
 
 - [ ] How the two inputs (the agent and route planning) work together ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [ ] Sign-in and account management ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
+- [x] Sign-in and account management (Phase 1) ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
 
 
 
@@ -48,7 +103,7 @@ What is still to do, then what changed in this milestone. The full previous READ
 **Later (12.1-12.14), smaller ideas**
 
 - [ ] Click a point on a route to see Street View
-- [ ] Sign in with Google (in progress)
+- [x] Sign in with Google
 - [ ] Image + text (multimodal) input
 - [ ] Small local adjustments to a chosen route
 - [ ] Routing through several waypoints

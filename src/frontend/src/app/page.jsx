@@ -5,6 +5,7 @@
 // to pin its card, and from the pinned card lock the route or choose it.
 import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '@/components/AuthProvider';
 import DataService from '@/services/DataService';
 import Composer from '@/components/Composer';
 import ConversationPanel, { resultSummary } from '@/components/ConversationPanel';
@@ -30,12 +31,6 @@ const NO_POINTS = { origin: null, destination: null };
 const samePoint = (a, b) => a === b || (!!a && !!b && a.lat === b.lat && a.lng === b.lng);
 const toLatLng = routes => routes.flatMap(r => r.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
 
-const RIDES_KEY = 'cycleur-rides-v2';
-const WIDTH_KEY = 'cycleur-sidebar-width';
-const SCHEME_KEY = 'cycleur-cell-colours';
-const MAP_COLOURS_KEY = 'cycleur-map-colours';
-const SOURCE_KEY = 'cycleur-score-source';
-const LIMITS_KEY = 'cycleur-detour-limits';
 const MAX_RIDES = 20;
 const SIDE_DEFAULT = 272, SIDE_MIN = 220, SIDE_MAX = 420, SIDE_RAIL = 60, SIDE_COLLAPSE = 150;   // narrower than SIDE_COLLAPSE on release: rail
 const BASEMAP_NAMES = [['satellite', 'Satellite'], ['street', 'Map'], ['plain', 'Plain']];
@@ -54,6 +49,14 @@ function middleOf(route) {
 }
 
 export default function Home() {
+    const { user, entry, consumeEntry } = useAuth();
+    useEffect(() => { consumeEntry(); }, []);
+    const WIDTH_KEY = 'cycleur-sidebar-width' + ':' + user.uid;
+    const SCHEME_KEY = 'cycleur-cell-colours' + ':' + user.uid;
+    const MAP_COLOURS_KEY = 'cycleur-map-colours' + ':' + user.uid;
+    const SOURCE_KEY = 'cycleur-score-source' + ':' + user.uid;
+    const LIMITS_KEY = 'cycleur-detour-limits' + ':' + user.uid;
+    const RIDES_KEY = `cycleur-rides-v2:${user.uid}`;
     // The ride on screen. A ride starts with two taps on the map and a description; later messages are questions.
     const [rideId, setRideId] = useState(null);
     const rideRef = useRef(null);
@@ -88,6 +91,7 @@ export default function Home() {
     const [messages, setMessages] = useState([]);
     const [advisorSteps, setAdvisorSteps] = useState([]);    // the "Thinking" lines of the answer being worked on
     const advisorJob = useRef(null);                         // AbortController of that answer
+    useEffect(() => () => { job.current.abort?.abort(); advisorJob.current?.abort(); }, []);
     // Earlier turns of this ride (a description and its result, or questions and answers), kept when the ride is
     // described again or its points are moved
     const [history, setHistory] = useState([]);
@@ -102,9 +106,9 @@ export default function Home() {
     const [text, setText] = useState('');
     // The home screen (view 'home') or the map (view 'map'). A ride described on the home screen waits in pendingAsk
     // until its start and destination are tapped, then it is planned.
-    const [view, setView] = useState('home');
+    const [view, setView] = useState(entry?.view || 'home');
     const [homeText, setHomeText] = useState('');
-    const [pendingAsk, setPendingAsk] = useState('');
+    const [pendingAsk, setPendingAsk] = useState(entry?.text || '');
 
     // The cells on the map. heat: off | scan (predicting) | settle (done, fading by itself) | hidden | shown (toggle)
     const [heat, setHeat] = useState('off');
@@ -153,6 +157,7 @@ export default function Home() {
     }, [glow]);
 
     useEffect(() => {
+        try { localStorage.removeItem('cycleur-rides-v2'); } catch { /* Discard unowned legacy history. */ }
         setRideId(newId());
         const phone = window.matchMedia('(max-width: 600px)');
         const apply = () => { setNarrow(phone.matches); setSidebarOpen(!phone.matches); };

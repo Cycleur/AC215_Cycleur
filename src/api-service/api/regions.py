@@ -34,7 +34,12 @@ class RegionLoadError(RuntimeError):
 
 
 def _bucket():
-    return storage.Client(project=os.getenv("GCP_PROJECT") or None).bucket(os.getenv("GREENPATH_BUCKET", "ac215-notebook"))
+    project = os.getenv("GCP_PROJECT") or None
+    credentials = os.getenv("GREENPATH_STORAGE_CREDENTIALS")
+    # Local storage access can use a different account; cloud deployments retain ADC.
+    client = (storage.Client.from_service_account_json(credentials, project=project) if credentials
+              else storage.Client(project=project))
+    return client.bucket(os.getenv("GREENPATH_BUCKET", "ac215-notebook"))
 
 
 def read(region_id: str, rel: str) -> bytes:
@@ -66,7 +71,10 @@ def list_regions() -> list[dict]:
     if ROOT:
         names = [p.parent.name for p in Path(ROOT).glob("*/cells.parquet")]
     else:
-        names = [b.name.split("/")[1] for b in _bucket().list_blobs(prefix="regions/", match_glob="regions/*/cells.parquet")]
+        try:
+            names = [b.name.split("/")[1] for b in _bucket().list_blobs(prefix="regions/", match_glob="regions/*/cells.parquet")]
+        except (GoogleAPIError, GoogleAuthError, OSError) as exc:
+            raise RegionLoadError("Unable to list supported regions. Check API storage credentials and bucket access.") from exc
     return [{"region_id": name, **{k: info(name).get(k) for k in ("name", "bbox", "timezone")}} for name in sorted(names)]
 
 

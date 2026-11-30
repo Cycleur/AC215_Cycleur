@@ -1,10 +1,13 @@
+import { firebaseAuth } from '@/lib/firebase';
+import { sessionFetch } from '@/lib/auth-session.mjs';
 import { readNdjson } from '@/lib/ndjson.mjs';
 
 // Browser requests stay on the frontend origin; Next.js authenticates to the private API.
 const BASE_API_URL = '/api';
+const authFetch = (input, options) => sessionFetch(firebaseAuth().currentUser, input, options);
 
 async function request(path, body) {
-    const response = await fetch(BASE_API_URL + path, body === undefined ? undefined : {
+    const response = await authFetch(BASE_API_URL + path, body === undefined ? undefined : {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     if (!response.ok) throw new Error(`API ${path} failed: ${response.status}`);
@@ -13,7 +16,7 @@ async function request(path, body) {
 
 // POST JSON and return the response; a failure becomes an Error carrying the API's message in `message` and the HTTP code in `status`
 async function post(path, body, signal) {
-    const response = await fetch(BASE_API_URL + path, {
+    const response = await authFetch(BASE_API_URL + path, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
     });
     if (!response.ok) {
@@ -27,7 +30,7 @@ async function post(path, body, signal) {
 
 const DataService = {
     RagChat: async (question) => {
-        const response = await fetch('/api/rag/chat', {
+        const response = await authFetch('/api/rag/chat', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ question }),
         });
