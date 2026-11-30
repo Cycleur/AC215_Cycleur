@@ -169,4 +169,4 @@ We compared Cycleur's trained ML model with direct Gemini 2.5 Flash satellite sc
 
 ML reduced city MAE by 1.3%, while Gemini performed better on farmland. Both 95% bootstrap intervals for the MAE difference included zero, so this pilot does not establish overall ML superiority. Rank and standardized-score checks assessed sensitivity to rating-scale differences; single-annotator subjectivity remains a limitation.
 
-See the [evaluation report](Evaluation/Cycleur_Model_Evaluation_Report.docx) for methods and analysis, and the [raw data and comparison tables](Evaluation/Cycleur_Evaluation_Data.xlsx) for all three score sources.
+See the [evaluation report](docs/evaluation/Cycleur_Model_Evaluation_Report.docx) for methods and analysis, and the [raw data and comparison tables](docs/evaluation/Cycleur_Evaluation_Data.xlsx) for all three score sources.
