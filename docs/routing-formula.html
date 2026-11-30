@@ -110,7 +110,7 @@ pre{background:var(--code);border-radius:8px;padding:10px 12px;overflow-x:auto;f
   $$\mathcal C=\big\{P^*(s)\;:\;s\in\mathcal S,\;\operatorname{match}(P)>\operatorname{match}(P_0)+0.005\big\}$$
   $$P_k=\arg\max_{P\in\mathcal C}\;\operatorname{match}(P)\quad\text{s.t.}\quad \operatorname{detour}(P)\le f_k\,\delta_{\max},\;\;f_k\in\{0.2,\,0.5,\,1.0\},\;\;\operatorname{overlap}(P,\cdot)<0.7$$
   <p>每个绕路预算里取最符合的一条，三条互相重合不超过 70%（相距 60 米以内算同一条街）、长度至少差 3%，而且越长的 match 越高。命名：最符合的叫 preferred，最短的叫 efficient，中间那条叫 balanced。\(\delta_{\max}\) 从 0.5 开始，不够三条就放宽到 0.75、1.0；还不够时，给已选路线用过的路段加价（惩罚法），找出不同的路线，标为 alternative。</p>
-  <p class="note">地图上的热力图用的是同一个 \(t_i\)，只是标准化的参照换成了当前已打分的格子（<code>score_math.combine</code>），权重用 \(\mathbf w\) 而不是 \(\mathbf d\)。</p>
+  <p class="note">地图上每个格子的颜色是 \(1-m_i\)：和选路用的是同一个 mismatch（<code>route_search.cell_mismatch</code>），以整个区域为参照，所以分数一批批到达时颜色不会变。</p>
 </section>
 
 <section>

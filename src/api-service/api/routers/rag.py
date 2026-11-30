@@ -1,4 +1,4 @@
-"""Small optional-service gateway; no RAG dependencies in the scoring API."""
+"""POST /rag/chat: the page's knowledge assistant, forwarded to rag-service (no RAG dependencies in this API)."""
 import json
 import os
 import socket
@@ -32,7 +32,7 @@ def forward(path, body=None):
     request = Request(base + path,
                       data=json.dumps(body).encode() if body is not None else None,
                       headers=headers)
-    timeout = 5 if path == "/ready" else float(os.getenv("RAG_GATEWAY_TIMEOUT_SECONDS", "50"))
+    timeout = float(os.getenv("RAG_GATEWAY_TIMEOUT_SECONDS", "50"))
     try:
         with urlopen(request, timeout=timeout) as response:
             result = json.load(response)
@@ -49,16 +49,6 @@ def forward(path, body=None):
         raise HTTPException(status, "RAG service is unavailable") from error
     except (ValueError, OSError) as error:
         raise HTTPException(502, "Invalid response from RAG service") from error
-
-
-@router.get("/ready")
-def ready():
-    return forward("/ready")
-
-
-@router.post("/query")
-def query(request: RagQuestion):
-    return forward("/query", request.model_dump())
 
 
 @router.post("/chat")

@@ -75,30 +75,3 @@ class TileScore(Tile):
             raise ValueError(f"scores must be in [{SCORE_MIN}, {SCORE_MAX}]")
         return self
 
-
-class ScoreStats(BaseModel):
-    n_tiles: int
-    n_excluded: int
-    t_min: float | None
-    t_max: float | None
-    mean: dict[str, float]
-    sigma: dict[str, float]
-
-
-class ScoreRequest(BaseModel):
-    text: str = Field(min_length=1, examples=["A shady ride by the water"])
-    region_id: str = DEFAULT_REGION
-
-
-class CellValue(Tile):
-    value: float | None  # Null means unavailable or excluded by a must-have threshold.
-    status: PredictionStatus = "ok"
-
-
-class ScoreResponse(BaseModel):
-    region_id: str
-    agent: AgentResult
-    weights: dict[str, float]
-    cells: list[CellValue]
-    stats: ScoreStats
-    timings_ms: dict[str, float]

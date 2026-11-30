@@ -77,17 +77,6 @@ def list_regions() -> list[dict]:
     return [{"region_id": name, **{k: info(name).get(k) for k in ("name", "bbox", "timezone")}} for name in sorted(names)]
 
 
-@lru_cache(maxsize=8)
-def _cells(region_id: str) -> tuple[str, ...]:
-    return tuple(table(region_id, "cells.parquet", ["h3_index"])["h3_index"])
-
-
-def cells(region_id: str) -> tuple[str, ...]:
-    """The H3 cells of the region (with or without a usable aerial tile)."""
-    with _lock:
-        return _cells(region_id)
-
-
 @lru_cache(maxsize=4)
 def _scores(region_id: str):
     try:

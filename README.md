@@ -45,6 +45,24 @@ What is still to do, then what changed in this milestone. The full previous READ
 - [ ] Service speed test (Model running time/downloading time) (CPUs/GPUs) (GKE/Cloud Run) ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
 
 
+**After milestone 4 (in this order)**
+
+1. - [ ] Routing correctness: the extra options must stay within the rider's detour limit (some go over it now)
+2. - [ ] Live scores in small batches: ~200 cells each, up to 48 at a time on the 6 GPUs (14,000 cells as ~70 batches
+      instead of 30), so warm GPUs share the work evenly; compare `timings_ms` before and after
+3. - [ ] Faster route search (10-14 s on long rides, in both modes): find the slowest step from `timings_ms`, then cut
+      the repeated shortest-path runs
+4. - [ ] API: load the default region's road graph when the API starts, so the first ride after a restart does not wait
+5. - [ ] The fine-tuned language style, after a small evaluation against Gemini (accuracy, latency, cost); Gemini stays the fallback
+6. - [ ] A smarter agent: first 2-3 concrete scenarios (e.g. "shorter", "avoid big roads" on a planned ride), then its
+      tools and an evaluation
+7. - [ ] One connected road network instead of separate regions: roads built per state and cut into tiles (H3
+      resolution 6, OpenStreetMap node ids, so tiles join at their edges), scores stored by the same tiles and filled in
+      over time. A ride loads only the tiles around it, so it can cross what are now separate regions; missing roads end
+      the network, missing scores count as neutral (grey). Existing aerial tiles and scores are reused, only the road
+      graph is rebuilt. About 1-2 weeks; the first ride in an area is 0.3-1 s slower, long rides get faster, and
+      "good / poor" needs a new reference (the whole state instead of the region)
+
 **Later (12.1-12.14), smaller ideas**
 
 - [ ] Click a point on a route to see Street View

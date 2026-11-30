@@ -55,29 +55,19 @@ def test_gateway_handles_outage_timeout_bad_response_and_upstream_error():
     for error, status in ((URLError("offline"), 503), (TimeoutError(), 504),
                           (HTTPError("url", 503, "offline", {}, None), 503)):
         with patch.object(rag, "urlopen", side_effect=error):
-            assert client.get("/rag/ready").status_code == status
+            assert client.post("/rag/chat", json={"question": "How?"}).status_code == status
     with patch.object(rag, "urlopen", return_value=io.BytesIO(b"invalid")):
-        assert client.get("/rag/ready").status_code == 502
-
-
-def test_query_and_readiness_paths():
-    with patch.object(rag, "forward", return_value={"ready": True}) as forward:
-        assert client.get("/rag/ready").status_code == 200
-        forward.assert_called_once_with("/ready")
-    with patch.object(rag, "forward", return_value={"sources": []}) as forward:
-        assert client.post("/rag/query", json={"question": "How?"}).status_code == 200
-        forward.assert_called_once_with("/query", {"question": "How?", "n_results": 5})
+        assert client.post("/rag/chat", json={"question": "How?"}).status_code == 502
 
 
 @pytest.mark.parametrize("base", ["http://rag-api:8001", "https://rag.run.app/"])
-@pytest.mark.parametrize("path", ["/chat", "/query", "/ready"])
-def test_gateway_authenticates_https_only(monkeypatch, base, path):
+def test_gateway_authenticates_https_only(monkeypatch, base):
+    path = "/chat"
     monkeypatch.setenv("RAG_SERVICE_URL", base)
-    result = {"ready": True} if path == "/ready" else {"answer": "Check brakes.", "sources": []}
+    result = {"answer": "Check brakes.", "sources": []}
     with patch.object(model_client.id_token, "fetch_id_token", return_value="rag-token") as token, \
             patch.object(rag, "urlopen", return_value=io.BytesIO(json.dumps(result).encode())) as upstream:
-        response = client.get("/rag" + path) if path == "/ready" else client.post(
-            "/rag" + path, json={"question": "How?"})
+        response = client.post("/rag" + path, json={"question": "How?"})
     assert response.status_code == 200 and response.json() == result
     request = upstream.call_args.args[0]
     assert request.full_url == base.rstrip("/") + path
@@ -89,7 +79,7 @@ def test_gateway_authenticates_https_only(monkeypatch, base, path):
     else:
         token.assert_not_called()
         assert request.get_header("Authorization") is None
-    assert upstream.call_args.kwargs["timeout"] == (5 if path == "/ready" else 50)
+    assert upstream.call_args.kwargs["timeout"] == 50
 
 
 def test_gateway_token_failure_is_safe(monkeypatch):
