@@ -11,7 +11,7 @@ RAG is deployed separately (`src/rag-service/deploy`). Settings for each service
 | service | region | who can call it | instances | requests per instance | CPU / memory |
 |---|---|---|---|---|---|
 | model | us-east4 | api-service only | 0-6, one L4 GPU each | 8 | 8 / 32 GiB |
-| api | us-central1 | frontend only | 0-1 | 20 | 2 / 2 GiB |
+| api | us-central1 | frontend only | 0-1 | 20 | 2 / 8 GiB |
 | frontend | us-central1 | everyone | 0-3 | 20 | 1 / 512 MiB |
 
 The API sends at most `--model-concurrency` model calls at once (default: what model-service takes, 6 instances x 8 = 48). `--deploy --service api` refuses to deploy if the live model-service cannot take that many, so deploy the model first.
@@ -36,7 +36,27 @@ python cli.py --deploy --service api && python cli.py --test --service api --ful
 python cli.py --deploy --service frontend && python cli.py --test --service frontend
 ```
 
-First time only: enable the Cloud Run Admin API and the Cloud Build API, create the service accounts `greenpath-model-service` (Storage Object Viewer on the bucket), `greenpath-api-service` (Vertex AI User, Storage Object Viewer) and `greenpath-frontend`, and get the Cloud Run quota of 3 NVIDIA L4 GPUs without zonal redundancy in us-east4.
+First time only: enable the Cloud Run Admin API and the Cloud Build API, create the service accounts `greenpath-model-service` (Storage Object Viewer on the bucket), `greenpath-api-service` (Vertex AI User, Storage Object Viewer) and `greenpath-frontend`, and get the Cloud Run quota of 6 NVIDIA L4 GPUs without zonal redundancy in us-east4.
+
+### GPU warm-up for live demos
+
+Live scores use the GPUs that happen to be up (usually one: a new one needs about 40 s). In the app, Settings → Scores Live →
+GPUs → Warm up 6 (password `GPU_WARM_PASSWORD` from `.env`, passed to the API by `--deploy --service api`) sets the Model
+Service's service-level minimum to 6 (no new revision). It goes back to 0 after 5 minutes without a route request, or 2 hours
+at most; Cloud Run then stops the idle GPUs within a few minutes. See `api-service/api/gpu_warm.py`.
+
+First time only, from the Mac (`P` = `GOOGLE_CLOUD_PROJECT`): let the API change the Model Service's minimum, and call the
+check every minute (Cloud Scheduler, through the public frontend; the check can only turn GPUs off):
+
+```sh
+gcloud run services add-iam-policy-binding greenpath-model-service --project $P --region us-east4 --member serviceAccount:greenpath-api-service@$P.iam.gserviceaccount.com --role roles/run.developer
+gcloud iam service-accounts add-iam-policy-binding greenpath-model-service@$P.iam.gserviceaccount.com --project $P --member serviceAccount:greenpath-api-service@$P.iam.gserviceaccount.com --role roles/iam.serviceAccountUser
+gcloud services enable cloudscheduler.googleapis.com --project $P
+gcloud scheduler jobs create http greenpath-gpu-tick --project $P --location us-central1 --schedule "* * * * *" --uri https://<frontend URL>/api/gpu/tick --http-method POST --headers Content-Type=application/json --message-body '{}'
+```
+
+To turn them off by hand: `gcloud run services update greenpath-model-service --region us-east4 --min 0`. A minimum set by
+hand to anything above 0 is set back to 0 by the next check.
 
 ## Kubernetes on GKE
 

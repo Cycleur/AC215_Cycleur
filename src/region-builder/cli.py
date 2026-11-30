@@ -10,6 +10,7 @@ scores/<model_run_id>.parquet
 
   python cli.py all --region city_ma_cambridge --bbox -71.16 42.35 -71.06 42.40
   python cli.py crop --region city_ma_cambridge
+On Cloud Run (large regions) the same steps run as jobs: see cloud-run.sh.
 """
 import argparse, importlib.util, io, json, os, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -127,8 +128,10 @@ def crop(region):
     mine = sorted(set(plan.chunk))[task::tasks]                 # on Cloud Run: every n-th chunk, so tasks never share one
     todo = [chunk for chunk in mine if chunk not in done_chunks(region)]
     c.catalog = c.pystac_client.Client.open(c.STAC_URL, modifier=c.planetary_computer.sign_inplace)
+    print(f"{region}: task {task + 1}/{tasks} has {len(todo)} of its {len(mine)} chunks to crop", flush=True)
     failed = []
     for i, chunk in enumerate(todo, 1):
+        started = time.time()
         cells = plan[plan.chunk == chunk].reset_index(drop=True).assign(area_id=chunk)
         c.RUN = [{"area_id": chunk, "bbox": [float(cells.lon.min()), float(cells.lat.min()), float(cells.lon.max()), float(cells.lat.max())]}]
         items, near = c.find_naip(cells)
@@ -137,7 +140,9 @@ def crop(region):
             cells[COLS].to_parquet(out(region, f"chunks/{chunk}.parquet"), index=False)
         else:
             failed.append(chunk)                                # a network problem: left for the next run
-        print(f"{region}: chunk {i}/{len(todo)} {'FAILED' if failed and failed[-1] == chunk else 'done'}", flush=True)
+        took = time.time() - started
+        print(f"{region}: task {task + 1}/{tasks}, chunk {i}/{len(todo)} {'FAILED' if failed and failed[-1] == chunk else 'done'}: "
+              f"{len(cells):,} cells in {took:.0f} s ({len(cells) / took:.1f}/s)", flush=True)
     assert not failed, f"{len(failed)} chunks failed: run crop again, it only does the missing ones"
 
 
@@ -164,20 +169,32 @@ def finish(region):
 
 # ---------- score ----------
 
-def model_service():
-    # the live Model Service's address, and an ID token to call it (your gcloud login, or the job's service account)
+def model_url():
+    # the live Model Service's address: MODEL_SERVICE_URL (set on the Cloud Run jobs), else asked from Cloud Run
+    if os.getenv("MODEL_SERVICE_URL"):
+        return os.environ["MODEL_SERVICE_URL"]
     creds, _ = google.auth.default()
-    creds.refresh(google.auth.transport.requests.Request())
     name = MODEL_SERVICE.format(project=os.environ["GOOGLE_CLOUD_PROJECT"])
-    url = os.getenv("MODEL_SERVICE_URL") or google.auth.transport.requests.AuthorizedSession(creds).get(
-        f"https://run.googleapis.com/v2/{name}").json()["uri"]
-    token = getattr(creds, "id_token", None) or google.oauth2.id_token.fetch_id_token(google.auth.transport.requests.Request(), url)
-    return url, {"Authorization": f"Bearer {token}"}
+    return google.auth.transport.requests.AuthorizedSession(creds).get(f"https://run.googleapis.com/v2/{name}").json()["uri"]
 
 
-def predict(url, headers, ids):
+_token = {"at": 0.0, "headers": {}}
+
+
+def auth(url):
+    # an ID token to call the Model Service (your gcloud login, or the job's service account). It lasts an hour, so a
+    # long scoring run gets a new one every 30 minutes
+    if time.time() - _token["at"] > 1800:
+        creds, _ = google.auth.default()
+        creds.refresh(google.auth.transport.requests.Request())
+        token = getattr(creds, "id_token", None) or google.oauth2.id_token.fetch_id_token(google.auth.transport.requests.Request(), url)
+        _token.update(at=time.time(), headers={"Authorization": f"Bearer {token}"})
+    return _token["headers"]
+
+
+def predict(url, ids):
     for wait in (5, 10, 20, 40, 60, 0):                   # a cold Model Service may answer 429 / 5xx while it starts
-        r = requests.post(f"{url}/predict", json={"h3_indices": ids}, headers=headers, timeout=300)
+        r = requests.post(f"{url}/predict", json={"h3_indices": ids}, headers=auth(url), timeout=300)
         if r.status_code not in (429, 500, 502, 503, 504) or not wait:
             r.raise_for_status()
             return r.json()
@@ -187,11 +204,12 @@ def predict(url, headers, ids):
 def score(region):
     cells = pd.read_parquet(out(region, "cells.parquet"), columns=["h3_index", "tile_ok"])
     ids = cells.h3_index[cells.tile_ok].tolist()
-    url, headers = model_service()
+    url = model_url()
+    auth(url)
     batches = [ids[i:i + BATCH] for i in range(0, len(ids), BATCH)]
     print(f"{region}: scoring {len(ids):,} cells in {len(batches)} batches at {url}", flush=True)
     with ThreadPoolExecutor(SCORE_WORKERS) as ex:
-        answers = list(ex.map(lambda b: predict(url, headers, b), batches))
+        answers = list(ex.map(lambda b: predict(url, b), batches))
     results = [r for a in answers for r in a["results"]]
     status = pd.Series([r["status"] for r in results]).value_counts().to_dict()
     assert "not_downloaded" not in status, (

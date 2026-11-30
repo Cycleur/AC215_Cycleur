@@ -671,6 +671,15 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .colour-pick input::-moz-color-swatch { border: 0; border-radius: var(--r-xs); }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 6px 6px 10px; font-size: 13px; color: var(--ink-2); }
 .settings hr { height: 1px; margin: 6px 4px; border: 0; background: var(--line); }
+.gpu-state { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.gpu-state .text-button, .gpu-pass .text-button { font-size: 12px; color: var(--ink-3); }
+.gpu-pass { display: flex; align-items: center; gap: 8px; }
+.gpu-pass input {
+    width: 84px; padding: 4px 8px; border: 0; border-radius: var(--r-xs); background: var(--fill-2); box-shadow: var(--pressed);
+    font: inherit; font-size: 16px; color: var(--ink);       /* 16px: phones do not zoom into the field */
+}
+.settings-note { margin: -2px 10px 6px; font-size: 11px; color: var(--ink-4); }
+.settings-note.error { color: #c4332f; }
 .settings-danger {
     width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-xs); background: transparent;
     font-size: 13px; color: #c4332f; text-align: left; transition: background 150ms ease;

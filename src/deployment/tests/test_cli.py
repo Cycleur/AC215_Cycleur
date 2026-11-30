@@ -62,7 +62,7 @@ def test_deploy_settings_and_access(monkeypatch, service, new, baseline_check):
     assert template.revision.startswith(s["name"] + "-")
     assert container.image.endswith(f"/greenpath/{s['name']}:test")
     # the numbers that must not get mixed up between services
-    expected = {"model": (6, 8, "8", "32Gi"), "api": (1, 20, "2", "2Gi"), "frontend": (3, 20, "1", "512Mi")}[service]
+    expected = {"model": (6, 8, "8", "32Gi"), "api": (1, 20, "2", "8Gi"), "frontend": (3, 20, "1", "512Mi")}[service]
     assert (template.scaling.max_instance_count, template.max_instance_request_concurrency,
             container.resources.limits["cpu"], container.resources.limits["memory"]) == expected
     assert config.scaling.max_instance_count == expected[0]
@@ -140,12 +140,12 @@ def test_model_parity_test_passes_and_fails(monkeypatch, baseline_check):
 def test_local_smoke_keeps_expensive_scoring_optional(monkeypatch, full, baseline_check):
     monkeypatch.setattr(cli.run_v2, "ServicesClient", Mock(side_effect=AssertionError("local test must not contact Cloud Run")))
     response = Mock()
-    response.json.return_value = {"h3_index": ["a"]}
+    response.json.return_value = {"regions": [{"region_id": cli.TEST_REGION}]}
     monkeypatch.setattr(cli.requests, "get", Mock(return_value=response))
-    score = Mock()
-    score.json.return_value = {"cells": [{"h3_index": "a", "value": 0}], "weights": dict.fromkeys(range(15), 0),
-                              "agent": {"used_fallback": False}, "timings_ms": {}}
-    post = Mock(return_value=score)
+    ride = Mock()
+    ride.json.return_value = {"routes": [{"kind": "shortest"}], "cells_scored": 10, "cells_without_score": 0,
+                              "weights": [{"dimension": "tree_canopy"}], "used_fallback": False, "timings_ms": {}}
+    post = Mock(return_value=ride)
     monkeypatch.setattr(cli.requests, "post", post)
     cli.test_app("frontend", local=True, full=full)
     assert post.call_count == int(full)
@@ -158,7 +158,7 @@ def test_private_api_smoke_uses_id_token(monkeypatch, baseline_check):
     token = Mock(return_value="test-token")
     monkeypatch.setattr(cli, "id_token", token)
     region = Mock()
-    region.json.return_value = {"h3_index": ["a"]}
+    region.json.return_value = {"regions": [{"region_id": cli.TEST_REGION}]}
     get = Mock(side_effect=[Mock(status_code=403), Mock(), region])
     monkeypatch.setattr(cli.requests, "get", get)
     cli.test_app("api")

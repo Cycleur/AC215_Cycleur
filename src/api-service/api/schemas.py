@@ -1,5 +1,6 @@
 """Shared contracts: the 15 scenery dimensions, preferences, model predictions, and browser responses."""
 import json
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +12,8 @@ SCHEMA_VERSION = _SPEC["schema_version"]
 SCORE_MIN, SCORE_MAX = _SPEC["score_range"]
 DIMENSIONS = {name: spec["description"] for name, spec in _SPEC["dimensions"].items()}
 DIMENSION_NAMES = list(DIMENSIONS)
+# The region used when a request names none (the frontend always names one); tests set it to their own Boston
+DEFAULT_REGION = os.getenv("DEFAULT_REGION", "city_ma_greater_boston")
 
 DimensionName = Literal[tuple(DIMENSION_NAMES)]
 PredictionStatus = Literal["ok", "not_downloaded", "no_naip_coverage", "mostly_black"]
@@ -84,7 +87,7 @@ class ScoreStats(BaseModel):
 
 class ScoreRequest(BaseModel):
     text: str = Field(min_length=1, examples=["A shady ride by the water"])
-    region_id: str = "city_ma_boston_big"
+    region_id: str = DEFAULT_REGION
 
 
 class CellValue(Tile):

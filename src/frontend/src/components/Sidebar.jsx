@@ -6,6 +6,7 @@ import { useAuth } from './AuthProvider';
 import { Icon } from './icons';
 import Wordmark from './Wordmark';
 import { DEFAULT_MAP_COLOURS, MAP_COLOURS } from './mapStyle';
+import DataService from '@/services/DataService';
 
 function Switch({ checked, onChange, label, disabled }) {
     return (
@@ -22,8 +23,77 @@ const STOP_NAMES = [['poor', 'Poor'], ['middle', 'Middle'], ['good', 'Good']];
 const SOURCE_NAMES = [['precomputed', 'Precomputed'], ['live', 'Live']];
 // How much longer than the shortest route the options may be: a share of it, and at most so many km (the smaller wins)
 export const DETOUR_CHOICES = [0.5, 0.75, 1];
-export const EXTRA_KM_CHOICES = [2, 3, 5];
+export const EXTRA_KM_CHOICES = [2, 5, 10];
 export const DEFAULT_LIMITS = { detour: 0.5, km: 2 };
+
+const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+// Live scores are computed by the GPUs that happen to be up, usually one (a new one takes about 40 s to start). Warming
+// keeps all of them up, so live scores use them all at once; the server lets them go after 5 minutes without a ride
+// request. Warming and turning off need the demo password. Hidden where the server has no warm-up (local development).
+function GpuWarm() {
+    const [gpu, setGpu] = useState(null);           // the server's status, and when it was read (at)
+    const [asking, setAsking] = useState(null);     // the password field is open to: 'warm' | 'off'
+    const [password, setPassword] = useState('');
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [now, setNow] = useState(Date.now());
+    const used = useRef('');                        // the password that warmed them here, so Turn off needs no retyping
+
+    useEffect(() => {
+        let alive = true;
+        const load = () => DataService.GpuStatus().then(s => { if (alive) setGpu({ ...s, at: Date.now() }); }).catch(() => {});
+        load();
+        const poll = setInterval(load, 15000);
+        const second = setInterval(() => setNow(Date.now()), 1000);
+        return () => { alive = false; clearInterval(poll); clearInterval(second); };
+    }, []);
+
+    async function send(action, pass) {
+        if (!pass) { setError('Enter the password first.'); return; }
+        setBusy(true); setError('');
+        try {
+            const s = await (action === 'warm' ? DataService.GpuWarm(pass) : DataService.GpuOff(pass));
+            setGpu({ ...s, at: Date.now() });
+            used.current = action === 'warm' ? pass : '';
+            setAsking(null); setPassword('');
+        } catch (e) {
+            setError(e.message || 'That did not work. Please try again.');
+            setPassword('');                        // retype from scratch
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    if (!gpu?.configured) return null;
+    const left = gpu.on ? Math.max(0, (gpu.off_in_s ?? 0) - Math.floor((now - gpu.at) / 1000)) : 0;
+    const starting = gpu.on && gpu.starting && now - gpu.at < 60000;
+    return (
+        <>
+            <div className="settings-row">
+                <span>GPUs</span>
+                {asking ? (
+                    <form className="gpu-pass" onSubmit={e => { e.preventDefault(); send(asking, password); }}>
+                        <input type="password" inputMode="numeric" autoComplete="off" autoFocus placeholder="Password" aria-label="GPU password"
+                            value={password} onChange={e => { setPassword(e.target.value); setError(''); }} />
+                        <button type="submit" className="text-button" disabled={busy}>{asking === 'warm' ? 'Start' : 'Turn off'}</button>
+                    </form>
+                ) : gpu.on ? (
+                    <span className="gpu-state">
+                        {starting ? `Starting ${gpu.gpus}…` : `${gpu.gpus} on · ${clock(left)}`}
+                        <button type="button" className="text-button" disabled={busy}
+                            onClick={() => (used.current ? send('off', used.current) : setAsking('off'))}>Turn off</button>
+                    </span>
+                ) : (
+                    <button type="button" className="text-button" onClick={() => setAsking('warm')}>Warm up {gpu.gpus}</button>
+                )}
+            </div>
+            {error ? <p className="settings-note error" role="alert">{error}</p>
+                : gpu.on ? <p className="settings-note">Off after 5 min without a ride request</p>
+                    : asking === 'warm' ? <p className="settings-note">All {gpu.gpus} start in about a minute, about $8.50 an hour</p> : null}
+        </>
+    );
+}
 
 function Settings({ basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient, mapColours, setMapColours, rideCount, onClear, onClose }) {
     const [confirm, setConfirm] = useState(false);
@@ -58,6 +128,7 @@ function Settings({ basemap, setBasemap, labels, setLabels, scoreSource, setScor
                     ))}
                 </div>
             </div>
+            {scoreSource === 'live' && <GpuWarm />}
             <div className="settings-row">
                 <span>Detour</span>
                 <div className="segmented small three" role="group" aria-label="Longest detour, share of the shortest route" data-pos={DETOUR_CHOICES.indexOf(limits.detour)}>

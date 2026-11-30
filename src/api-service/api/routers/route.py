@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 
-from api import model_client, regions, road_graph, routing
+from api import gpu_warm, model_client, regions, road_graph, routing
 from api.routing import RoutePlan, RoutePlanRequest, RouteRequest, RouteResponse
 from api.logging import record_fields
 
@@ -21,13 +21,18 @@ def _http_error(exc: Exception) -> HTTPException:
     return HTTPException(502, str(exc))
 
 
+def _start(request: RoutePlanRequest) -> None:
+    record_fields(region=request.region_id, score_source=request.score_source)
+    gpu_warm.touch()                # someone is using the app: warm GPUs stay on
+
+
 _EXPECTED = (road_graph.UnknownGraphError, road_graph.NoRouteError, regions.RegionLoadError, model_client.ModelServiceError)
 
 
 @router.post("/route/plan", response_model=RoutePlan)
 def plan(request: RoutePlanRequest):
     """The shortest route and the cells that will be predicted. Instant; needs no text."""
-    record_fields(region=request.region_id)
+    _start(request)
     try:
         result = routing.plan(request)
         record_fields(cell_count=len(result.cells), route_count=1)
@@ -39,7 +44,7 @@ def plan(request: RoutePlanRequest):
 @router.post("/route/prescore")
 def prescore(request: RoutePlanRequest):
     """Score the cells around a pair of points ahead of planning, reporting progress as newline-delimited JSON events."""
-    record_fields(region=request.region_id)
+    _start(request)
     try:
         graph, prep = routing.prepare(request)
     except _EXPECTED as exc:
@@ -52,7 +57,7 @@ def prescore(request: RoutePlanRequest):
 @router.post("/route/stream")
 def stream(request: RouteRequest):
     """Plan routes and report progress as newline-delimited JSON events (see routing.stream)."""
-    record_fields(region=request.region_id)
+    _start(request)
     try:
         graph, prep = routing.prepare(request)      # unknown region and unreachable points are plain HTTP errors
     except _EXPECTED as exc:
@@ -63,7 +68,7 @@ def stream(request: RouteRequest):
 
 @router.post("/route", response_model=RouteResponse)
 def plan_route(request: RouteRequest):
-    record_fields(region=request.region_id)
+    _start(request)
     try:
         return routing.plan_route(request)
     except _EXPECTED as exc:

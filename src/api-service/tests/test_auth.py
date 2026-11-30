@@ -12,7 +12,8 @@ client = TestClient(app)
 @pytest.mark.parametrize("path,method", [("/regions", "get"), ("/regions/city_ma_boston_big", "get"),
     ("/score", "post"), ("/route", "post"), ("/route/stream", "post"),
     ("/route/plan", "post"), ("/route/prescore", "post"), ("/geocode", "post"),
-    ("/advisor/chat", "post"), ("/rag/chat", "post"), ("/auth/me", "get")])
+    ("/advisor/chat", "post"), ("/rag/chat", "post"), ("/auth/me", "get"),
+    ("/gpu", "get"), ("/gpu/warm", "post"), ("/gpu/off", "post")])
 def test_requires_firebase_user(path, method):
     response = getattr(client, method)(path)
     assert response.status_code == 401
@@ -58,3 +59,9 @@ def test_verifier_outage_is_safe(monkeypatch):
     response = client.get("/auth/me", headers={"Authorization": "Bearer token"})
     assert response.status_code == 503
     assert "private" not in response.text
+
+
+def test_gpu_scheduler_tick_keeps_existing_access(monkeypatch):
+    from api import gpu_warm
+    monkeypatch.setattr(gpu_warm, "tick", lambda: {"on": False})
+    assert client.post("/gpu/tick").status_code == 200

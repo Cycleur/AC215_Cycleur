@@ -6,7 +6,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from api.auth import require_user
-from api.routers import advisor, geocode, rag, regions, route, score
+from api.routers import advisor, geocode, gpu, rag, regions, route, score
 from api.logging import RequestLoggingMiddleware, record_fields
 
 app = FastAPI(title="SmartPath API", description="Scenery preference parsing + tile scoring", version="v1")
@@ -39,6 +39,8 @@ app.include_router(rag.router, dependencies=[Depends(require_user)])
 app.include_router(route.router, dependencies=[Depends(require_user)])
 app.include_router(advisor.router, dependencies=[Depends(require_user)])
 app.include_router(geocode.router, dependencies=[Depends(require_user)])
+# GPU user actions verify Firebase; the scheduler tick retains its existing boundary.
+app.include_router(gpu.router)
 
 
 @app.get("/auth/me")

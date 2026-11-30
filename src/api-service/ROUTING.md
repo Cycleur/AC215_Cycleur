@@ -101,7 +101,7 @@ FastAPI also publishes the schemas at `/docs` (OpenAPI).
   "origin":      {"lat": 42.3467, "lon": -71.0972},
   "destination": {"lat": 42.3588, "lon": -71.0707},
   "text":        "a shady, quiet ride away from traffic",
-  "region_id":   "city_ma_boston_big"
+  "region_id":   "city_ma_greater_boston"
 }
 ```
 
@@ -109,9 +109,9 @@ FastAPI also publishes the schemas at `/docs` (OpenAPI).
 |---|---|
 | `origin`, `destination` | Latitude −90…90, longitude −180…180 |
 | `text` | Up to 2,000 characters. Optional for `/route` and `/route/stream`: without text only the shortest route is returned, and neither Gemini nor the Model Service is called. Not used by `/route/plan` |
-| `region_id` | Default `city_ma_boston_big`. Selects the road graph and baseline |
+| `region_id` | A region of `GET /regions` (default `DEFAULT_REGION`, `city_ma_greater_boston`). Selects the road graph, the precomputed scores and the baseline |
 | `score_source` | `precomputed` (default) or `live`, see [7.2](#72-precomputed-and-live-scores) |
-| `max_detour`, `max_extra_m` | How much longer than the shortest route the options may be: a share of it (0–1, default 0.5) and metres (up to 5,000, default 2,000); the smaller one wins. The app's settings offer +50/75/100 % and +2/3/5 km. A wider limit searches and scores more cells. Send the same values to `/route/plan`, `/route/prescore` and `/route/stream`, since they decide the cells |
+| `max_detour`, `max_extra_m` | How much longer than the shortest route the options may be: a share of it (0–1, default 0.5) and metres (up to 10,000, default 2,000); the smaller one wins. The app's settings offer +50/75/100 % and +2/5/10 km. A wider limit searches and scores more cells. Send the same values to `/route/plan`, `/route/prescore` and `/route/stream`, since they decide the cells |
 
 ### 3.3 Response of `/route` (and the `result` event)
 
@@ -435,12 +435,17 @@ A region is a folder `gs://<bucket>/regions/<region_id>/` made by `src/region-bu
 | `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores of every cell with a usable tile |
 
 The model is the one named in `data/baselines/manifest.json`, which `src/deployment` checks against the live Model Service.
-The Boston graph loads in about 0.2 s and takes about 100 MB of memory.
+A graph is read straight from Parquet into numpy arrays (per-edge points and cells as two arrays each, attributes as one
+array each), so an edge costs tens of bytes: the inner Boston region (440,000 nodes, 470,000 edges) loads in 0.3 s and
+takes about 160 MB (600 MB as Python lists before). The API has 8 GiB for up to four loaded regions.
 
 ### 7.2 Precomputed and live scores
 
 `score_source` in the request (`precomputed` by default): precomputed reads the region's scores (instant) and sends only the
-cells without one to the Model Service; `live` sends every cell. The same scores are the area baseline that defines "good" and
+cells without one to the Model Service; `live` sends every cell, every time (it skips the score cache, and the app does
+not score ahead in live mode), so a live request always shows the GPUs' real speed. Each `route_completed` log line
+has `score_source`, `cells_precomputed`, `cells_cached`, `model_batch_count` and `timings_ms` (prepare, parse_and_predict,
+search, response). The same scores are the area baseline that defines "good" and
 "poor" ([4.5](#45-from-scores-to-mismatch-and-match)). Without them the search still works, with values relative to the cells of
 each request, and colours are sent once at the end instead of per batch.
 
