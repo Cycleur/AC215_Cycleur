@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" width="1600" height="960" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="GreenPath solution architecture"><title>GreenPath solution architecture</title><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#6b7782"/></marker></defs><rect width="1600" height="960" fill="#ffffff"/><text x="40" y="52" font-size="28" font-weight="750" fill="#1f2933" text-anchor="start">GreenPath · Solution Architecture</text>
+<text x="40" y="78" font-size="14.5" font-weight="400" fill="#5d6974" text-anchor="start">Who does what, which part runs it, and where the results are kept</text>
+<text x="40" y="160" font-size="17" font-weight="750" fill="#1f2933" text-anchor="start">Process</text>
+<text x="40" y="480" font-size="17" font-weight="750" fill="#1f2933" text-anchor="start">Execution</text>
+<text x="40" y="860" font-size="17" font-weight="750" fill="#1f2933" text-anchor="start">State</text>
+<rect x="150" y="104" width="1410" height="108" rx="14" fill="#f6dcdc" stroke="none" stroke-width="1.2"/>
+<circle cx="181" cy="151" r="6" fill="#7a5a5a" opacity="0.6"/>
+<path d="M174.7,172 a6.300000000000001,8.3 0 0 1 12.600000000000001,0 z" fill="#7a5a5a" opacity="0.6"/>
+<circle cx="211" cy="151" r="6" fill="#7a5a5a" opacity="0.6"/>
+<path d="M204.7,172 a6.300000000000001,8.3 0 0 1 12.600000000000001,0 z" fill="#7a5a5a" opacity="0.6"/>
+<circle cx="196" cy="148" r="7.5" fill="#7a5a5a" opacity="1"/>
+<path d="M188.125,172 a7.875,9.875 0 0 1 15.75,0 z" fill="#7a5a5a" opacity="1"/>
+<rect x="240" y="134" width="210" height="46" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="345.0" y="161.5" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Collect &amp; label data</text>
+<rect x="240" y="134" width="210" height="46" rx="8" fill="none" stroke="#d9a5a5" stroke-width="1.3"/>
+<rect x="480" y="134" width="240" height="46" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="600.0" y="161.5" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Train &amp; evaluate the model</text>
+<rect x="480" y="134" width="240" height="46" rx="8" fill="none" stroke="#d9a5a5" stroke-width="1.3"/>
+<rect x="930" y="134" width="180" height="46" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="1020.0" y="161.5" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Build &amp; deploy</text>
+<rect x="930" y="134" width="180" height="46" rx="8" fill="none" stroke="#d9a5a5" stroke-width="1.3"/>
+<rect x="1150" y="134" width="190" height="46" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="1245.0" y="161.5" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Plan a scenic ride</text>
+<rect x="1150" y="134" width="190" height="46" rx="8" fill="none" stroke="#d9a5a5" stroke-width="1.3"/>
+<rect x="1360" y="134" width="180" height="46" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="1450.0" y="161.5" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Ask about a route</text>
+<rect x="1360" y="134" width="180" height="46" rx="8" fill="none" stroke="#d9a5a5" stroke-width="1.3"/>
+<rect x="150" y="262" width="1410" height="470" rx="10" fill="none" stroke="#8f99a4" stroke-width="1.5" stroke-dasharray="7 6"/>
+<polyline points="600,367 680,367" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<text x="640" y="359" font-size="11" font-weight="500" fill="#5d6974" text-anchor="middle">HTTPS</text>
+<polyline points="600,483 650,483 650,620 680,620" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="656" y="560" font-size="11" font-weight="600" fill="#5d6974" text-anchor="start">weights</text>
+<polyline points="980,610 1100,610" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="1100,492 1050,492 1050,350 980,350" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<text x="1056" y="424" font-size="11" font-weight="500" fill="#5d6974" text-anchor="start">HTTPS</text>
+<rect x="180" y="290" width="440" height="250" rx="12" fill="#dce6fb" stroke="#7d9be0" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="196" y="314" font-size="13.5" font-weight="700" fill="#3157a8" text-anchor="start">ML pipeline · Vertex AI Pipelines</text>
+<rect x="200" y="330" width="180" height="72" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="290.0" y="362.2" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Data Collector</text>
+<text x="290.0" y="380.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">NAIP · Mapillary · OSM</text>
+<rect x="200" y="330" width="180" height="72" rx="8" fill="none" stroke="#7d9be0" stroke-width="1.3"/>
+<rect x="420" y="330" width="180" height="72" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="510.0" y="362.2" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Data Labeler</text>
+<text x="510.0" y="380.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">Gemini, 16 dimensions</text>
+<rect x="420" y="330" width="180" height="72" rx="8" fill="none" stroke="#7d9be0" stroke-width="1.3"/>
+<rect x="200" y="448" width="180" height="72" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="290.0" y="480.2" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Data Processor</text>
+<text x="290.0" y="498.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">split · calibrate · fuse</text>
+<rect x="200" y="448" width="180" height="72" rx="8" fill="none" stroke="#7d9be0" stroke-width="1.3"/>
+<rect x="420" y="448" width="180" height="72" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="510.0" y="480.2" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Model Training</text>
+<text x="510.0" y="498.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">fine-tune DINOv2-S</text>
+<rect x="420" y="448" width="180" height="72" rx="8" fill="none" stroke="#7d9be0" stroke-width="1.3"/>
+<polyline points="380,366 420,366" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="510,402 510,425 290,425 290,448" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="380,484 420,484" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="180" y="570" width="440" height="132" rx="12" fill="#fbeccb" stroke="#dcb56a" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="196" y="594" font-size="13.5" font-weight="700" fill="#9a6b12" text-anchor="start">Offline builders · run by hand</text>
+<rect x="200" y="608" width="180" height="78" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="290.0" y="635.2" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Routing Graph</text>
+<text x="290.0" y="653.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">OSM → bike graph,</text>
+<text x="290.0" y="669.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">H3 cells per edge</text>
+<rect x="420" y="608" width="180" height="78" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="510.0" y="635.2" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Knowledge Indexer</text>
+<text x="510.0" y="653.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">markdown → embeddings</text>
+<text x="510.0" y="669.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">→ Chroma index</text>
+<rect x="200" y="608" width="180" height="78" rx="8" fill="none" stroke="#dcb56a" stroke-width="1.3"/>
+<rect x="420" y="608" width="180" height="78" rx="8" fill="none" stroke="#dcb56a" stroke-width="1.3"/>
+<rect x="680" y="290" width="300" height="150" rx="12" fill="#eee3fb" stroke="#a989dc" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="696" y="314" font-size="13.5" font-weight="700" fill="#6b47b0" text-anchor="start">LLM as a service · Vertex AI</text>
+<rect x="698" y="328" width="264" height="28" rx="6" fill="#fff" stroke="#a989dc" stroke-width="1"/>
+<text x="710" y="346.5" font-size="12"><tspan font-weight="700" fill="#1f2933">Gemini 2.5 Flash</tspan><tspan fill="#5d6974"> · image labels</tspan></text>
+<rect x="698" y="362" width="264" height="28" rx="6" fill="#fff" stroke="#a989dc" stroke-width="1"/>
+<text x="710" y="380.5" font-size="12"><tspan font-weight="700" fill="#1f2933">Gemini 3.1 Flash-Lite</tspan><tspan fill="#5d6974"> · preferences · answers</tspan></text>
+<rect x="698" y="396" width="264" height="28" rx="6" fill="#fff" stroke="#a989dc" stroke-width="1"/>
+<text x="710" y="414.5" font-size="12"><tspan font-weight="700" fill="#1f2933">gemini-embedding-001</tspan><tspan fill="#5d6974"> · RAG search</tspan></text>
+<rect x="680" y="560" width="300" height="142" rx="12" fill="#fde5d1" stroke="#e3995c" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="696" y="584" font-size="13.5" font-weight="700" fill="#a9622a" text-anchor="start">Scene model</text>
+<rect x="698" y="598" width="264" height="88" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="830.0" y="630.2" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">DINOv2-S + linear head</text>
+<text x="830.0" y="648.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">aerial tile → 15 scenery scores (0–1)</text>
+<text x="830.0" y="664.2" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">val MAE 0.055 · test MAE 0.070</text>
+<rect x="698" y="598" width="264" height="88" rx="8" fill="none" stroke="#e3995c" stroke-width="1.3"/>
+<rect x="1080" y="290" width="450" height="104" rx="12" fill="#e0f0da" stroke="#86b578" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="1096" y="314" font-size="13.5" font-weight="700" fill="#4b7d3e" text-anchor="start">Frontend</text>
+<rect x="1100" y="326" width="410" height="54" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="1305.0" y="349.35" font-size="14.5" font-weight="700" fill="#1f2933" text-anchor="middle">GreenPath web app</text>
+<text x="1305.0" y="367.35" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">Next.js PWA · map, three route options, chat</text>
+<rect x="1100" y="326" width="410" height="54" rx="8" fill="none" stroke="#86b578" stroke-width="1.3"/>
+<rect x="1080" y="432" width="450" height="270" rx="12" fill="#e6e1f4" stroke="#a497cf" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="1096" y="456" font-size="13.5" font-weight="700" fill="#5b4b9a" text-anchor="start">Backend · GKE</text>
+<rect x="1100" y="466" width="410" height="56" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="1305.0" y="490.35" font-size="14.5" font-weight="700" fill="#1f2933" text-anchor="middle">API Service</text>
+<text x="1305.0" y="508.35" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">FastAPI · preference agent · route search · streaming</text>
+<rect x="1100" y="546" width="195" height="66" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="1197.5" y="567.55" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Model Service ×4</text>
+<text x="1197.5" y="585.05" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">scores H3 cells,</text>
+<text x="1197.5" y="600.55" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">weights in the image</text>
+<rect x="1315" y="546" width="195" height="66" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="1412.5" y="575.05" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">RAG Service</text>
+<text x="1412.5" y="593.05" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">retrieve, then answer</text>
+<rect x="1100" y="624" width="195" height="66" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="1197.5" y="653.3" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Road graphs</text>
+<text x="1197.5" y="670.8" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">+ area baselines (in API)</text>
+<rect x="1315" y="624" width="195" height="66" rx="8" fill="#ffffff" stroke="#b7bec6" stroke-width="1.3"/>
+<text x="1412.5" y="653.05" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Vector DB</text>
+<text x="1412.5" y="671.05" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">Chroma</text>
+<rect x="1100" y="466" width="410" height="56" rx="8" fill="none" stroke="#a497cf" stroke-width="1.3"/>
+<rect x="1100" y="546" width="195" height="66" rx="8" fill="none" stroke="#a497cf" stroke-width="1.3"/>
+<rect x="1315" y="546" width="195" height="66" rx="8" fill="none" stroke="#a497cf" stroke-width="1.3"/>
+<rect x="1100" y="624" width="195" height="66" rx="8" fill="none" stroke="#a497cf" stroke-width="1.3"/>
+<rect x="1315" y="624" width="195" height="66" rx="8" fill="none" stroke="#a497cf" stroke-width="1.3"/>
+<polyline points="1197,522 1197,546" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<polyline points="1412,522 1412,546" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<polyline points="1412,612 1412,624" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<rect x="150" y="802" width="1410" height="112" rx="14" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="267.5" y="845" font-size="22" font-weight="700" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">&lt;/&gt;</text>
+<text x="267.5" y="874" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Source control</text>
+<text x="267.5" y="893" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">GitHub</text>
+<rect x="488.5" y="824" width="24" height="9" rx="2" fill="#fff" stroke="#5d6974" stroke-width="1.6"/>
+<rect x="491.5" y="830" width="24" height="9" rx="2" fill="#fff" stroke="#5d6974" stroke-width="1.6"/>
+<rect x="494.5" y="836" width="24" height="9" rx="2" fill="#fff" stroke="#5d6974" stroke-width="1.6"/>
+<text x="502.5" y="874" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Container images</text>
+<text x="502.5" y="893" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">Artifact Registry</text>
+<path d="M721.5,844 a8,8 0 0 1 2,-15 a10,10 0 0 1 19,-3 a8,8 0 0 1 11,9 a6,6 0 0 1 0,9 z" fill="#5d6974"/>
+<text x="737.5" y="874" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Data &amp; models</text>
+<text x="737.5" y="893" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">GCS: tiles, labels, weights</text>
+<path d="M959.5,827 v18 a13,4.5 0 0 0 26,0 v-18" fill="#fff" stroke="#5d6974" stroke-width="1.8"/><ellipse cx="972.5" cy="827" rx="13" ry="4.5" fill="#fff" stroke="#5d6974" stroke-width="1.8"/><path d="M959.5,836 a13,4.5 0 0 0 26,0" fill="none" stroke="#5d6974" stroke-width="1.8"/>
+<text x="972.5" y="874" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Dataset versions</text>
+<text x="972.5" y="893" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">DVC in gs://…/dvc_store</text>
+<path d="M1194.5,827 v18 a13,4.5 0 0 0 26,0 v-18" fill="#fff" stroke="#5d6974" stroke-width="1.8"/><ellipse cx="1207.5" cy="827" rx="13" ry="4.5" fill="#fff" stroke="#5d6974" stroke-width="1.8"/><path d="M1194.5,836 a13,4.5 0 0 0 26,0" fill="none" stroke="#5d6974" stroke-width="1.8"/>
+<text x="1207.5" y="874" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Knowledge base</text>
+<text x="1207.5" y="893" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">Chroma index, tar in GCS</text>
+<path d="M1428.5,827 L1442.5,821 L1456.5,827 L1442.5,833 z" fill="#fff" stroke="#5d6974" stroke-width="1.6"/>
+<path d="M1428.5,834 L1442.5,828 L1456.5,834 L1442.5,840 z" fill="#fff" stroke="#5d6974" stroke-width="1.6"/>
+<path d="M1428.5,841 L1442.5,835 L1456.5,841 L1442.5,847 z" fill="#fff" stroke="#5d6974" stroke-width="1.6"/>
+<text x="1442.5" y="874" font-size="13.5" font-weight="700" fill="#1f2933" text-anchor="middle">Infrastructure</text>
+<text x="1442.5" y="893" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="middle">Pulumi state in GCS</text>
+<polygon points="455.0,214.0 455.0,272.0 448.0,272.0 465.0,288.0 482.0,272.0 475.0,272.0 475.0,214.0" fill="#ffffff" stroke="#98a2ad" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="487" y="248" font-size="12" font-weight="600" fill="#5d6974" text-anchor="start">CLI + automation</text>
+<polygon points="1010.0,214.0 1010.0,782.0 1003.0,782.0 1020.0,798.0 1037.0,782.0 1030.0,782.0 1030.0,214.0" fill="#ffffff" stroke="#98a2ad" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1042" y="248" font-size="12" font-weight="600" fill="#5d6974" text-anchor="start">CLI · Pulumi · docker push</text>
+<polygon points="1340.0,214.0 1340.0,272.0 1333.0,272.0 1350.0,288.0 1367.0,272.0 1360.0,272.0 1360.0,214.0" fill="#ffffff" stroke="#98a2ad" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1372" y="248" font-size="12" font-weight="600" fill="#5d6974" text-anchor="start">Human interactions</text>
+<polygon points="390.0,722.0 390.0,782.0 383.0,782.0 400.0,798.0 417.0,782.0 410.0,782.0 410.0,722.0 417.0,722.0 400.0,706.0 383.0,722.0 390.0,722.0" fill="#ffffff" stroke="#98a2ad" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="422" y="760" font-size="12" font-weight="600" fill="#5d6974" text-anchor="start">read / write</text>
+<polygon points="820.0,722.0 820.0,782.0 813.0,782.0 830.0,798.0 847.0,782.0 840.0,782.0 840.0,722.0 847.0,722.0 830.0,706.0 813.0,722.0 820.0,722.0" fill="#ffffff" stroke="#98a2ad" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="852" y="760" font-size="12" font-weight="600" fill="#5d6974" text-anchor="start">best_model.pt</text>
+<polygon points="1295.0,722.0 1295.0,782.0 1288.0,782.0 1305.0,798.0 1322.0,782.0 1315.0,782.0 1315.0,722.0 1322.0,722.0 1305.0,706.0 1288.0,722.0 1295.0,722.0" fill="#ffffff" stroke="#98a2ad" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1327" y="760" font-size="12" font-weight="600" fill="#5d6974" text-anchor="start">tiles · knowledge index</text>
+<polygon points="1295.0,412.0 1295.0,448.0 1288.0,448.0 1305.0,464.0 1322.0,448.0 1315.0,448.0 1315.0,412.0 1322.0,412.0 1305.0,396.0 1288.0,412.0 1295.0,412.0" fill="#ffffff" stroke="#98a2ad" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1327" y="419" font-size="12" font-weight="600" fill="#5d6974" text-anchor="start">HTTPS · /api/*</text></svg>

@@ -1,12 +1,15 @@
 """
 The Model Service's "kitchen": at startup it gets the model and the cell index ready, then scores cells or images as they come in. main.py only takes requests and returns results.
 At startup (on import, once, about 10-20 s): read artifacts/config.json (run_id, names and order of the 15 scores), build the model and load the trained weights
-with the training network.py, then build the cell index from cells/*.parquet of each dataset in DATASETS (which aerial tile in the bucket belongs to each H3 cell).
+with the training network.py, then build the cell index (which aerial tile in the bucket belongs to each H3 cell) from cells/*.parquet
+of each dataset in DATASETS and from regions/*/cells.parquet (region-builder); regions added later are read when first asked for.
 The 3 files in artifacts/ (best_model.pt, config.json, network.py) are prepared by `python cli.py --prepare` in src/deployment and baked into the image at build time.
 """
 import io
 import json
 import os
+import time
+from threading import Lock
 
 import gcsfs
 import pandas as pd
@@ -17,7 +20,8 @@ from artifacts import network as N    # the same network.py used in training: bu
 
 BUCKET = os.environ["GREENPATH_BUCKET"]
 DATASETS = os.environ["DATASETS"].split(",")      # areas that can be scored = cells in these datasets with downloaded aerial tiles, e.g. 1026_Full_data
-BATCH_SIZE = 64                                   # how many images the model computes at once
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"   # the L4 GPU on Cloud Run; the CPU on a laptop or in tests
+BATCH_SIZE = 256 if DEVICE == "cuda" else 64      # how many images the model computes at once
 
 # How many CPU threads to use: on Cloud Run --deploy sets it to the number of CPUs this instance gets; not set locally, so torch's default
 if os.environ.get("TORCH_THREADS"):
@@ -32,7 +36,7 @@ TARGETS = CONFIG["targets"]                       # names of the 15 scores, orde
 # Step 2: the model. First build the full DINOv2 + linear layer, then swap in the trained part; eval() = score only, no training
 MODEL = N.build_model(len(TARGETS))
 N.load_weights(MODEL, "artifacts/best_model.pt")
-MODEL.eval()
+MODEL.to(DEVICE).eval()
 TRANSFORM = N.eval_transform()                    # preprocessing: resize to 224x224, normalize
 
 # Tool to read/write the bucket. Identity: locally = the mounted gcloud login; Cloud Run = the service account attached to the service
@@ -40,39 +44,87 @@ FS = gcsfs.GCSFileSystem(token="google_default")
 
 
 # Step 3: cell index. Outputs one table: rows = H3 cells, columns = tile_path (path of the aerial tile in the bucket), tile_ok (can the image be used), tile_reason (why it can't)
+# It comes from the training datasets in DATASETS and from the regions made by region-builder, which can be added while
+# the service runs: a request with cells the index does not know makes it look for new regions (at most once a minute).
+REGION_CELLS = f"{BUCKET}/regions/*/cells.parquet"
+SEEN = {}                                                         # region cells file -> when it was last written
+
+
+def read_cells(files):
+    data = FS.cat(files)                                          # download these small files in parallel: {path: file bytes}
+    return pd.concat(pd.read_parquet(io.BytesIO(b), columns=["h3_index", "tile_path", "tile_ok", "tile_reason"]) for b in data.values())
+
+
+def best(cells):
+    # When the same cell is in two files, keep the image that can be used (the first one when both can)
+    return cells.sort_values("tile_ok", ascending=False, kind="stable").drop_duplicates("h3_index").set_index("h3_index")
+
+
+def region_files():
+    FS.invalidate_cache(f"{BUCKET}/regions")                     # list the bucket again, so new regions show up
+    return {path: info["updated"] for path, info in FS.glob(REGION_CELLS, detail=True).items()}
+
+
 def load_index():
     files = [f for d in DATASETS for f in FS.glob(f"{BUCKET}/datasets/{d}/cells/*.parquet")]   # one file per area
     assert files, f"no cells found in gs://{BUCKET}/datasets/{{{','.join(DATASETS)}}}/cells/"
-    data = FS.cat(files)                                          # download these small files in parallel: {path: file bytes}
-    cells = pd.concat(pd.read_parquet(io.BytesIO(b), columns=["h3_index", "tile_path", "tile_ok", "tile_reason"]) for b in data.values())
-    # When the same cell is in two datasets, keep the image that can be used
-    return cells.sort_values("tile_ok", ascending=False).drop_duplicates("h3_index").set_index("h3_index")
+    SEEN.update(region_files())
+    return best(read_cells(files + list(SEEN)))
 
 
 INDEX = load_index()
-print(f"model {RUN_ID} ready · {len(TARGETS)} scores · {len(INDEX):,} cells from {DATASETS}", flush=True)
+_look = {"lock": Lock(), "at": time.monotonic()}
+
+
+def add_new_regions():
+    # Put the cells of regions written since the last look in front of the index
+    global INDEX
+    with _look["lock"]:
+        if time.monotonic() - _look["at"] < 60:
+            return
+        _look["at"] = time.monotonic()
+        files = region_files()
+        new = [path for path, updated in files.items() if SEEN.get(path) != updated]
+        if new:
+            INDEX = best(pd.concat([read_cells(new), INDEX.reset_index()]))
+            SEEN.update(files)
+print(json.dumps({"severity": "INFO", "message": "Model ready", "service": "model-service", "event": "model_ready",
+                  "request_id": None, "trace_id": None, "model_run_id": RUN_ID, "training_id": TRAINING_ID,
+                  "target_count": len(TARGETS), "cell_count": len(INDEX), "device": DEVICE}), flush=True)
 
 
 # A batch of images (raw bytes of PNG files), one set of scores per image {score name: 0-1}
-# Same as in training: open image, convert to RGB, preprocess, model; 64 images at a time
+# Same as in training: open image, convert to RGB, preprocess (on the CPU), model (on the GPU if there is one); BATCH_SIZE images at a time
+# timings: when given, the seconds spent decoding images (CPU) and running the model (GPU) are added to it, for the log line in main.py
 @torch.inference_mode()                           # scoring only: no gradients, faster and less memory
-def score_images(images):
+def score_images(images, timings=None):
+    timings = {} if timings is None else timings
     rows = []
     for i in range(0, len(images), BATCH_SIZE):
+        t0 = time.perf_counter()
         x = torch.stack([TRANSFORM(Image.open(io.BytesIO(b)).convert("RGB")) for b in images[i:i + BATCH_SIZE]])
-        rows += MODEL(x).tolist()
+        t1 = time.perf_counter()
+        rows += MODEL(x.to(DEVICE)).cpu().tolist()    # .cpu() waits for the GPU to finish, so the timing is right
+        timings["decode"] = timings.get("decode", 0) + t1 - t0
+        timings["model"] = timings.get("model", 0) + time.perf_counter() - t1
     return [dict(zip(TARGETS, (round(v, 4) for v in row))) for row in rows]
 
 
 # A batch of H3 cells, one result per cell, same order as the request: {"h3_index", "status", "scores"}
-# status: ok = scored; not_downloaded = not among the cells of DATASETS;
+# status: ok = scored; not_downloaded = not among the cells of DATASETS or of any region;
 #         no_naip_coverage / mostly_black = the collector decided this cell's aerial tile can't be used (no NAIP / mostly black), not scored, scores is null
-def score_cells(h3_indices):
+def score_cells(h3_indices, timings=None):
+    timings = {} if timings is None else timings
     found = INDEX.reindex(h3_indices)                             # look up the index in request order; cells not found get an empty row
+    if found.tile_ok.isna().any():                                # cells it never heard of: maybe a region added since the start
+        add_new_regions()
+        found = INDEX.reindex(h3_indices)
     usable = found.tile_ok.eq(True).to_numpy()                    # has an image, and the image can be used
     status = found.tile_reason.fillna("not_downloaded").where(~usable, "ok")
     paths = [f"{BUCKET}/{p}" for p in found.tile_path[usable]]
-    images = FS.cat(paths)                                        # download these images from the bucket in parallel: {path: image bytes}
-    scores = iter(score_images([images[p] for p in paths]))
+    t0 = time.perf_counter()
+    images = FS.cat(paths) if paths else {}                       # download these images from the bucket in parallel: {path: image bytes}; nothing to download when no cell is usable
+    timings["download"] = time.perf_counter() - t0
+    scores = iter(score_images([images[p] for p in paths], timings))
     return [{"h3_index": h, "status": s, "scores": next(scores) if u else None}
             for h, s, u in zip(h3_indices, status, usable)]

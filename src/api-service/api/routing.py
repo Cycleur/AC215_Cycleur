@@ -10,14 +10,15 @@ import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from typing import Literal
 
 import numpy as np
 from pydantic import BaseModel, Field
 
-from api import agent, baseline, model_client, road_graph, route_search
-from api.dimensions import DIMENSION_NAMES
-from api.schemas import DimensionWeight, Tile
+from api import model_client, preference_parser, regions, road_graph, route_search, score_cache
+from api.schemas import DEFAULT_REGION, DIMENSION_NAMES, DimensionWeight
+from api.logging import record_fields
 
 RouteKind = Literal["shortest", "efficient", "balanced", "preferred"]
 
@@ -30,7 +31,13 @@ class Coordinate(BaseModel):
 class RoutePlanRequest(BaseModel):
     origin: Coordinate
     destination: Coordinate
-    region_id: str = "city_ma_boston_big"
+    region_id: str = DEFAULT_REGION
+    # precomputed: the region's scores computed in advance (instant); live: the Model Service scores the cells now
+    score_source: Literal["precomputed", "live"] = "precomputed"
+    # How much longer than the shortest route the options may be: a share of it and metres, the smaller one wins
+    # (default route_search.MAX_DETOUR and MAX_EXTRA_M). Larger values search, and score, a larger area.
+    max_detour: float | None = Field(default=None, gt=0, le=1)
+    max_extra_m: float | None = Field(default=None, gt=0, le=10000)
 
 
 class RouteRequest(RoutePlanRequest):
@@ -42,6 +49,23 @@ class RouteGeometry(BaseModel):
     coordinates: list[tuple[float, float]] = Field(min_length=2)    # GeoJSON order: (lon, lat)
 
 
+class RoadConditions(BaseModel):
+    """What OpenStreetMap records about a route's streets. Shares are of the route's length; untagged parts are unknown."""
+    speed_limit_mapped: float = Field(ge=0, le=1)
+    speed_limit_max_mph: float | None = None
+    over_25mph: float = Field(ge=0, le=1)
+    lit: float = Field(ge=0, le=1)
+    unlit: float = Field(ge=0, le=1)
+    bike_path: float = Field(ge=0, le=1, description="Away from cars")
+    bike_lane: float = Field(ge=0, le=1)
+    shared_lane: float = Field(ge=0, le=1, description="Only painted sharrows")
+    unpaved: float = Field(ge=0, le=1)
+    surface_mapped: float = Field(ge=0, le=1)
+    traffic_lights: int = Field(ge=0)
+    against_one_way_m: int = Field(ge=0, description="Metres ridden against a one-way street (the search does not obey them)")
+    restricted_turns: int = Field(ge=0, description="Turns along the route that are signed as not allowed")
+
+
 class RouteOption(BaseModel):
     kind: RouteKind
     geometry: RouteGeometry
@@ -51,6 +75,7 @@ class RouteOption(BaseModel):
     alternative: bool = Field(default=False, description="True for an option that is no better than another route on both length and match "
                                                          "(for example the shortest route): it only offers other streets")
     profile: dict[str, float] = Field(description="Mean predicted score along the route for each dimension the user cares about")
+    conditions: RoadConditions | None = None
 
 
 class RouteCandidate(BaseModel):
@@ -77,7 +102,7 @@ class RouteResponse(BaseModel):
     intensity: float                   # 0 to 1: how strongly the user wants it
     used_fallback: bool
     candidates: list[RouteCandidate]   # every distinct route found, to show the length / match trade-off
-    max_detour: float                  # the extra length the search ended up allowing (it widens until three options exist)
+    max_detour: float                  # the largest extra length allowed, as a fraction of the shortest route
     improved: bool                     # at least one option fits the preference better than the shortest route
     area_mean: dict[str, float]        # area-wide mean score of each dimension the user cares about
     cells_scored: int
@@ -92,6 +117,11 @@ def _scores_matrix(predictions) -> np.ndarray:
     return np.array(rows, dtype=float).reshape(-1, len(DIMENSION_NAMES))
 
 
+def _precomputed(request: RoutePlanRequest, cells) -> list:
+    """The region's scores computed in advance for these cells; none when the rider asked for live scores."""
+    return regions.precomputed(request.region_id, cells) if request.score_source == "precomputed" else []
+
+
 def _vector(preference) -> np.ndarray:
     return np.array(list(preference.as_vector().values())) if preference else np.zeros(len(DIMENSION_NAMES))
 
@@ -101,7 +131,7 @@ def prepare(request: RoutePlanRequest):
     started = time.perf_counter()
     graph = road_graph.load(request.region_id)
     prep = route_search.prepare(graph, (request.origin.lon, request.origin.lat), (request.destination.lon, request.destination.lat),
-                                route_search.LADDER[0])
+                                request.max_detour, request.max_extra_m)
     prep.prepare_ms = round((time.perf_counter() - started) * 1000, 1)
     return graph, prep
 
@@ -119,8 +149,8 @@ def plan(request: RoutePlanRequest) -> RoutePlan:
 def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     """Do the whole job, calling emit(event) with progress events (see stream()).
 
-    The cells under the detour ellipse are predicted first. If the preference does not give three different routes inside
-    it, the maximum detour is widened step by step (route_search.LADDER); only the cells that are new are predicted."""
+    Only the cells under the detour ellipse are scored (route_search.detour_limit). If the preference does not give three
+    different routes inside it, routes that merely take other streets fill the list."""
     timings, last = {"prepare": prep.prepare_ms}, time.perf_counter()
 
     def lap(name):
@@ -129,9 +159,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         timings[name] = round((now - last) * 1000, 1)
         last = now
 
-    reference = baseline.load(request.region_id)
+    reference = regions.baseline(request.region_id)
     text = request.text.strip()
-    start, end = (request.origin.lon, request.origin.lat), (request.destination.lon, request.destination.lat)
     scores: dict[str, np.ndarray] = {}      # raw scores of every cell asked for so far (NaN row = no prediction)
     parsing, streamed = None, False
 
@@ -158,12 +187,12 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
                                               for row, m in zip(rows, mismatch)]})
             streamed = True
 
-        rows = model_client.predict([Tile(h3_index=c) for c in new], on_batch)
+        rows = score_cache.predict(new, on_batch, _precomputed(request, new), cache=request.score_source != "live")
         for row, vector in zip(rows, _scores_matrix(rows)):      # the same rows again, in case the client does not report batches
             scores[row.h3_index] = vector
 
     def parse():
-        result = agent.get_preference(text)
+        result = preference_parser.get_preference(text)
         preference = result.preference
         emit({"type": "preference", "weights": [w.model_dump() for w in preference.weights if w.weight != 0],
               "must_have": list(preference.must_have), "intensity": round(route_search.split_preference(_vector(preference))[1], 3),
@@ -175,8 +204,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         emit({"type": "start", "cells_total": len(prep.cells)})
         # The cells under the ellipse do not depend on the text, so the Model Service starts at once, in parallel with Gemini.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            parsing = pool.submit(parse)
-            predicting = pool.submit(predict, prep.cell_ids(graph))
+            parsing = pool.submit(copy_context().run, parse)
+            predicting = pool.submit(copy_context().run, predict, prep.cell_ids(graph))
             parsed = parsing.result()
             predicting.result()
     lap("parse_and_predict")
@@ -190,16 +219,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         ids = p.cell_ids(graph)
         return np.array([scores[c] for c in ids]).reshape(-1, len(DIMENSION_NAMES)) if scored else np.full((len(ids), len(DIMENSION_NAMES)), np.nan)
 
-    ladder = route_search.LADDER
-    for level, max_detour in enumerate(ladder):
-        if level > 0:
-            prep = route_search.prepare(graph, start, end, max_detour)
-            emit({"type": "expand", "max_detour": max_detour, "cells_added": sum(c not in scores for c in prep.cell_ids(graph))})
-            predict(prep.cell_ids(graph))
-        X = matrix_for(prep)
-        result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=level == len(ladder) - 1)
-        if not scored or result.intensity == 0 or len(result.options) >= route_search.WANTED_OPTIONS:
-            break
+    X = matrix_for(prep)
+    result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True)
     if scored and not streamed and result.intensity > 0:
         # Without an area baseline the colours are relative to this request, so they are sent once, at the end.
         emit({"type": "cells", "values": [[graph.cell_list[i], None if np.isnan(m) else round(1 - float(m), 3)]
@@ -213,7 +234,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         return RouteOption(
             kind=kind, geometry=RouteGeometry(coordinates=graph.route_coords(candidate.nodes, candidate.edges)),
             distance_m=round(candidate.length_m, 1), detour=round(candidate.length_m / prep.base_length - 1, 4),
-            match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()})
+            match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()},
+            conditions=graph.conditions(candidate.nodes, candidate.edges))
 
     routes = [option("shortest", result.shortest)] + [option(kind, c) for kind, c in result.options.items()]
     for r in routes[1:]:        # an option that another route (the shortest one included) beats on length and on match only offers other streets
@@ -225,6 +247,9 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     area_mean = {DIMENSION_NAMES[i]: round(float(reference[:, i].mean()), 4) for i in cared} if reference is not None else {}
     lap("response")
 
+    # one log line per request with where the time went: prepare, parse_and_predict, search, response (ms)
+    record_fields(cell_count=len(scores), route_count=len(routes), used_fallback=parsed.used_fallback if parsed else False,
+                  timings_ms=timings)
     return RouteResponse(
         region_id=request.region_id, geometry=chosen.geometry, distance_m=chosen.distance_m, routes=routes,
         recommended=result.recommended, weights=[w for w in (preference.weights if preference else []) if w.weight != 0],
@@ -251,7 +276,6 @@ def stream(request: RouteRequest, graph, prep):
 
     Events: start {cells_total}, preference {weights, must_have, intensity, used_fallback},
     cells {values: [[h3_index, match or null], ...]} (match 0 = poor, 1 = good; sent per finished batch),
-    expand {max_detour, cells_added} (the search widens the allowed extra length to find more options),
     then result {...RouteResponse} or error {status, detail}."""
     events: queue.Queue = queue.Queue()
 
@@ -259,10 +283,41 @@ def stream(request: RouteRequest, graph, prep):
         try:
             events.put({"type": "result", **_run(request, graph, prep, events.put).model_dump()})
         except Exception as exc:  # reported to the client as an event because the HTTP status is already sent
+            record_fields(error_type=type(exc).__name__, stream_status_code=error_status(exc))
             events.put({"type": "error", "status": error_status(exc), "detail": str(exc) or exc.__class__.__name__})
         finally:
             events.put(None)
 
-    threading.Thread(target=work, daemon=True).start()
+    threading.Thread(target=copy_context().run, args=(work,), daemon=True).start()
+    while (event := events.get()) is not None:
+        yield json.dumps(event, separators=(",", ":")) + "\n"
+
+
+def score_stream(request: RoutePlanRequest, graph, prep):
+    """Score the cells of a pair of points before the rider has described the ride, so planning finds them ready.
+
+    Events: start {cells_total}, progress {done, total} per finished batch, then done {cells_total} or error {status, detail}.
+    The cells are the same ones stream() will need: the search area depends only on the two points."""
+    events: queue.Queue = queue.Queue()
+    cells = prep.cell_ids(graph)
+
+    def work():
+        done = [0]
+
+        def on_batch(rows):
+            done[0] += len(rows)
+            events.put({"type": "progress", "done": done[0], "total": len(cells)})
+
+        try:
+            score_cache.predict(cells, on_batch, _precomputed(request, cells), cache=request.score_source != "live")
+            events.put({"type": "done", "cells_total": len(cells)})
+        except Exception as exc:
+            record_fields(error_type=type(exc).__name__, stream_status_code=error_status(exc))
+            events.put({"type": "error", "status": error_status(exc), "detail": str(exc) or exc.__class__.__name__})
+        finally:
+            events.put(None)
+
+    yield json.dumps({"type": "start", "cells_total": len(cells)}, separators=(",", ":")) + "\n"
+    threading.Thread(target=copy_context().run, args=(work,), daemon=True).start()
     while (event := events.get()) is not None:
         yield json.dumps(event, separators=(",", ":")) + "\n"

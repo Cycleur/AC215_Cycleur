@@ -1,8 +1,18 @@
 .venv/
 __pycache__/
+.pytest_cache/
+**/__pycache__/
+.git/
+.env*
+secrets/
+*.tar*
+*.zip
 .env
 outputs/
 docker-volumes/
 input-datasets/
 *.sqlite3
 *.bin
+
+# Tests stay local and can be mounted explicitly when needed.
+tests/

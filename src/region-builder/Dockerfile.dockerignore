@@ -1,0 +1,10 @@
+# The build context is all of src/: send only what the image needs
+*
+!region-builder/pyproject.toml
+!region-builder/uv.lock
+!region-builder/*.py
+!region-builder/docker-entrypoint.sh
+!data-collector/cli.py
+!data-collector/configs
+!routing-graph/build_graph.py
+!routing-graph/attributes.py

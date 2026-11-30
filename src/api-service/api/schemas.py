@@ -1,9 +1,19 @@
-"""Shared contracts for preferences, model predictions, and browser responses."""
+"""Shared contracts: the 15 scenery dimensions, preferences, model predictions, and browser responses."""
+import json
+import os
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from api.dimensions import DIMENSION_NAMES, SCORE_MAX, SCORE_MIN
+# The online dimension contract (dimensions.json), used by Gemini, validation, and scoring
+_SPEC = json.loads(Path(__file__).with_name("dimensions.json").read_text(encoding="utf-8"))
+SCHEMA_VERSION = _SPEC["schema_version"]
+SCORE_MIN, SCORE_MAX = _SPEC["score_range"]
+DIMENSIONS = {name: spec["description"] for name, spec in _SPEC["dimensions"].items()}
+DIMENSION_NAMES = list(DIMENSIONS)
+# The region used when a request names none (the frontend always names one); tests set it to their own Boston
+DEFAULT_REGION = os.getenv("DEFAULT_REGION", "city_ma_greater_boston")
 
 DimensionName = Literal[tuple(DIMENSION_NAMES)]
 PredictionStatus = Literal["ok", "not_downloaded", "no_naip_coverage", "mostly_black"]
@@ -65,33 +75,3 @@ class TileScore(Tile):
             raise ValueError(f"scores must be in [{SCORE_MIN}, {SCORE_MAX}]")
         return self
 
-
-class ScoreStats(BaseModel):
-    n_tiles: int
-    n_excluded: int
-    t_min: float | None
-    t_max: float | None
-    mean: dict[str, float]
-    sigma: dict[str, float]
-
-
-class PreferenceRequest(BaseModel):
-    text: str = Field(min_length=1, examples=["A shady ride by the water"])
-
-
-class ScoreRequest(PreferenceRequest):
-    region_id: str = "city_ma_boston_big"
-
-
-class CellValue(Tile):
-    value: float | None  # Null means unavailable or excluded by a must-have threshold.
-    status: PredictionStatus = "ok"
-
-
-class ScoreResponse(BaseModel):
-    region_id: str
-    agent: AgentResult
-    weights: dict[str, float]
-    cells: list[CellValue]
-    stats: ScoreStats
-    timings_ms: dict[str, float]

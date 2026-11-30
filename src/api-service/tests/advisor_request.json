@@ -1,0 +1,158 @@
+{
+  "v": 1,
+  "message": "Is this route OK for a ride now? I get cold easily.",
+  "turn_id": "0b9d6c52-6a53-4c07-9f0e-1f2f4f6a9a01",
+  "ride_id": "ride-1795600000000-ab12",
+  "client": {
+    "now": "2026-11-27T15:10:00-05:00",
+    "tz": "America/New_York"
+  },
+  "history": [
+    {
+      "role": "user",
+      "text": "Which of the three is the flattest?"
+    },
+    {
+      "role": "assistant",
+      "text": "The efficient route: it has the fewest climbs."
+    }
+  ],
+  "route": {
+    "state": "locked",
+    "region_id": "city_ma_boston_big",
+    "origin": {
+      "lat": 42.3601,
+      "lon": -71.0589
+    },
+    "destination": {
+      "lat": 42.3522,
+      "lon": -71.0913
+    },
+    "shortest_m": 7320,
+    "wish": {
+      "text": "a quiet ride with trees",
+      "weights": [
+        {
+          "dimension": "tree_canopy",
+          "weight": 0.9
+        },
+        {
+          "dimension": "road_width",
+          "weight": -0.4
+        }
+      ],
+      "intensity": 0.7,
+      "must_have": []
+    },
+    "routes": [
+      {
+        "kind": "shortest",
+        "distance_m": 7320,
+        "detour": 0.0,
+        "match": 0.52,
+        "alternative": false,
+        "profile": {
+          "urban_density": 0.71,
+          "commercial_district": 0.55,
+          "road_width": 0.52,
+          "tree_canopy": 0.31,
+          "water_access": 0.12
+        }
+      },
+      {
+        "kind": "efficient",
+        "distance_m": 7560,
+        "detour": 0.033,
+        "match": 0.63,
+        "alternative": false,
+        "profile": {
+          "tree_canopy": 0.48,
+          "urban_density": 0.55,
+          "road_width": 0.5,
+          "water_access": 0.22,
+          "scenic_appeal": 0.41
+        }
+      },
+      {
+        "kind": "balanced",
+        "distance_m": 7890,
+        "detour": 0.078,
+        "match": 0.72,
+        "alternative": false,
+        "profile": {
+          "tree_canopy": 0.61,
+          "water_access": 0.33,
+          "scenic_appeal": 0.52,
+          "urban_density": 0.4,
+          "road_width": 0.45
+        }
+      },
+      {
+        "kind": "preferred",
+        "distance_m": 8200,
+        "detour": 0.12,
+        "match": 0.81,
+        "alternative": false,
+        "profile": {
+          "tree_canopy": 0.74,
+          "water_access": 0.41,
+          "scenic_appeal": 0.66,
+          "grassland": 0.35,
+          "urban_density": 0.28
+        }
+      }
+    ],
+    "recommended": "preferred",
+    "selected": "preferred",
+    "selected_geometry": [
+      [
+        -71.0589,
+        42.3601
+      ],
+      [
+        -71.0634,
+        42.3598
+      ],
+      [
+        -71.0702,
+        42.3571
+      ],
+      [
+        -71.0768,
+        42.3549
+      ],
+      [
+        -71.0841,
+        42.3531
+      ],
+      [
+        -71.0913,
+        42.3522
+      ],
+      [
+        -71.0987,
+        42.354
+      ],
+      [
+        -71.0921,
+        42.3586
+      ],
+      [
+        -71.0846,
+        42.3609
+      ],
+      [
+        -71.0771,
+        42.3622
+      ],
+      [
+        -71.0689,
+        42.3618
+      ],
+      [
+        -71.0612,
+        42.3609
+      ]
+    ]
+  }
+}

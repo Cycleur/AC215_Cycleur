@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GreenPath 训练公式</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--ink:#16202a;--muted:#5d6b77;--line:#d9e0e6;--acc:#2c64a6;--accBg:#e6eef8;--st:#b5337a;--stBg:#f8e1ee;--ae:#1b7f63;--aeBg:#d9eee5;--code:#f0f3f6}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0e1418;--panel:#162028;--ink:#e3eaee;--muted:#93a1ab;--line:#2a3640;--acc:#7bb2ec;--accBg:#152739;--st:#ef77b6;--stBg:#3a1828;--ae:#4fc39d;--aeBg:#12302a;--code:#1c2730}}
+:root[data-theme="dark"]{--bg:#0e1418;--panel:#162028;--ink:#e3eaee;--muted:#93a1ab;--line:#2a3640;--acc:#7bb2ec;--accBg:#152739;--st:#ef77b6;--stBg:#3a1828;--ae:#4fc39d;--aeBg:#12302a;--code:#1c2730}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Noto Sans SC",sans-serif}
+main{max-width:920px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:26px;margin:0 0 6px;letter-spacing:-.01em}
+.sub{color:var(--muted);margin:0 0 24px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin:14px 0}
+h2{font-size:17px;margin:0 0 6px;display:flex;align-items:center;gap:10px}
+h2 .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--accBg);color:var(--acc);font-size:13px;flex:none}
+p{margin:6px 0}
+.note{color:var(--muted);font-size:13.5px}
+.hero{border-color:var(--acc);background:linear-gradient(180deg,var(--accBg),var(--panel) 70%)}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding:4px 0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:1px 5px;border-radius:4px}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--acc);font-size:13.5px}
+pre{background:var(--code);border-radius:8px;padding:10px 12px;overflow-x:auto;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}
+/* the flow */
+.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1.15fr;gap:8px;align-items:center;margin:10px 0 4px}
+.lane{display:flex;flex-direction:column;gap:8px}
+.box{border:1.5px solid var(--line);border-radius:10px;padding:7px 10px;font-size:13px;line-height:1.45;background:var(--panel)}
+.box b{display:block;font-size:13.5px}
+.box.st{border-color:var(--st);background:var(--stBg)}
+.box.ae{border-color:var(--ae);background:var(--aeBg)}
+.box.tg{border-color:var(--acc);background:var(--accBg)}
+.arrow{color:var(--muted);font-size:20px;text-align:center}
+.tag{display:inline-block;font-size:11.5px;font-weight:700;border-radius:5px;padding:0 6px;margin-right:4px;color:#fff}
+.tag.st{background:var(--st)} .tag.ae{background:var(--ae)} .tag.tg{background:var(--acc)}
+.bar{display:inline-block;height:8px;border-radius:4px;background:var(--st);vertical-align:middle}
+.bar.a{background:var(--ae)}
+@media (max-width:640px){.flow{grid-template-columns:1fr}.arrow{transform:rotate(90deg)}}
+</style>
+</head>
+<body>
+<main>
+<h1>GreenPath 训练公式</h1>
+<p class="sub">用街景（第一人称视角）的感受去监督一个只看航拍图的模型。和 <code>data-labeler</code>、<code>data-processor</code>、<code>model-training</code> 的代码一致。</p>
+
+<section class="hero">
+  <h2>核心思路：跨视角的知识迁移</h2>
+  <div class="flow">
+    <div class="lane">
+      <div class="box st"><b><span class="tag st">第一人称</span>街景照片</b>Mapillary，每个格子最多 4 张，尽量朝向格子中心、来自不同方向</div>
+      <div class="box ae"><b><span class="tag ae">俯视</span>航拍图</b>NAIP，每个格子一张 256×256</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="lane">
+      <div class="box st"><b>Gemini 打分</b>16 个维度，1–5 分</div>
+      <div class="box ae"><b>Gemini 打分</b>0–5 分（0 = 从上面看不出）</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="lane">
+      <div class="box tg"><b><span class="tag tg">训练目标</span>15 个维度，0–1</b>街景对齐到航拍的尺度，再按维度加权融合</div>
+      <div class="box"><b>模型：只看航拍图</b>DINOv2-S + 线性层 → 15 分<br><span class="note">部署时任何有航拍的格子都能打分，不需要街景</span></div>
+    </div>
+  </div>
+  $$\underbrace{f_\theta(\mathbf x_i)}_{\text{看航拍}}\;\approx\;\mathbf y_i=\boldsymbol\alpha\odot\underbrace{\hat{\mathbf s}_i}_{\text{街景的感受}}+(\mathbf 1-\boldsymbol\alpha)\odot\underbrace{\mathbf a_i}_{\text{航拍的判断}}$$
+  <p class="note">Gemini 是「老师」，同时看两个视角给出标签；模型是「学生」，只看航拍，却要学会预测骑车人站在街上的感受。\(\alpha_k\) 决定每个维度有多少来自第一人称视角。</p>
+</section>
+
+<section>
+  <h2>符号</h2>
+  <table>
+    <tr><th>符号</th><th>含义</th></tr>
+    <tr><td>\(i\)</td><td>一个格子（H3 第 10 级，约 130 米宽）</td></tr>
+    <tr><td>\(k\)</td><td>一个维度，共 15 个（Gemini 其实打 16 个，<code>hilly_terrain</code> 坡度从航拍看不出，不用）</td></tr>
+    <tr><td>\(\mathbf x_i\)</td><td>格子 \(i\) 的航拍图（256×256，进模型前缩到 224×224）</td></tr>
+    <tr><td>\(\mathcal S_i\)</td><td>格子 \(i\) 里能用的街景照片（Gemini 判为不可用的不算）</td></tr>
+    <tr><td>\(g_k(\cdot)\)</td><td>Gemini 对一张图在维度 \(k\) 上的打分</td></tr>
+    <tr><td>\(\alpha_k\)</td><td>融合时街景的权重（其余给航拍）</td></tr>
+    <tr><td>\(f_\theta\)</td><td>要训练的模型；\(\theta\) 是可训练的参数</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2><span class="n">1</span>老师打分：两个视角</h2>
+  $$\text{街景：}\;g_k(s)\in\{1,\dots,5\},\qquad \text{航拍：}\;g_k(\mathbf x_i)\in\{0,1,\dots,5\}\;\;(0=\text{从上面看不出})$$
+  <p>同一套维度，分别对第一人称照片和俯视图打分。Gemini 判为不可用的照片不参与计算；数据处理阶段还会按规则和人工标注剔除整个格子，比如街景拍在室内或隧道里、航拍图损坏。</p>
+</section>
+
+<section>
+  <h2><span class="n">2</span>按格子汇总</h2>
+  $$\bar s_{ik}=\frac{1}{|\mathcal S_i|}\sum_{s\in\mathcal S_i} g_k(s)\quad\text{仅当 } |\mathcal S_i|\ge 2,\qquad
+    a_{ik}=\begin{cases} g_k(\mathbf x_i) & g_k(\mathbf x_i)\ge 1\\ \text{缺失} & g_k(\mathbf x_i)=0\end{cases}$$
+  <p>一个格子的街景分 = 几张照片（最多 4 张、不同方向）的平均；少于 2 张能用的照片就没有街景分。航拍说「看不出」的维度当作缺失，不当作 0。</p>
+</section>
+
+<section>
+  <h2><span class="n">3</span>把街景对齐到航拍的尺度（分位数映射）</h2>
+  $$\hat s_{ik}=Q_{A,k}\big(F_{S,k}(\bar s_{ik})\big)$$
+  <p>\(F_{S,k}\)：街景分数的经验分布（取中间名次，算出百分位）；\(Q_{A,k}\)：航拍分数在同一百分位上的值。两者都只用 Train + Val 里两种分数都有的格子来拟合，Test 不参与。</p>
+  <p class="note">两个视角的打分习惯不同（比如街景普遍打得更高），直接相加会偏。对齐之后，「街景里排前 20% 的树荫」就等于「航拍里排前 20% 的树荫」。</p>
+</section>
+
+<section>
+  <h2><span class="n">4</span>融合成训练目标</h2>
+  $$y_{ik}=\frac{1}{4}\Big(\tilde y_{ik}-1\Big),\qquad
+    \tilde y_{ik}=\begin{cases}
+      \alpha_k\,\hat s_{ik}+(1-\alpha_k)\,a_{ik} & \text{两种都有}\\
+      \hat s_{ik} & \text{只有街景}\\
+      a_{ik} & \text{只有航拍}\\
+      \text{缺失（不计损失）} & \text{都没有}
+    \end{cases}$$
+  <p><code>visual_clutter</code>（杂乱程度）只能在街上看出来，直接用街景分 \(\bar s_{ik}\)，即 \(\alpha=1\)。\(\alpha_k\) 来自对 1000 个格子的盲评：</p>
+  <table>
+    <tr><th>维度</th><th>\(\alpha_k\)（街景）</th><th></th></tr>
+    <tr><td>visual_clutter</td><td>1.0</td><td><span class="bar" style="width:100px"></span></td></tr>
+    <tr><td>architectural_character</td><td>0.7</td><td><span class="bar" style="width:70px"></span><span class="bar a" style="width:30px"></span></td></tr>
+    <tr><td>historic_character · commercial_district · scenic_appeal</td><td>0.6</td><td><span class="bar" style="width:60px"></span><span class="bar a" style="width:40px"></span></td></tr>
+    <tr><td>industrial_area</td><td>0.5</td><td><span class="bar" style="width:50px"></span><span class="bar a" style="width:50px"></span></td></tr>
+    <tr><td>forest_environment</td><td>0.4</td><td><span class="bar" style="width:40px"></span><span class="bar a" style="width:60px"></span></td></tr>
+    <tr><td>grassland · open_landscape · road_width</td><td>0.3</td><td><span class="bar" style="width:30px"></span><span class="bar a" style="width:70px"></span></td></tr>
+    <tr><td>street_enclosure · farmland_pastoral</td><td>0.2</td><td><span class="bar" style="width:20px"></span><span class="bar a" style="width:80px"></span></td></tr>
+    <tr><td>tree_canopy · urban_density</td><td>0.1</td><td><span class="bar" style="width:10px"></span><span class="bar a" style="width:90px"></span></td></tr>
+    <tr><td>water_access</td><td>0.0</td><td><span class="bar a" style="width:100px"></span></td></tr>
+  </table>
+  <p class="note">粉色 = 街景（第一人称）的份额，绿色 = 航拍的份额。规律：问「好不好看、什么感觉」的维度更信第一人称（建筑风格 0.7）；问「有多少」的维度更信俯视（树冠 0.1、水 0）。</p>
+</section>
+
+<section>
+  <h2><span class="n">5</span>学生模型：只看航拍</h2>
+  $$f_\theta(\mathbf x)=\sigma\big(W\,h_\phi(\mathbf x)+\mathbf b\big)\in(0,1)^{15},\qquad h_\phi(\mathbf x)\in\mathbb R^{384},\quad W\in\mathbb R^{15\times 384}$$
+  <p>\(h_\phi\) 是预训练的 DINOv2-S（12 个 Transformer 块）。只训练最后 2 个块、最后的 norm 和线性层：\(\theta=\{\phi_{11},\phi_{12},\phi_{\text{norm}},W,\mathbf b\}\)，其余 10 块冻结，保留预训练学到的通用视觉特征。</p>
+</section>
+
+<section>
+  <h2><span class="n">6</span>损失：带掩码的 Huber</h2>
+  $$\mathcal L(\theta)=\frac{1}{|\Omega|}\sum_{(i,k)\in\Omega}\ell_\beta\big(f_\theta(\mathbf x_i)_k-y_{ik}\big),\qquad
+    \Omega=\{(i,k):\,y_{ik}\text{ 不缺失}\}$$
+  $$\ell_\beta(r)=\begin{cases}\dfrac{r^2}{2\beta} & |r|<\beta\\[4pt] |r|-\dfrac{\beta}{2} & |r|\ge\beta\end{cases},\qquad \beta=0.1$$
+  <p>小误差按平方算、大误差按线性算：标签来自 Gemini，偶尔会离谱，Huber 不会被这些点带偏。缺失的维度不计损失，所以只有航拍或只有街景的格子也能用上。</p>
+</section>
+
+<section>
+  <h2><span class="n">7</span>优化</h2>
+  $$\theta\leftarrow\operatorname{AdamW}\big(\nabla_\theta\mathcal L\big),\qquad \eta_{\text{head}}=3\times10^{-4},\;\;\eta_{\text{encoder}}=1\times10^{-5},\;\;\lambda=10^{-4},\;\;\|\nabla\|\le 1$$
+  <p>线性层大步学，解冻的编码器小步微调（学习率小 30 倍），避免破坏预训练特征。每批 16 张，最多 25 轮；验证集 MAE 连续 5 轮没有进步就提前停止。</p>
+  $$\theta^*=\arg\min_{\text{epoch}}\;\operatorname{MAE}_{\text{val}}(\theta)$$
+</section>
+
+<section>
+  <h2><span class="n">8</span>划分和评估</h2>
+  <p><b>Test</b>：4 个地点整片留出（3 公里内的相邻区域也一起留出），模型完全没见过。<b>Val</b>：其余地点按 H3 第 8 级的小块（约 0.7 平方公里）随机抽 15%：相邻格子几乎一样（同一条街、同一排树），按块划分才不会「偷看答案」。</p>
+  $$\operatorname{MAE}_k=\frac{1}{|\Omega_k|}\sum_{i\in\Omega_k}\big|f_{\theta^*}(\mathbf x_i)_k-y_{ik}\big|,\qquad
+    \operatorname{acc}_\tau=\frac{1}{|\Omega|}\sum_{(i,k)\in\Omega}\mathbf 1\big[\,|f_{\theta^*}(\mathbf x_i)_k-y_{ik}|\le\tau\,\big],\;\;\tau\in\{0.05,0.10,0.20\}$$
+  <p>最终模型（<code>dinov2_s-linear-seed42-ebcc811f</code>，训练集 <code>full_v2</code>）：<b>Val MAE 0.0550，Test MAE 0.0699</b>。</p>
+</section>
+
+<section>
+  <h2><span class="n">9</span>接到路线算法</h2>
+  $$X_{i,:}=f_{\theta^*}(\mathbf x_i)\qquad\text{对区域里每个格子，包括没有街景的}$$
+  <p>这就是路线公式里的分数矩阵 \(X\)（见 <code>docs/routing-formula.html</code>）。因为学生只需要航拍，覆盖范围从「有街景照片的格子」扩展到「所有有航拍的格子」。</p>
+  <p class="note">如果以后要做「用户上传照片表达偏好」，可以用同一批标签 \(y\) 再训练一个看街景照片的学生 \(f_\psi(s)\)：照片 → 15 维，和路线分数在同一套尺度上。</p>
+</section>
+
+<section>
+  <h2>LaTeX 源码</h2>
+  <p class="note">可以直接粘到 Overleaf、Notion 或 Google Docs 的公式里。</p>
+  <details open><summary>核心：跨视角监督</summary>
+<pre>\underbrace{f_\theta(\mathbf x_i)}_{\text{aerial}}\;\approx\;\mathbf y_i=\boldsymbol\alpha\odot\underbrace{\hat{\mathbf s}_i}_{\text{street view}}+(\mathbf 1-\boldsymbol\alpha)\odot\underbrace{\mathbf a_i}_{\text{aerial}}</pre></details>
+  <details><summary>汇总、对齐、融合（第 2–4 步）</summary>
+<pre>\bar s_{ik}=\frac{1}{|\mathcal S_i|}\sum_{s\in\mathcal S_i} g_k(s),\quad |\mathcal S_i|\ge 2
+
+\hat s_{ik}=Q_{A,k}\big(F_{S,k}(\bar s_{ik})\big)
+
+y_{ik}=\tfrac14\big(\alpha_k\hat s_{ik}+(1-\alpha_k)\,a_{ik}-1\big)</pre></details>
+  <details><summary>模型和损失（第 5–6 步）</summary>
+<pre>f_\theta(\mathbf x)=\sigma\big(W\,h_\phi(\mathbf x)+\mathbf b\big),\quad h_\phi(\mathbf x)\in\mathbb R^{384},\; W\in\mathbb R^{15\times 384}
+
+\mathcal L(\theta)=\frac{1}{|\Omega|}\sum_{(i,k)\in\Omega}\ell_\beta\big(f_\theta(\mathbf x_i)_k-y_{ik}\big),\quad
+\ell_\beta(r)=\begin{cases}\frac{r^2}{2\beta} &amp; |r|&lt;\beta\\ |r|-\frac{\beta}{2} &amp; |r|\ge\beta\end{cases},\;\beta=0.1</pre></details>
+</section>
+</main>
+<script>
+addEventListener('DOMContentLoaded', () => renderMathInElement(document.body, {
+  delimiters: [{left: '$$', right: '$$', display: true}, {left: '\\(', right: '\\)', display: false}],
+  ignoredTags: ['pre', 'code', 'script', 'style'],
+}));
+</script>
+</body>
+</html>

@@ -1,19 +1,31 @@
 # Deployment
 
+Two ways to run GreenPath, from the same deployment container (`sh docker-shell.sh`):
+[Cloud Run](#cloud-run), one service at a time, or [Kubernetes on GKE](#kubernetes-on-gke), the whole app in one cluster.
+
+## Cloud Run
+
 One tool for the three Cloud Run services we deploy: `model` (model-service), `api` (api-service), `frontend`.
 RAG is deployed separately (`src/rag-service/deploy`). Settings for each service are in the `SERVICES` table in `cli.py`.
 
-| service | who can call it | instances | requests per instance | CPU / memory |
-|---|---|---|---|---|
-| model | api-service only | 0-100 | 1 | 4 / 4 GiB |
-| api | frontend only | 0-1 | 20 | 2 / 2 GiB |
-| frontend | everyone | 0-3 | 20 | 1 / 512 MiB |
+| service | region | who can call it | instances | requests per instance | CPU / memory |
+|---|---|---|---|---|---|
+| model | us-east4 | api-service only | 0-6, one L4 GPU each | 8 | 8 / 32 GiB |
+| api | us-central1 | frontend only | 0-1 | 20 | 2 / 8 GiB |
+| frontend | us-central1 | everyone | 0-3 | 20 | 1 / 512 MiB |
 
-The API sends at most `--model-concurrency` (default 100) model calls at once, so model-service needs at least that many instances. `--deploy --service api` refuses to deploy if it does not fit, so deploy the model first.
+The API sends at most `--model-concurrency` model calls at once (default: what model-service takes, 6 instances x 8 = 48). `--deploy --service api` refuses to deploy if the live model-service cannot take that many, so deploy the model first.
+The model image is `:gpu` by default; `--tag latest` deploys the old CPU image.
+
+Routing baselines are versioned by `src/api-service/data/baselines/manifest.json`.
+The deployment CLI compares its `model_run_id` and `training_id` with Model Service `/health`
+before deploying the API, after deploying the model, and during `--test` validation.
+A missing/invalid manifest, unavailable health endpoint, or version mismatch fails the command;
+a model mismatch after rollout means that rollout is not considered valid. No per-request check is added.
 
 ```sh
 # Mac: push the image of the service you changed
-cd src/model-service && sh docker-build-push.sh        # or src/api-service, src/frontend
+cd src/model-service && sh docker-build-push.sh        # builds in Cloud Build; or src/api-service, src/frontend
 # Mac: open the tool
 cd src/deployment && sh docker-shell.sh
 # in the container
@@ -24,4 +36,66 @@ python cli.py --deploy --service api && python cli.py --test --service api --ful
 python cli.py --deploy --service frontend && python cli.py --test --service frontend
 ```
 
-First time only: enable the Cloud Run Admin API, create the service accounts `greenpath-model-service` (Storage Object Viewer on the bucket), `greenpath-api-service` (Vertex AI User, Storage Object Viewer) and `greenpath-frontend`, and check that the Cloud Run CPU quota in us-central1 is at least 400 vCPU (100 model instances x 4).
+First time only: enable the Cloud Run Admin API and the Cloud Build API, create the service accounts `greenpath-model-service` (Storage Object Viewer on the bucket), `greenpath-api-service` (Vertex AI User, Storage Object Viewer) and `greenpath-frontend`, and get the Cloud Run quota of 6 NVIDIA L4 GPUs without zonal redundancy in us-east4.
+
+### GPU warm-up for live demos
+
+Live scores use the GPUs that happen to be up (usually one: a new one needs about 40 s). In the app, Settings → Scores Live →
+GPUs → Warm up 6 (password `GPU_WARM_PASSWORD` from `.env`, passed to the API by `--deploy --service api`) sets the Model
+Service's service-level minimum to 6 (no new revision). It goes back to 0 after 5 minutes without a route request, or 2 hours
+at most; Cloud Run then stops the idle GPUs within a few minutes. See `api-service/api/gpu_warm.py`.
+
+First time only, from the Mac (`P` = `GOOGLE_CLOUD_PROJECT`): let the API change the Model Service's minimum, and call the
+check every minute (Cloud Scheduler, through the public frontend; the check can only turn GPUs off):
+
+```sh
+gcloud run services add-iam-policy-binding greenpath-model-service --project $P --region us-east4 --member serviceAccount:greenpath-api-service@$P.iam.gserviceaccount.com --role roles/run.developer
+gcloud iam service-accounts add-iam-policy-binding greenpath-model-service@$P.iam.gserviceaccount.com --project $P --member serviceAccount:greenpath-api-service@$P.iam.gserviceaccount.com --role roles/iam.serviceAccountUser
+gcloud services enable cloudscheduler.googleapis.com --project $P
+gcloud scheduler jobs create http greenpath-gpu-tick --project $P --location us-central1 --schedule "* * * * *" --uri https://<frontend URL>/api/gpu/tick --http-method POST --headers Content-Type=application/json --message-body '{}'
+```
+
+To turn them off by hand: `gcloud run services update greenpath-model-service --region us-east4 --min 0`. A minimum set by
+hand to anything above 0 is set back to 0 by the next check.
+
+## Kubernetes on GKE
+
+The same images on a GKE cluster, built the way the Kubernetes tutorial builds it: Pulumi for the cloud pieces,
+plain YAML for the workloads. The model runs on CPUs for now (GKE has no L4 quota yet).
+
+| In the cluster (namespace `greenpath`) | Copies | Where | What it is |
+|---|---|---|---|
+| `frontend` | 2 | web pool | The page (Next.js); forwards `/api/*` to the API. The only thing reached from outside, through the Gateway |
+| `api-service` | 2 | web pool | Reads the ride with Gemini, plans the routes, sends at most 4 batches at once to the model |
+| `model-service` | 4 | model pool, one per node | Scores the cells, 3 CPUs each |
+| `rag-service` | 1 | web pool | Answers questions with Gemini and Chroma |
+| `vector-db` | 1 | web pool | Chroma; restores the knowledge from Cloud Storage when it starts, as on Cloud Run |
+
+Run everything in the deployment container. First time only: push the model image with
+`src/model-service/docker-build-push.sh` (the cluster uses its `:gpu` image).
+
+```sh
+# The static IP for the Gateway (once)
+cd /app/src/deployment/deploy_base && pulumi stack select dev --create && pulumi up --stack dev -y
+# Build and push frontend, api, rag and chroma (tagged by a hash of their files); pin the model image
+cd /app/src/deployment/deploy_images && pulumi stack select dev --create && pulumi up --stack dev -y
+# The network, the cluster and its two node pools (3 x e2-standard-2, 4 x e2-standard-4), about 10 minutes
+cd /app/src/deployment/deploy_k8s && pulumi stack select dev --create && pulumi up --stack dev -y
+# Apply k8s/gke with your project's settings and the pinned images, wait, and print the app's address
+cd /app/src/deployment && ./scripts/deploy-k8s.sh
+```
+
+Watch it with `kubectl -n greenpath get pods -o wide`. A whole area takes about 2 minutes to score (4 pods x 3 CPUs).
+
+| File | What it does |
+|---|---|
+| `deploy_base/__main__.py` | The Gateway's static IP (the image registry already exists) |
+| `deploy_images/__main__.py` | Builds and pushes the images, tagged by a hash of their files; pins the model's `:gpu` image |
+| `deploy_k8s/` | The network, Cloud NAT, the cluster, its web and model node pools, and Workload Identity |
+| `k8s/base/` | The five workloads, the same on every cluster |
+| `k8s/gke/gateway.yaml` | The Gateway: one public address, everything to the frontend, a 15-minute timeout |
+| `scripts/deploy-k8s.sh` | Pins the images and your settings in an overlay (`.local/`), then applies `k8s/gke` |
+| `scripts/destroy-k8s.sh` | Takes the cluster down in the right order |
+
+The cluster bills by the hour, unlike Cloud Run: take it down when you are done (about 15 minutes):
+`cd /app/src/deployment && ./scripts/destroy-k8s.sh`. First time only: enable the Kubernetes Engine API.

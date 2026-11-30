@@ -2,7 +2,6 @@ import { readNdjson } from '@/lib/ndjson.mjs';
 
 // Browser requests stay on the frontend origin; Next.js authenticates to the private API.
 const BASE_API_URL = '/api';
-const REGION = 'city_ma_boston_big';
 
 async function request(path, body) {
     const response = await fetch(BASE_API_URL + path, body === undefined ? undefined : {
@@ -36,6 +35,30 @@ const DataService = {
         if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'The assistant could not answer. Please try again.');
         return result;
     },
+    // Ask the ride advisor about the chosen route. onEvent gets each `step`; resolves with the `answer` event and
+    // rejects on an `error` event or a stream that ends without an answer.
+    AgentChat: async (body, onEvent, signal) => {
+        const response = await post('/advisor/chat', body, signal);
+        let answer = null;
+        for await (const event of readNdjson(response.body)) {
+            if (event.type === 'error') throw new Error(event.detail);
+            if (event.type === 'answer') answer = event;
+            else onEvent(event);
+        }
+        if (!answer) throw new Error('No answer came back. Please try again.');
+        return answer;
+    },
+    // Places matching what has been typed, inside the region
+    Geocode: async (q, regionId, signal) => (await (await post('/geocode', { q, region_id: regionId }, signal)).json()).places,
+    // Score the places around two points before the ride is described. onEvent gets {type: 'progress', done, total}; an
+    // `error` event rejects. Planning works without it, it just has to score then.
+    Prescore: async (body, onEvent, signal) => {
+        const response = await post('/route/prescore', body, signal);
+        for await (const event of readNdjson(response.body)) {
+            if (event.type === 'error') throw new Error(event.detail);
+            onEvent(event);
+        }
+    },
     // Route calculation stays in the backend; the map only displays returned results.
     Route: (body) => request('/route', body),
     // The shortest route and the cells that will be predicted, instantly (no text needed)
@@ -49,8 +72,12 @@ const DataService = {
             onEvent(event);
         }
     },
-    Region: () => request(`/regions/${REGION}`),
-    Score: (text) => request('/score', { text, region_id: REGION }),
+    // The areas we cover: [{region_id, name, bbox: [west, south, east, north], timezone}]
+    Regions: async () => (await request('/regions')).regions,
+    // Warm GPUs for live scores: {configured, on, gpus, starting, off_in_s, ...}; warming and turning off need the password
+    GpuStatus: () => request('/gpu'),
+    GpuWarm: async (password) => (await post('/gpu/warm', { password })).json(),
+    GpuOff: async (password) => (await post('/gpu/off', { password })).json(),
 };
 
 export default DataService;

@@ -1,0 +1,11 @@
+{
+  "region": "city_ma_boston_big",
+  "name": "Boston, Massachusetts",
+  "timezone": "America/New_York",
+  "bbox": [
+    -71.122398,
+    42.330881,
+    -71.052189,
+    42.381498
+  ]
+}

@@ -1,22 +1,31 @@
 """Road graph for route planning: loading, nearest-node lookup, shortest paths and the detour ellipse.
 
-The graph is built offline by src/routing-graph/build_graph.py and shipped as two Parquet files per region.
-It is undirected; every edge knows which H3 cells (resolution 10) it passes through.
+The graph is built offline by src/region-builder (with src/routing-graph) and read from the region's graph/ folder.
+It is undirected; every edge knows which H3 cells (resolution 10) it passes through. Street attributes (speed limit,
+lighting, traffic lights, one-way, turn restrictions) are only reported about a route (conditions()), not used to find it.
+
+Memory: per-edge lists (shape points, H3 cells) are kept as two numpy arrays each (Ragged) and every attribute as one
+array, read straight from Parquet, so an edge costs tens of bytes instead of several Python objects (Boston's inner
+region: about 160 MB instead of 600 MB).
 """
 import math
-import os
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
-import pyarrow.parquet as pq
+import pyarrow as pa
+import pyarrow.compute as pc
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
-GRAPH_ROOT = Path(os.getenv("ROUTE_GRAPH_DIR", Path(__file__).resolve().parents[1] / "data" / "graphs"))
+from api import regions
+
+
+SAME_JUNCTION_M = 40     # signal nodes closer than this along a route belong to one junction
+UNPAVED = {"unpaved", "gravel", "fine_gravel", "dirt", "earth", "ground", "grass", "sand", "mud", "pebblestone", "woodchips",
+           "compacted"}
 
 
 class UnknownGraphError(ValueError):
@@ -32,6 +41,55 @@ def metres_per_degree(lat: float) -> tuple[float, float]:
     return 111320.0 * math.cos(math.radians(lat)), 110540.0
 
 
+class Ragged:
+    """Rows of different lengths in two arrays, without a Python object per row: row k is values[ptr[k]:ptr[k + 1]]."""
+
+    def __init__(self, values: np.ndarray, ptr: np.ndarray):
+        self.values, self.ptr = values, ptr
+
+    @classmethod
+    def from_lists(cls, rows, dtype) -> "Ragged":
+        lengths = [len(row) for row in rows]
+        values = np.fromiter((x for row in rows for x in row), dtype=dtype, count=sum(lengths))
+        return cls(values, np.concatenate([[0], np.cumsum(lengths)]).astype(np.int64))
+
+    def __len__(self):
+        return len(self.ptr) - 1
+
+    def __getitem__(self, k):
+        return self.values[self.ptr[k]:self.ptr[k + 1]]
+
+    def __setitem__(self, k, row):
+        """Replace row k by a row of the same length."""
+        if len(row) != self.ptr[k + 1] - self.ptr[k]:
+            raise ValueError("a row can only be replaced by one of the same length")
+        self.values[self.ptr[k]:self.ptr[k + 1]] = row
+
+
+def _column(values):
+    """One attribute column as arrays: numbers as numpy (NaN = unknown); text as (codes, values), code -1 = unknown."""
+    if isinstance(values, (tuple, np.ndarray)):          # already in this form
+        return values
+    a = values if isinstance(values, (pa.Array, pa.ChunkedArray)) else pa.array(list(values))
+    if isinstance(a, pa.ChunkedArray):
+        a = a.combine_chunks()
+    if pa.types.is_string(a.type) or pa.types.is_large_string(a.type):
+        encoded = pc.dictionary_encode(a)
+        codes = pc.fill_null(encoded.indices, -1).to_numpy().astype(np.int32)
+        return codes, np.array(encoded.dictionary.to_pylist() + [None], dtype=object)    # code -1 takes the last: None
+    if pa.types.is_integer(a.type) and a.null_count == 0:
+        return a.to_numpy()
+    return pc.cast(a, pa.float64()).to_numpy(zero_copy_only=False)
+
+
+def _pick(column, edges) -> list:
+    """A column's values for these edges, None where unknown."""
+    if isinstance(column, tuple):
+        codes, values = column
+        return values[codes[edges]].tolist()
+    return [None if x != x else x for x in column[edges].tolist()]        # x != x: NaN
+
+
 @dataclass
 class Graph:
     lon: np.ndarray        # node coordinates
@@ -39,16 +97,25 @@ class Graph:
     u: np.ndarray          # edge endpoints (node numbers)
     v: np.ndarray
     length: np.ndarray     # edge length in metres
-    cells: list            # per edge: H3 cells it passes through, in travel order
-    coords: list           # per edge: flat [lon, lat, lon, lat, ...] from u to v
+    cells: list | Ragged   # per edge: H3 cells it passes through, in travel order (as Ragged: indexes into cell_list)
+    coords: list | Ragged  # per edge: flat [lon, lat, lon, lat, ...] from u to v
+    attributes: dict | None = None    # per edge columns (way_id, maxspeed_mph, lit, surface, bike, oneway); None in old files
+    signal: np.ndarray | None = None  # per node: traffic lights there
+    restrictions: tuple = ()          # (from_way, via node, to_way, "no" | "only")
+    cell_list: list | None = None     # the H3 cells that Ragged cells refer to (made here when cells are lists)
 
     def __post_init__(self):
+        if not isinstance(self.cells, Ragged):      # lists of H3 cells, as in the small graphs that tests make by hand
+            self.cell_list = sorted({c for cs in self.cells for c in cs})
+            index = {c: i for i, c in enumerate(self.cell_list)}
+            self.cells = Ragged.from_lists([[index[c] for c in cs] for cs in self.cells], np.int64)
+        if not isinstance(self.coords, Ragged):
+            self.coords = Ragged.from_lists(self.coords, float)
+        if self.attributes is not None:
+            self.attributes = {name: _column(column) for name, column in self.attributes.items()}
         self.n, self.m = len(self.lon), len(self.u)
-        self.cell_list = sorted({c for cs in self.cells for c in cs})
-        index = {c: i for i, c in enumerate(self.cell_list)}
         # All (edge, cell) pairs stored edge by edge; ptr[k]:ptr[k+1] is the slice of edge k.
-        self.flat = np.array([index[c] for cs in self.cells for c in cs], dtype=np.int64)
-        self.ptr = np.concatenate([[0], np.cumsum([len(cs) for cs in self.cells])]).astype(np.int64)
+        self.flat, self.ptr = self.cells.values, self.cells.ptr
         self.kx, self.ky = metres_per_degree(float(np.mean(self.lat)))
         self.tree = cKDTree(np.c_[self.lon * self.kx, self.lat * self.ky])
 
@@ -74,16 +141,80 @@ class Graph:
             out.extend(points if not out else points[1:])
         return [[float(x), float(y)] for x, y in out]
 
+    def conditions(self, nodes: list[int], edges: list[int]) -> dict | None:
+        """What OpenStreetMap says about the streets of a route given as nodes and edge numbers. Shares are of the length.
+        A missing tag counts as unknown, never as "no"."""
+        if self.attributes is None or not edges:
+            return None
+        a, length = self.attributes, self.length[edges]
+        total = float(length.sum()) or 1.0
+        share = lambda mask: round(float(length[np.array(mask, bool)].sum()) / total, 3)
+        pick = lambda name: _pick(a[name], edges)
+        speed, lit, surface, bike, way = (pick(n) for n in ("maxspeed_mph", "lit", "surface", "bike", "way_id"))
+        known = [s for s in speed if s is not None]
+        # a bike going against a one-way street: u -> v is the way's own direction
+        against = [d == (-1 if self.u[k] == node else 1) for node, k, d in zip(nodes, edges, pick("oneway"))]
+        lights, along, last = 0, 0.0, -1e9
+        for node, step in zip(nodes, [0.0, *length]):
+            along += float(step)
+            if self.signal is not None and self.signal[node]:
+                if along - last > SAME_JUNCTION_M:        # several signal nodes at one junction count once
+                    lights += 1
+                last = along
+        banned = {(f, v, t) for f, v, t, kind in self.restrictions if kind == "no" and f != t}
+        only = {}
+        for f, v, t, kind in self.restrictions:
+            if kind == "only":
+                only.setdefault((f, v), set()).add(t)
+        turns = sum((first, node, then) in banned or then not in only.get((first, node), {then})
+                    for first, then, node in zip(way, way[1:], nodes[1:]))
+        return {
+            "speed_limit_mapped": share([s is not None for s in speed]),
+            "speed_limit_max_mph": max(known) if known else None,
+            "over_25mph": share([s is not None and s > 25 for s in speed]),
+            "lit": share([x == 1 for x in lit]),
+            "unlit": share([x == 0 for x in lit]),
+            "bike_path": share([b == "path" for b in bike]),
+            "bike_lane": share([b == "lane" for b in bike]),
+            "shared_lane": share([b == "shared" for b in bike]),
+            "unpaved": share([s in UNPAVED for s in surface]),
+            "surface_mapped": share([s is not None for s in surface]),
+            "traffic_lights": lights,
+            "against_one_way_m": round(float(length[np.array(against, bool)].sum())),
+            "restricted_turns": int(turns),
+        }
 
-def _read(path: Path) -> dict:
-    return pq.read_table(path).to_pydict()
+
+ATTRIBUTES = ("way_id", "maxspeed_mph", "lit", "surface", "bike", "oneway")
 
 
-def from_dir(folder: Path) -> Graph:
-    nodes, edges = _read(folder / "nodes.parquet"), _read(folder / "edges.parquet")
-    return Graph(np.array(nodes["lon"], float), np.array(nodes["lat"], float),
-                 np.array(edges["u"], np.int64), np.array(edges["v"], np.int64), np.array(edges["length_m"], float),
-                 [list(c) for c in edges["cells"]], [list(c) for c in edges["coords"]])
+def _list_column(column) -> tuple[pa.Array, np.ndarray]:
+    """A list column as its values one after the other, and where each row starts."""
+    column = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
+    lengths = pc.fill_null(pc.list_value_length(column), 0).to_numpy()
+    return column.flatten(), np.concatenate([[0], np.cumsum(lengths)]).astype(np.int64)
+
+
+def from_tables(nodes, edges, rules=None) -> Graph:
+    """A graph from the region's graph/ tables (pyarrow Tables, or dicts of columns), read straight into arrays."""
+    nodes, edges = (t if isinstance(t, pa.Table) else pa.table(t) for t in (nodes, edges))
+    if rules is not None and not isinstance(rules, pa.Table):
+        rules = pa.table(rules)
+    points, point_ptr = _list_column(edges["coords"])
+    names, cell_ptr = _list_column(edges["cells"])
+    encoded = pc.dictionary_encode(names)
+    found = encoded.dictionary.to_pylist()
+    order = sorted(range(len(found)), key=found.__getitem__)          # cell_list is sorted, like Graph makes it
+    rank = np.empty(len(found), np.int64)
+    rank[order] = np.arange(len(found))
+    return Graph(
+        nodes["lon"].to_numpy().astype(float), nodes["lat"].to_numpy().astype(float),
+        edges["u"].to_numpy().astype(np.int64), edges["v"].to_numpy().astype(np.int64), edges["length_m"].to_numpy().astype(float),
+        Ragged(rank[encoded.indices.to_numpy()], cell_ptr), Ragged(points.to_numpy().astype(float), point_ptr),
+        attributes={name: _column(edges[name]) for name in ATTRIBUTES} if all(n in edges.column_names for n in ATTRIBUTES) else None,
+        signal=nodes["signal"].to_numpy().astype(bool) if "signal" in nodes.column_names else None,
+        restrictions=tuple(zip(*(rules[c].to_pylist() for c in ("from_way", "via", "to_way", "kind")))) if rules is not None and rules.num_rows else (),
+        cell_list=[found[i] for i in order])
 
 
 _lock = threading.Lock()
@@ -91,15 +222,20 @@ _lock = threading.Lock()
 
 @lru_cache(maxsize=4)
 def _load(region_id: str) -> Graph:
-    return from_dir(GRAPH_ROOT / region_id)
+    read = lambda name, columns: regions.arrow(region_id, f"graph/{name}.parquet", columns)
+    graph = from_tables(read("nodes", ["lon", "lat", "signal"]),
+                        read("edges", ["u", "v", "length_m", "cells", "coords", *ATTRIBUTES]),
+                        read("restrictions", ["from_way", "via", "to_way", "kind"]))
+    pa.default_memory_pool().release_unused()       # pyarrow keeps freed memory otherwise (150 MB for a large region)
+    return graph
 
 
 def load(region_id: str) -> Graph:
-    folder = GRAPH_ROOT / region_id
-    if "/" in region_id or "\\" in region_id or region_id.startswith(".") or not (folder / "edges.parquet").is_file():
-        raise UnknownGraphError(f"No road graph for region: {region_id}")
-    with _lock:  # concurrent first requests must not build the same graph twice
-        return _load(region_id)
+    try:
+        with _lock:  # concurrent first requests must not build the same graph twice
+            return _load(region_id)
+    except regions.UnknownRegionError as exc:
+        raise UnknownGraphError(f"No road graph for region: {region_id}") from exc
 
 
 # ---------- Shortest paths (scipy) ----------
