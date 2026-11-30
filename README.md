@@ -61,6 +61,7 @@ What is still to do, then what changed in this milestone. The full previous READ
 1. [RAG service](#1-rag-service) was reorganized
 2. [Kubernetes on GKE](#2-kubernetes-on-gke) is a new way to deploy the whole app
 3. [Cloud Run vs GKE](#3-cloud-run-vs-gke): the two deployments side by side
+4. [RAG Agent Evaluation and Prompt Optimization](#4-RAG-Agent-Evaluation-and-Prompt-Optimization) improves the quality of the Cycling Advisor's responses
 
 ## 1. RAG service
 
