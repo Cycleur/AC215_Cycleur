@@ -110,8 +110,8 @@ export default function Home() {
     // The home screen (view 'home') or the map (view 'map'). A ride described on the home screen waits in pendingAsk
     // until its start and destination are tapped, then it is planned.
     const [view, setView] = useState(entry?.view || 'home');
-    const [homeText, setHomeText] = useState('');
-    const [pendingAsk, setPendingAsk] = useState(entry?.text || '');
+    const [homeText, setHomeText] = useState(entry?.view === 'home' ? entry.text : '');
+    const [pendingAsk, setPendingAsk] = useState(entry?.view === 'map' ? entry.text : '');
 
     // The cells on the map. heat: off | scan (predicting) | settle (done, fading by itself) | hidden | shown (toggle)
     const [heat, setHeat] = useState('off');

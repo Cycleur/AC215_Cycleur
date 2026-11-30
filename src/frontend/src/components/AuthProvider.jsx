@@ -117,7 +117,7 @@ export default function AuthProvider({ children }) {
         setModal(false); setDeleting(false); setError('');
     }
     // Only authenticated application state mounts; the public hero needs no API requests.
-    return <AuthContext.Provider value={{ user, ready, busy, error, entry, deleting, removeAccount, registerHistoryFlush, consumeEntry: () => setEntry(null),
+    return <AuthContext.Provider value={{ user, ready, busy, error, entry: entry || (visitorText ? { view: 'home', text: visitorText } : null), deleting, removeAccount, registerHistoryFlush, consumeEntry: () => { setEntry(null); setVisitorText(''); },
         openAccount: () => setModal(true),
         refreshUser: async () => {
             const current = firebaseAuth().currentUser;
@@ -127,7 +127,7 @@ export default function AuthProvider({ children }) {
         logout: () => signOut(firebaseAuth()), revision }}>
         {user && !deleting ? <AccountScope key={`account:${user.uid}:${session}`} blocked={modal}>{children}</AccountScope>
             : <main key={`visitor:${session}`} className="app" data-view="home" inert={modal || undefined}>
-                <HomeScreen open value={visitorText} onChange={setVisitorText} onStart={enterGuest} onExplore={() => enterGuest()} />
+                <HomeScreen open value={visitorText} onChange={setVisitorText} onStart={enterGuest} onExplore={() => enterGuest(visitorText.trim())} />
             </main>}
         {modal && <AuthModal key={`modal:${user?.uid || 'signed-out'}:${session}`} onClose={() => setModal(false)} />}
     </AuthContext.Provider>;

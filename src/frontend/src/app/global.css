@@ -825,29 +825,31 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 
 .side-bottom .side-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-/* A quiet sign-in invitation, beneath the existing ride-first hero. */
+/* Compact entry actions sit directly on the existing landscape. */
 .home:has(.home-auth) { overflow-y: auto; align-items: safe center; }
-.home-center:has(.home-auth) { margin-top: -6vh; padding: 24px 0; }
-.home-auth { width: min(100%, 480px); padding: 18px 20px; border-radius: var(--r-lg); background: #ffffffd9; border: 1px solid #ffffff; box-shadow: var(--bevel), 0 4px 24px #20203008; text-align: center; backdrop-filter: blur(12px); transition: translate var(--spring-soft-dur) var(--spring-soft); }
-.home-auth h2 { margin: 0 0 6px; color: var(--ink); font-size: 17px; font-weight: 600; }
-.home-auth p { margin: 0 0 14px; font-size: 14px; line-height: 1.5; color: var(--ink-3); }
-.home-auth-actions { display: flex; gap: 8px; }
-.home-auth-actions button { flex: 1; padding: 11px 10px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: #fff; color: var(--ink-2); font-size: 14px; }
-.home-auth-actions .home-auth-google { background: var(--ink); color: white; border-color: var(--ink); }
-.home-auth-email { padding: 12px 4px 9px; border: 0; background: none; color: var(--ink-3); font-size: 14px; }
-.home-auth small { display: block; font-size: 13px; line-height: 1.4; color: var(--ink-3); }
+.home-center:has(.home-auth) { margin-top: 0; padding: 28px 0; }
+.home-auth { width: 100%; margin-top: 20px; text-align: center; transition: translate var(--spring-soft-dur) var(--spring-soft); }
+.home-auth-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.home-auth-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; flex: 1 1 195px; min-height: 44px; padding: 9px 12px; border: 1px solid #dcdce3; border-radius: var(--r-ctl); background: #ffffffb8; color: var(--ink); font-size: 14px; font-weight: 500; white-space: nowrap; box-shadow: 0 1px 3px #20203008; transition: background 160ms ease, box-shadow 160ms ease, transform 160ms var(--press); }
+.home-auth-actions .icon { flex: none; }
+.home-auth-actions .home-auth-google { background: #131314; color: #e3e3e3; border-color: #8e918f; }
+.home-auth-google-icon { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; border-radius: 3px; background: white; }
+.home-auth-google-icon img { display: block; }
+.home-auth-email { margin-top: 18px; padding: 6px 4px; border: 0; background: none; color: var(--ink-3); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .home-auth button:disabled { opacity: .55; cursor: wait; }
-.home-auth p[role] { margin: 12px 0 0; }
+.home-auth p[role] { margin: 10px 0 0; font-size: 13px; }
 .home-auth p.auth-error { color: #a3274c; }
+.home-auth-actions button:not(:disabled):active { transform: scale(.98); }
+@media (hover: hover) {
+    .home-auth-actions button:not(:disabled):hover { background: #fff; box-shadow: 0 3px 12px #20203010; }
+    .home-auth-actions .home-auth-google:not(:disabled):hover { background: #29292c; }
+    .home-auth-email:not(:disabled):hover { color: var(--ink); }
+}
 .home-search[data-list] ~ .home-auth { translate: 0 var(--ideas-h); }
+@media (max-width: 600px) { .home-auth-actions button { flex-basis: 100%; } }
 .side-auth-hint { margin: 0 10px 8px; max-width: 230px; color: var(--ink-3); font-size: 13px; line-height: 1.5; }
 .side-auth-hint button { padding: 0; border: 0; background: none; text-align: left; color: var(--ink-2); font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .app[data-side="closed"] .side-auth-hint { display: none; }
-@media (max-width: 600px) {
-    .home-center:has(.home-auth) { margin-top: 0; width: calc(100% - 32px); }
-    .home-auth { padding: 16px; }
-}
-@media (max-width: 360px) { .home-auth-actions { flex-direction: column; } }
 
 /* A separate action keeps opening a saved conversation distinct from deleting it. */
 .side-ride-row { display: flex; align-items: center; gap: 2px; }

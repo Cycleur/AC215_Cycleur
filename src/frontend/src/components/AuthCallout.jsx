@@ -1,14 +1,15 @@
 ﻿'use client';
 import { useState } from 'react';
+import { Icon } from './icons';
 import { useAuth } from './AuthProvider';
 import { googleSignIn } from '@/lib/firebase';
 import { messageFor } from '@/lib/auth-errors.mjs';
 
-export default function AuthCallout({ onGuest }) {
+export default function AuthCallout({ onGuest, onExplore }) {
     const { user, ready, busy, error, openAccount, refreshUser } = useAuth();
     const [signingIn, setSigningIn] = useState(false);
     const [failure, setFailure] = useState('');
-    if (user && !user.isAnonymous) return null;
+    if (user || !ready) return null;
     async function google() {
         setSigningIn(true); setFailure('');
         try { await googleSignIn(); await refreshUser(); }
@@ -16,16 +17,17 @@ export default function AuthCallout({ onGuest }) {
         finally { setSigningIn(false); }
     }
     const disabled = !ready || busy || signingIn;
-    return <aside className="home-auth" aria-label="Save your rides" aria-busy={busy || signingIn}>
-        <h2>Save your rides</h2>
-        <p>Sign in to sync routes and conversations with Ride Assistant across devices.</p>
+    return <div className="home-auth" aria-label="Sign in or explore Cycleur" aria-busy={busy || signingIn}>
         <div className="home-auth-actions">
-            <button type="button" className="home-auth-google" disabled={disabled} onClick={google}>Continue with Google</button>
-            <button type="button" disabled={disabled} onClick={onGuest}>{busy ? 'Opening your ride...' : 'Continue as guest'}</button>
+            <button type="button" className="home-auth-google" disabled={disabled} onClick={google}>
+                <span className="home-auth-google-icon"><img src="/google-g.png" width="18" height="18" alt="" /></span>
+                <span>Continue with Google</span>
+            </button>
+            <button type="button" disabled={disabled} onClick={onGuest}><Icon name="account" /><span>Continue as guest</span></button>
+            <button type="button" disabled={disabled} onClick={onExplore}><Icon name="map" /><span>Open the map first</span></button>
         </div>
         <button type="button" className="home-auth-email" disabled={disabled} onClick={openAccount}>Create account / Sign in with email</button>
-        <small>Sync is coming soon. Ride history stays on this browser for now.</small>
-        {(!ready || busy || signingIn) && <p role="status">{!ready ? 'Loading your account...' : signingIn ? 'Connecting to Google...' : 'Opening the map...'}</p>}
+        {(busy || signingIn) && <p role="status">{signingIn ? 'Connecting to Google...' : 'Opening the map...'}</p>}
         {(failure || error) && <p className="auth-error" role="alert">{failure || error}</p>}
-    </aside>;
+    </div>;
 }

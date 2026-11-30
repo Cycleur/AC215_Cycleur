@@ -282,3 +282,47 @@ test('a verification check finishing after account switching cannot refresh the 
     await app.focus();
     assert.equal(app.calls.reload, 1);
 });
+
+
+test('compact homepage entry has three actions and hides for every authenticated account', async () => {
+    const context = { user: null, ready: true, busy: false, refreshUser: async () => calls.push('refresh'),
+        openAccount: () => calls.push('email') };
+    const calls = [];
+    const { default: Entry } = loadComponent('../src/components/AuthCallout.jsx', {
+        react: { ...React, useState: initial => [initial, () => {}] },
+        './AuthProvider': { useAuth: () => context }, './icons': { Icon: 'Icon' },
+        '@/lib/firebase': { googleSignIn: async () => calls.push('google') },
+        '@/lib/auth-errors.mjs': { messageFor: () => 'Failed' },
+    });
+    const props = { onGuest: () => calls.push('guest'), onExplore: () => calls.push('map') };
+    const entry = Entry(props);
+    const [row, email] = entry.props.children;
+    assert.equal(row.props.children.length, 3);
+    await row.props.children[0].props.onClick();
+    row.props.children[1].props.onClick();
+    row.props.children[2].props.onClick();
+    email.props.onClick();
+    assert.deepEqual(calls, ['google', 'refresh', 'guest', 'map', 'email']);
+    context.user = { uid: 'guest', isAnonymous: true };
+    assert.equal(Entry(props), null);
+    context.user = { uid: 'registered', isAnonymous: false };
+    assert.equal(Entry(props), null);
+});
+
+test('Google or email sign-in keeps the typed homepage preference across the account remount', async () => {
+    const app = providerHarness();
+    app.render(); await app.change(null);
+    app.render().hero.props.onChange('Along the water');
+    await app.change({ uid: 'registered', emailVerified: true });
+    assert.deepEqual(app.render().context.entry, { view: 'home', text: 'Along the water' });
+    app.render().context.consumeEntry();
+    assert.equal(app.render().context.entry, null);
+});
+
+test('open-map guest entry carries the typed preference into the map', async () => {
+    const app = providerHarness();
+    app.render(); await app.change(null);
+    app.render().hero.props.onChange('Quiet roads');
+    await app.render().hero.props.onExplore();
+    assert.deepEqual(app.render().context.entry, { view: 'map', text: 'Quiet roads' });
+});
