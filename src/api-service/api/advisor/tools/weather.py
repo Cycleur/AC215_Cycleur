@@ -56,7 +56,7 @@ def _run(args: dict, ctx: ToolContext) -> ToolResult:
         facts.append(["Rain or snow", f"{sum(values['precipitation']):.1f} mm"])
     summary = (f"Weather {start:%H:%M}–{end:%H:%M}: {facts[1][1]}, feels like {facts[2][1]}, "
                f"{facts[5][1]}, rain chance {facts[4][1]}.")
-    return ToolResult(data={"forecast": dict(facts), "assumed_speed_kmh": ride.SPEED_KMH}, summary=summary, scores=facts,
+    return ToolResult(data={"forecast": dict(facts), "assumed_speed_kmh": ride.speed(ctx)}, summary=summary, scores=facts,
                       sources=[ride.source("open-meteo", "Weather forecast by Open-Meteo.com", "https://open-meteo.com/")])
 
 

@@ -59,6 +59,8 @@ def compose(model, system: str, contents: list, question: str, results: dict[str
     """Return (summary, recommendations, (prompt tokens, output tokens))."""
     facts = {topic: ({"status": "ok", "facts": dict(results[topic].scores)} if results[topic].ok
                      else {"status": "unavailable"}) for topic in TOPICS}
+    if route_facts:      # so that "how long will it take?" can be answered with a number that passes the check
+        facts["route"] = dict(route_facts)
     instruction = INSTRUCTION
     if traffic is not None:
         facts["traffic"] = {"status": "ok", "facts": dict(traffic.scores)} if traffic.ok else {"status": "unavailable"}

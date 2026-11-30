@@ -48,6 +48,11 @@ async function post(path, body, signal) {
 const DataService = {
     DeleteAccountData: expectedUid => historyRequest('/users/me', 'DELETE', undefined, undefined, expectedUid),
     SyncUser: expectedUid => historyRequest('/users/me', 'PUT', {}, undefined, expectedUid),
+    // Remembered riding habits. Remember names a question: the server keeps what its answer proposed.
+    Memories: (signal, expectedUid) => historyRequest('/users/me/memories', 'GET', undefined, signal, expectedUid),
+    Remember: (turnId, rideId, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(turnId), 'PUT', { ride_id: rideId }, undefined, expectedUid),
+    Forget: (id, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(id), 'DELETE', undefined, undefined, expectedUid),
+    ForgetAll: expectedUid => historyRequest('/users/me/memories', 'DELETE', undefined, undefined, expectedUid),
     Rides: (signal, expectedUid) => historyRequest('/rides', 'GET', undefined, signal, expectedUid),
     GetRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'GET', undefined, signal, expectedUid),
     SaveRide: (id, body, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'PUT', body, signal, expectedUid),

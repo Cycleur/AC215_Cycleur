@@ -12,11 +12,12 @@ from google.genai import types
 from api.advisor import briefing, context
 from api.advisor.schemas import ChatRequest
 from api.advisor.model import Call
-from api.advisor.tools import Tool, ToolContext, ToolResult
+from api.advisor.tools import Tool, ToolContext, ToolResult, ride
 from api.logging import log_event
 
 MAX_ROUNDS = 4          # model calls that may ask for tools; one more call after them has to answer
-MAX_CALLS_PER_ROUND = 5
+MAX_CALLS_PER_ROUND = 7     # one of each tool, and a second habit to remember
+MAX_PROPOSALS = 3
 TRAFFIC = "get_traffic"
 TRAFFIC_AHEAD_MIN = 60   # a ride leaving later than this is not helped by the traffic right now
 
@@ -121,6 +122,15 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
     used, sources, prompt_tokens, output_tokens, rounds = [], [], 0, 0, 0
     topics: dict[str, tuple] = {}
     traffic: list[ToolResult] = []
+    proposals: list[dict] = []
+
+    def finished(answer: dict) -> dict:
+        if sources:
+            answer["sources"] = sources
+        if proposals:
+            answer["memory"] = proposals[:MAX_PROPOSALS]
+        return answer
+
     try:
         for rounds in range(1, MAX_ROUNDS + 2):
             left = deadline - time.monotonic()
@@ -140,23 +150,25 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
             if not reply.calls:
                 if not reply.text:
                     raise AdvisorError("No answer came back. Please try again.")
-                answer = {"type": "answer", "text": reply.text}
-                if sources:
-                    answer["sources"] = sources
-                return answer
+                return finished({"type": "answer", "text": reply.text})
             results = _run_tools(reply.calls, by_name, ctx, emit)
             contents.append(reply.content)
             contents.append(types.Content(role="user", parts=[
                 types.Part(function_response=types.FunctionResponse(name=call.name, id=call.id, response=result.data))
                 for call, _, result in results]))
             _collect(results, used, sources, topics, traffic)
+            for _, _, result in results:
+                if result.proposal and result.proposal not in proposals:
+                    proposals.append(result.proposal)
             if len(topics) >= 2:
                 # ride advice: always all three, worded by the model and checked by the application
                 _complete_advice(by_name, topics, traffic, ctx, emit, used, sources)
                 if set(topics) == set(briefing.TOPICS):
                     emit(_step("advice", "Putting the advice together…", live=True))
                     chosen = request.route.selected_summary
-                    route_facts = [["Route length", f"{chosen.distance_m / 1000:.1f} km"]]
+                    speed = ride.speed(ctx)      # the rider's own, when remembered: the same figure the tools used
+                    route_facts = [["Route length", f"{chosen.distance_m / 1000:.1f} km"],
+                                   ["Riding time", f"{round(chosen.distance_m / 1000 / speed * 60)} min at {speed:g} km/h"]]
                     try:
                         summary, recommendations, tokens = briefing.compose(
                             model, system, contents, request.message, {k: v[1] for k, v in topics.items()}, route_facts,
@@ -168,10 +180,7 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
                         raise
                     prompt_tokens, output_tokens = prompt_tokens + tokens[0], output_tokens + tokens[1]
                     emit(_step("advice", "Advice ready."))
-                    answer = {"type": "answer", "text": summary, "recommendations": recommendations}
-                    if sources:
-                        answer["sources"] = sources
-                    return answer
+                    return finished({"type": "answer", "text": summary, "recommendations": recommendations})
         raise AdvisorError("The assistant could not finish. Please try again.")
     finally:
         # metadata only: no question text, no answer, no coordinates

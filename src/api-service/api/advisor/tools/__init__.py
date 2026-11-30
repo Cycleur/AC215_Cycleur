@@ -24,6 +24,7 @@ class ToolResult:
     note: str = ""
     ok: bool = True
     shown: list = field(default_factory=list)     # the part of `scores` the page shows, when not all of it
+    proposal: dict | None = None                  # a riding habit the rider is asked whether to keep
 
     @property
     def display(self) -> list:

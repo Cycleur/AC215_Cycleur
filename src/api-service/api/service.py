@@ -6,7 +6,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from api.auth import require_user
-from api.routers import advisor, geocode, gpu, rag, regions, rides, route
+from api.routers import advisor, geocode, gpu, memories, rag, regions, rides, route
 from api.logging import RequestLoggingMiddleware, record_fields
 
 app = FastAPI(title="SmartPath API", description="Scenery preference parsing + tile scoring", version="v1")
@@ -49,3 +49,4 @@ def get_identity(user=Depends(require_user)):
             "is_anonymous": user.get("firebase", {}).get("sign_in_provider") == "anonymous"}
 
 app.include_router(rides.router)
+app.include_router(memories.router)

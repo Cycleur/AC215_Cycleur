@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/components/AuthProvider';
 import DataService from '@/services/DataService';
 import useRideHistory from '@/hooks/useRideHistory';
+import useMemories from '@/hooks/useMemories';
 import Composer from '@/components/Composer';
 import ConversationPanel, { resultSummary } from '@/components/ConversationPanel';
 import PointMenu from '@/components/PointMenu';
@@ -57,6 +58,7 @@ export default function Home() {
     const SOURCE_KEY = 'cycleur-score-source' + ':' + user.uid;
     const LIMITS_KEY = 'cycleur-detour-limits' + ':' + user.uid;
     const { rides, saveRide, persistRide, getRide, adoptRide, deleteRide, clearRides: clearSavedRides, error: persistenceError } = useRideHistory(user.uid);
+    const { memories, error: memoryError, remember, forget, forgetAll } = useMemories(user.uid);
     // The ride on screen. A ride starts with two taps on the map and a description; later messages are questions.
     const [rideId, setRideId] = useState(null);
     const rideRef = useRef(null);
@@ -617,7 +619,7 @@ export default function Home() {
                 id: reply.message_id, turn_id: turnId, route_version_id: versionId,
                 role: 'assistant', text: reply.text, question,
                 sources: Array.isArray(reply.sources) ? reply.sources : [],
-                recommendations: reply.recommendations, steps: reply.steps || [], seconds: reply.seconds,
+                recommendations: reply.recommendations, memory: reply.memory, steps: reply.steps || [], seconds: reply.seconds,
             }]);
         } catch (error) {
             if (!current()) return;
@@ -785,7 +787,8 @@ export default function Home() {
             <ConversationPanel open={convoOpen} history={history} waiting={pendingAsk} asked={asked} phase={phase} plan={plan} understood={understood} progress={progress}
                 expand={expand} result={result} selected={selected} chosen={chosen} locked={locked} thinking={thinking} failure={failure}
                 messages={messages} pending={pending} advisorSteps={advisorSteps} onSelect={kind => selectRoute(kind)} onRetry={m => ask(m.question, m.id)}
-                onRetryRoutes={phase === 'done' && plan ? () => planRoutes(asked) : null} onQuote={quote} onClose={() => setConvoHidden(true)} />
+                onRetryRoutes={phase === 'done' && plan ? () => planRoutes(asked) : null} onQuote={quote} onClose={() => setConvoHidden(true)}
+                memories={memories} onRemember={turnId => remember(turnId, rideRef.current)} />
 
             <div className="side-scrim" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
             <div className="side-resizer" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabIndex={0}
@@ -797,7 +800,8 @@ export default function Home() {
                 onDeleteRide={async id => { if (id === rideId) { clearRide(); setRideId(newId()); } await deleteRide(id); }}
                 basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
                 limits={limits} setLimits={setLimits} scheme={scheme} setScheme={setScheme} gradient={scale.gradient} mapColours={mapColours} setMapColours={setMapColours}
-                onClearRides={async () => { clearRide(); setRideId(newId()); await clearSavedRides(); }} onHome={goHome} />
+                onClearRides={async () => { clearRide(); setRideId(newId()); await clearSavedRides(); }} onHome={goHome}
+                memories={memories} memoryError={memoryError} onForget={forget} onForgetAll={forgetAll} />
             <button type="button" className="menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open rides" aria-controls="sidebar">
                 <Icon name="sidebar" />
             </button>

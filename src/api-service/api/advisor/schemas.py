@@ -11,6 +11,7 @@ MAX_HISTORY = 12           # messages: 6 turns
 MAX_HISTORY_CHARS = 4000   # per message
 MAX_POINTS = 100           # points of the selected route
 MAX_FULL_POINTS = 5000     # the same route in full, for tools that match it to roads
+MAX_MEMORIES = 20          # habits kept for one rider
 
 Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 Id = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -18,6 +19,16 @@ Id = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_l
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+MemoryKind = Literal["speed", "temperature", "hills", "bike", "experience"]
+
+
+class Memory(Strict):
+    """A riding habit the rider asked the advisor to remember."""
+    kind: MemoryKind
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    speed_kmh: float | None = Field(default=None, ge=5, le=45)      # kind "speed" only
 
 
 class Client(Strict):
@@ -104,6 +115,7 @@ class ChatRequest(Strict):
     client: Client
     history: list[Turn] = Field(max_length=MAX_HISTORY)
     route: Route
+    memories: list[Memory] = Field(default_factory=list, max_length=MAX_MEMORIES)
 
 
 class StoredChatRequest(Strict):

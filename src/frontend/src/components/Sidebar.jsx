@@ -95,7 +95,50 @@ function GpuWarm() {
     );
 }
 
-function Settings({ basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient, mapColours, setMapColours, rideCount, onClear, onClose }) {
+// What the advisor keeps about how the rider rides: each entry can be deleted, or all of them
+function Memory({ memories, loadError, onForget, onForgetAll }) {
+    const [open, setOpen] = useState(false);
+    const [confirm, setConfirm] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    async function run(change) {
+        setBusy(true); setError('');
+        try { await change(); }
+        catch (failure) { setError(failure.message || 'Could not delete that. Please try again.'); }
+        finally { setBusy(false); setConfirm(false); }
+    }
+    return (
+        <>
+            <button type="button" className="settings-disclosure" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+                <span>Memory</span><small>{memories.length ? `${memories.length} kept` : 'nothing kept'}</small><Icon name="chevron" size={14} />
+            </button>
+            {open && (
+                <div className="memory-list">
+                    {memories.length ? (
+                        <>
+                            <ul>
+                                {memories.map(m => (
+                                    <li key={m.id}>
+                                        <span>{m.text}</span>
+                                        <button type="button" className="side-icon side-delete" disabled={busy} aria-label={`Forget: ${m.text}`}
+                                            title="Forget this" onClick={() => run(() => onForget(m.id))}><Icon name="trash" size={14} /></button>
+                                    </li>
+                                ))}
+                            </ul>
+                            <button type="button" className="text-button" disabled={busy}
+                                onClick={() => (confirm ? run(onForgetAll) : setConfirm(true))}>
+                                {confirm ? 'Click again to forget everything' : 'Forget everything'}
+                            </button>
+                        </>
+                    ) : <p>Tell the advisor how you ride, then tap Remember.</p>}
+                </div>
+            )}
+            {(error || loadError) && <p className="settings-note error" role="alert">{error || loadError}</p>}
+        </>
+    );
+}
+
+function Settings({ memory, basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient, mapColours, setMapColours, rideCount, onClear, onClose }) {
     const [confirm, setConfirm] = useState(false);
     const [palette, setPalette] = useState(false);
     const box = useRef(null);
@@ -190,6 +233,8 @@ function Settings({ basemap, setBasemap, labels, setLabels, scoreSource, setScor
                 </div>
             )}
             <hr />
+            <Memory {...memory} />
+            <hr />
             <button type="button" className={confirm ? 'settings-danger armed' : 'settings-danger'} disabled={!rideCount}
                 onClick={() => { if (confirm) { onClear(); setConfirm(false); } else setConfirm(true); }}>
                 {confirm ? 'Click again to delete all rides and chats' : 'Clear rides and conversations'}
@@ -200,7 +245,7 @@ function Settings({ basemap, setBasemap, labels, setLabels, scoreSource, setScor
 
 export default function Sidebar({
     open, onToggle, rides, currentId, onRestore, onNewRide, basemap, setBasemap, labels, setLabels, scoreSource, setScoreSource, limits, setLimits, scheme, setScheme, gradient,
-    mapColours, setMapColours, onClearRides, onDeleteRide, onHome,
+    mapColours, setMapColours, onClearRides, onDeleteRide, onHome, memories = [], memoryError, onForget, onForgetAll,
 }) {
     const { user, openAccount } = useAuth();
     const [settings, setSettings] = useState(false);
@@ -251,7 +296,7 @@ export default function Sidebar({
                     <Icon name="gear" /><span>Settings</span>
                 </button>
                 {settings && (
-                    <Settings basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
+                    <Settings memory={{ memories, loadError: memoryError, onForget, onForgetAll }} basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
                         limits={limits} setLimits={setLimits} scheme={scheme} setScheme={setScheme} gradient={gradient} mapColours={mapColours} setMapColours={setMapColours} rideCount={rides.length}
                         onClear={onClearRides} onClose={() => setSettings(false)} />
                 )}

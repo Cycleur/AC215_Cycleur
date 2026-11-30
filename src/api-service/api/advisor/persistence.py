@@ -8,7 +8,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import ValidationError
 
-from api import ride_store as store
+from api import memory_store, ride_store as store
 from api.advisor import loop
 from api.advisor.schemas import ChatRequest, MAX_FULL_POINTS, MAX_HISTORY, MAX_HISTORY_CHARS, MAX_POINTS
 
@@ -90,7 +90,8 @@ def _refs(uid, request):
 
 def _answer(data):
     return {"type": "answer", "text": data["text"], "message_id": data["id"],
-            **{k: data[k] for k in ("turn_id", "route_version_id", "sources", "recommendations", "steps", "seconds") if k in data}}
+            **{k: data[k] for k in ("turn_id", "route_version_id", "sources", "recommendations", "memory", "steps", "seconds")
+               if k in data}}
 
 
 def begin(uid, request):
@@ -99,6 +100,8 @@ def begin(uid, request):
     user_id, answer_id = f"advisor-{request.turn_id}-user", f"advisor-{request.turn_id}-answer"
     def claim(transaction):
         store._active_user(uid, transaction)
+        user = store._user(uid).get(transaction=transaction)
+        memories = memory_store.valid((user.to_dict() or {}).get("memories") if user.exists else [])
         parent = store._existing(ref.get(transaction=transaction))
         snapshot = version_ref.get(transaction=transaction)
         if not snapshot.exists:
@@ -130,7 +133,8 @@ def begin(uid, request):
             **store.pack(question), "id": user_id, "version_id": request.route_version_id,
             "order": order, "lane": "messages", "response_status": "pending"})
         transaction.set(ref, {"next_message_order": next_order}, merge=True)
-        return {"version": store.unpack(saved), "state": state, "order": order}
+        return {"version": store.unpack(saved), "state": state, "order": order,
+                "memories": [{k: m[k] for k in ("kind", "text", "speed_kmh") if k in m} for m in memories]}
     value = store._transaction(claim)
     if "answer" in value:
         return value
@@ -141,7 +145,8 @@ def begin(uid, request):
         if version.get("result") and (state.get("chosen") or state.get("locked")):
             value["request"] = ChatRequest.model_validate({
                 "v": 1, "message": request.message, "turn_id": request.turn_id, "ride_id": request.ride_id,
-                "client": request.client, "history": history(ref, value["order"], request.route_version_id), "route": build_route(version, state)})
+                "client": request.client, "history": history(ref, value["order"], request.route_version_id), "route": build_route(version, state),
+                "memories": value["memories"]})
     except (KeyError, StopIteration, IndexError, TypeError, ValidationError) as error:
         fail(value)
         raise HTTPException(409, "Saved route context is incomplete. Reopen or replan the ride before asking.") from error
@@ -173,6 +178,8 @@ def complete(value, answer, steps, seconds):
             "sources": answer.get("sources", []), "steps": steps, "seconds": seconds}
     if answer.get("recommendations"):
         data["recommendations"] = answer["recommendations"]
+    if answer.get("memory"):
+        data["memory"] = answer["memory"]      # proposed, not kept: "Remember" reads it from here
     packed = store.pack(data)
     def write(transaction):
         ref, turn, current = _running(transaction, value)
