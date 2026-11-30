@@ -140,3 +140,18 @@ The same app, two deployments; they can run at the same time.
 Why GKE is on CPU: our 6 L4s are Cloud Run quota. GKE uses the separate Compute Engine GPU quota, which allows
 only 1 GPU for the whole project, and L4 machines are often unavailable in the zone. With more quota, GKE moves to
 GPU by adding an L4 node pool and `nvidia.com/gpu: 1` to the model pods; the image does not change.
+
+## 4. RAG Agent Evaluation and Prompt Optimization
+
+We evaluated the original RAG-powered cycling advisor using 25 scenario-based questions covering eight categories of cycling knowledge. All 25 questions received responses, but only 18 (72%) fully addressed the users' main requests perfectly. The remaining 7 revealed limitations in retrieval relevance, answer completeness, context understanding, and evidence grounding.
+
+We conducted three rounds of iterative prompt engineering to address these limitations, focusing on:
+
+- **Retrieval optimization:** Encouraging multi-query retrieval and targeted follow-up searches to improve knowledge coverage.
+- **Answer completeness:** Addressing all major components of a user's question while preserving the original context and conditions.
+- **Conversational quality:** Making responses more natural, concise, and appropriate for recreational cyclists.
+- **Evidence grounding and hallucination mitigation:** Strengthening evidence requirements, adding illustrative examples, and introducing final response self-checking to reduce unsupported recommendations and incorrect assumptions.
+
+Compared with the original version, the final version demonstrated qualitative improvements in answer completeness, fidelity to user-provided conditions, and evidence grounding. Repeated tests and question variants were also used to assess robustness. Remaining limitations include knowledge base coverage and inconsistent adherence to retrieval instructions.
+
+For the detailed evaluation methodology, test questions, original and optimized responses, and comparative analysis, see the [RAG Evaluation Report](docs/evaluation/Cycleur_RAG_Appendix.docx).
