@@ -19,6 +19,43 @@ python cli.py score --region city_ma_cambridge                  # again after a 
 
 `--bbox` is `WEST SOUTH EAST NORTH` in degrees; 0.004° is added on every side. Up to 250,000 cells per region.
 For a long run keep the Mac awake: `caffeinate -i sh docker-shell.sh cli.py all --region ... --bbox ...`.
+Up to about 30,000 cells a laptop is fine (about 10 tiles a second); larger regions go to Cloud Run.
+
+## On Cloud Run (large regions)
+
+The same steps run as two Cloud Run jobs in us-central1, started from your Mac by `cloud-run.sh`:
+
+| Job | Runs | Size |
+|---|---|---|
+| `greenpath-region-builder` | `prepare`, `finish`, `score` | 1 task, 4 vCPU, 16 GiB (a whole state's roads), up to 2 h |
+| `greenpath-region-crop` | `crop` | up to 16 tasks at once (one per chunk at most), 2 vCPU and 4 GiB each, up to 6 h; a failed task is retried twice |
+
+Each crop task takes every n-th chunk (`CLOUD_RUN_TASK_INDEX` / `CLOUD_RUN_TASK_COUNT`), so tasks never share a chunk, and a
+retried or rerun task skips the chunks already saved.
+
+First time only (once per project), create the jobs' service account, let it read and write the bucket and call the
+Model Service:
+
+```sh
+PROJECT=<GOOGLE_CLOUD_PROJECT from .env>
+SA=greenpath-region-builder@$PROJECT.iam.gserviceaccount.com
+gcloud iam service-accounts create greenpath-region-builder --project $PROJECT --display-name "GreenPath region builder"
+gcloud storage buckets add-iam-policy-binding gs://ac215-notebook --member serviceAccount:$SA --role roles/storage.objectUser
+gcloud run services add-iam-policy-binding greenpath-model-service --project $PROJECT --region us-east4 --member serviceAccount:$SA --role roles/run.invoker
+```
+
+Then, from `src/region-builder` on the Mac:
+
+```sh
+sh docker-build-push.sh                                              # the image, built in Cloud Build (again after code changes)
+sh cloud-run.sh setup                                                # create or update the jobs (again after a new image)
+sh cloud-run.sh all city_ri_providence -71.47 41.77 -71.36 41.86 16  # prepare, crop on 16 tasks, finish (and score)
+sh cloud-run.sh crop city_ri_providence                              # after a failure: only the missing chunks; then finish
+```
+
+Each step waits for its job and prints a link to its logs (Cloud Console, Cloud Run, Jobs). Every crop task logs each chunk
+with its speed. To stop a run: `gcloud run jobs executions list --region us-central1`, then
+`gcloud run jobs executions cancel <execution> --region us-central1`; `crop` again picks up where it stopped.
 
 ## When something fails
 
@@ -51,4 +88,5 @@ for Massachusetts), so tiles can differ from the training ones.
 - The Model Service reads new regions by itself (it looks for them when asked for cells it does not know, at most once a
   minute). If `score` says it does not know the cells yet, wait a minute and run `score` again.
 - The image is built from `src/` because it runs `data-collector/cli.py` and `routing-graph/build_graph.py`;
-  `Dockerfile.dockerignore` keeps the rest of `src/` out.
+  `Dockerfile.dockerignore` keeps the rest of `src/` out (locally), and `docker-build-push.sh` uploads only those files.
+- Scoring renews its ID token every 30 minutes (a token lasts an hour), so large regions can be scored in one run.
