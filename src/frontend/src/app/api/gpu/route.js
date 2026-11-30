@@ -1,4 +1,5 @@
 import { proxyApi } from '@/lib/api-proxy.mjs';
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
-export async function POST(request) { return proxyApi('/score', request); }
+// Whether the GPUs are warm (see the API's gpu_warm.py)
+export async function GET() { return proxyApi('/gpu'); }

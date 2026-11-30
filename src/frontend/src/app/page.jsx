@@ -487,7 +487,9 @@ export default function Home() {
             setPlan(planned);
             setFocus({ key: `plan-${current.id}`, points: toLatLng([planned.shortest]) });
             setPhase('ready');
-            if (!pendingAsk) scoreAhead(next, planned, current);       // a waiting description is planned right away instead
+            // a waiting description is planned right away instead; live scores are only made when the ride is described,
+            // so each live request really asks the GPUs (and nothing is scored twice)
+            if (!pendingAsk && scoreSource !== 'live') scoreAhead(next, planned, current);
         } catch (error) {
             if (current.id !== job.current.id) return;
             setPoints(before);                      // the fields keep what was typed, so it can be corrected
