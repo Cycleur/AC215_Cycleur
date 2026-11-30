@@ -121,6 +121,8 @@ def env_for(service, client, model_concurrency):
             "GEMINI_LOCATION": os.getenv("GEMINI_LOCATION", "global"),
             # optional, from .env: without it the advisor computes sunset times itself
             **({"SUNSETHUE_API_KEY": os.environ["SUNSETHUE_API_KEY"]} if os.getenv("SUNSETHUE_API_KEY") else {}),
+            # optional, from .env: without it the advisor cannot check live traffic
+            **({"TOMTOM_API_KEY": os.environ["TOMTOM_API_KEY"]} if os.getenv("TOMTOM_API_KEY") else {}),
             # optional, from .env: the password of the GPU warm-up for live demos (api/gpu_warm.py); without it there is none
             **({"GPU_WARM_PASSWORD": os.environ["GPU_WARM_PASSWORD"]} if os.getenv("GPU_WARM_PASSWORD") else {})}
 

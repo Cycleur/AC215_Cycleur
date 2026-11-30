@@ -14,12 +14,12 @@ from api.advisor.schemas import StoredChatRequest
 from api.auth import require_user
 from api.routers.rag import forward
 from api.routers.rides import call
-from api.advisor.tools import elevation, rag, sunset, weather
+from api.advisor.tools import elevation, rag, sunset, traffic, weather
 from api.logging import log_event, record_fields
 
 router = APIRouter(prefix="/advisor", tags=["advisor"])
 
-TOOLS = [rag.tool, weather.tool, sunset.tool, elevation.tool]
+TOOLS = [rag.tool, weather.tool, sunset.tool, elevation.tool, traffic.tool]
 
 
 def _events(turn):

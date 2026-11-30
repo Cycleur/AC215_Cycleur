@@ -72,6 +72,14 @@ if [[ -n "${SUNSETHUE_API_KEY:-}" ]]; then
         kubectl --context "${context}" apply -f -
 fi
 
+# The live traffic key, the same way.
+if [[ -n "${TOMTOM_API_KEY:-}" ]]; then
+    kubectl --context "${context}" apply -f k8s/base/namespace.yaml
+    kubectl --context "${context}" -n greenpath create secret generic tomtom \
+        --from-file=api-key=<(printf %s "${TOMTOM_API_KEY}") --dry-run=client -o yaml |
+        kubectl --context "${context}" apply -f -
+fi
+
 kubectl --context "${context}" apply -k "${overlay}"
 
 # Wait for every workload, Chroma first (RAG needs it), then for the Gateway's load balancer

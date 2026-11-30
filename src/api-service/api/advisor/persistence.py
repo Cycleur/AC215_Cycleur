@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from api import ride_store as store
 from api.advisor import loop
-from api.advisor.schemas import ChatRequest, MAX_HISTORY, MAX_HISTORY_CHARS, MAX_POINTS
+from api.advisor.schemas import ChatRequest, MAX_FULL_POINTS, MAX_HISTORY, MAX_HISTORY_CHARS, MAX_POINTS
 
 
 def sample_line(coordinates):
@@ -28,6 +28,13 @@ def sample_line(coordinates):
         fraction = min(1, max(0, (at - along[i - 1]) / span)) if span > 0 else 0
         points.append([round(a + (b - a) * fraction, 6) for a, b in zip(coordinates[i - 1], coordinates[i])])
     return points
+
+
+def thin(coordinates):
+    """The route's own vertices, every n-th one when there are too many to carry."""
+    step = max(1, math.ceil(len(coordinates) / (MAX_FULL_POINTS - 1)))
+    kept = coordinates[::step]
+    return kept if kept[-1] == coordinates[-1] else [*kept, coordinates[-1]]
 
 
 def build_route(version, state):
@@ -50,7 +57,8 @@ def build_route(version, state):
                      "weights": [{"dimension": w["dimension"], "weight": w["weight"]} for w in result.get("weights", [])],
                      "intensity": result.get("intensity", 0), "must_have": result.get("must_have", [])},
             "routes": summaries, "recommended": result["recommended"], "selected": kind,
-            "selected_geometry": sample_line(chosen["geometry"]["coordinates"])}
+            "selected_geometry": sample_line(chosen["geometry"]["coordinates"]),
+            "full_geometry": thin(chosen["geometry"]["coordinates"])}
 
 
 def history(ref, before, version_id):

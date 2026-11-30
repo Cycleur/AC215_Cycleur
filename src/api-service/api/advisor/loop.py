@@ -17,6 +17,8 @@ from api.logging import log_event
 
 MAX_ROUNDS = 4          # model calls that may ask for tools; one more call after them has to answer
 MAX_CALLS_PER_ROUND = 5
+TRAFFIC = "get_traffic"
+TRAFFIC_AHEAD_MIN = 60   # a ride leaving later than this is not helped by the traffic right now
 
 
 class AdvisorTimeout(RuntimeError):
@@ -74,20 +76,38 @@ def _run_tools(calls, tools: dict[str, Tool], ctx: ToolContext, emit) -> list[tu
         pool.shutdown(wait=False, cancel_futures=True)   # a stuck tool must not hold the answer back
 
 
-def _collect(results, used: list, sources: list, topics: dict) -> None:
-    """Remember what ran, the sources for the answer, and each ride-advice topic's result."""
+def _collect(results, used: list, sources: list, topics: dict, traffic: list) -> None:
+    """Remember what ran, the sources for the answer, each ride-advice topic's result and the traffic, if it was checked."""
     for call, tool, result in results:
         used.append({"tool": call.name, "ok": result.ok})
         sources.extend(s for s in result.sources if s not in sources)
         if tool and tool.topic:
             topics[tool.topic] = (call, result)
+        elif tool and tool.name == TRAFFIC:
+            traffic.append(result)
 
 
-def _missing_topics(by_name, topics, ctx, emit, used, sources):
-    """Two of the three were asked for: the rider wants ride advice, so run the third as well (same start time)."""
-    args = next((dict(call.args) for call, _ in topics.values() if call.args), {})
+def _start_args(topics) -> dict:
+    """The arguments (the start time) the model gave a ride-advice topic."""
+    return next((dict(call.args) for call, _ in topics.values() if call.args), {})
+
+
+def _soon(args: dict) -> bool:
+    try:
+        return int(args.get("start_in_minutes") or 0) <= TRAFFIC_AHEAD_MIN
+    except (TypeError, ValueError):
+        return True
+
+
+def _complete_advice(by_name, topics, traffic, ctx, emit, used, sources):
+    """Two of the three were asked for: the rider wants ride advice, so run the third as well (same start time), and check
+    the traffic if they leave soon."""
+    args = _start_args(topics)
     calls = [Call(t.name, args) for t in by_name.values() if t.topic and t.topic not in topics]
-    _collect(_run_tools(calls, by_name, ctx, emit), used, sources, topics)
+    if TRAFFIC in by_name and not traffic and _soon(args):
+        calls.append(Call(TRAFFIC, {}))
+    if calls:
+        _collect(_run_tools(calls, by_name, ctx, emit), used, sources, topics, traffic)
 
 
 def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
@@ -100,6 +120,7 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
     emit(_step("think", "Reading your question and your route…", live=True))
     used, sources, prompt_tokens, output_tokens, rounds = [], [], 0, 0, 0
     topics: dict[str, tuple] = {}
+    traffic: list[ToolResult] = []
     try:
         for rounds in range(1, MAX_ROUNDS + 2):
             left = deadline - time.monotonic()
@@ -128,11 +149,10 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
             contents.append(types.Content(role="user", parts=[
                 types.Part(function_response=types.FunctionResponse(name=call.name, id=call.id, response=result.data))
                 for call, _, result in results]))
-            _collect(results, used, sources, topics)
+            _collect(results, used, sources, topics, traffic)
             if len(topics) >= 2:
                 # ride advice: always all three, worded by the model and checked by the application
-                if len(topics) < len(briefing.TOPICS):
-                    _missing_topics(by_name, topics, ctx, emit, used, sources)
+                _complete_advice(by_name, topics, traffic, ctx, emit, used, sources)
                 if set(topics) == set(briefing.TOPICS):
                     emit(_step("advice", "Putting the advice together…", live=True))
                     chosen = request.route.selected_summary
@@ -140,7 +160,8 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
                     try:
                         summary, recommendations, tokens = briefing.compose(
                             model, system, contents, request.message, {k: v[1] for k, v in topics.items()}, route_facts,
-                            deadline - time.monotonic(), context.street_facts(chosen.conditions))
+                            deadline - time.monotonic(), context.street_facts(chosen.conditions),
+                            traffic=traffic[-1] if traffic else None)
                     except Exception as error:
                         if time.monotonic() >= deadline:
                             raise AdvisorTimeout("The assistant took too long. Please try again.") from error

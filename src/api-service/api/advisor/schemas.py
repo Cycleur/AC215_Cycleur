@@ -10,6 +10,7 @@ from api.schemas import DimensionName
 MAX_HISTORY = 12           # messages: 6 turns
 MAX_HISTORY_CHARS = 4000   # per message
 MAX_POINTS = 100           # points of the selected route
+MAX_FULL_POINTS = 5000     # the same route in full, for tools that match it to roads
 
 Message = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 Id = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -75,8 +76,9 @@ class Route(Strict):
     recommended: RouteKind
     selected: RouteKind
     selected_geometry: list[tuple[float, float]] = Field(min_length=2, max_length=MAX_POINTS)   # (lon, lat)
+    full_geometry: list[tuple[float, float]] = Field(default_factory=list, max_length=MAX_FULL_POINTS)
 
-    @field_validator("selected_geometry")
+    @field_validator("selected_geometry", "full_geometry")
     @classmethod
     def lon_lat_order(cls, points):
         if any(not (-180 <= lon <= 180 and -90 <= lat <= 90) for lon, lat in points):
