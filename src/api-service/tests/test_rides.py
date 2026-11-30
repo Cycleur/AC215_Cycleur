@@ -244,3 +244,20 @@ def test_account_delete_requires_recent_login_and_only_deletes_verified_owner(da
     assert client.delete('/users/me').status_code == 200
     assert database.data['users/owner'] == {'deleted': True}
     assert database.data['users/victim']['email'] == 'keep@example.invalid'
+
+
+@pytest.mark.parametrize("project,database_id", [(None, None), ("firebase-test", "rides-test")])
+def test_firestore_client_uses_configured_project_and_database(monkeypatch, project, database_id):
+    for key, value in (("FIREBASE_PROJECT_ID", project), ("FIRESTORE_DATABASE_ID", database_id)):
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+    calls = []
+    monkeypatch.setattr(ride_store.firestore, "Client", lambda **kwargs: calls.append(kwargs) or object())
+    ride_store.client.cache_clear()
+    try:
+        ride_store.client()
+        assert calls == [{"project": project or ride_store.PROJECT, "database": database_id or "(default)"}]
+    finally:
+        ride_store.client.cache_clear()

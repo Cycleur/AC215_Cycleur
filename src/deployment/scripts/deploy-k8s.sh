@@ -7,6 +7,8 @@ cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 stack="${STACK:-dev}"
 project="${GOOGLE_CLOUD_PROJECT:?set it in .env}"
 bucket="${GREENPATH_BUCKET:?set it in .env}"
+firebase_project="${FIREBASE_PROJECT_ID:-${project}}"
+firestore_database="${FIRESTORE_DATABASE_ID:-(default)}"
 output() { (cd "$1" && pulumi stack output --stack "${stack}" "$2"); }
 
 # The cluster, from its stack; always this context, never whatever kubectl last pointed at
@@ -45,7 +47,7 @@ mkdir -p "${overlay}"
 configMapGenerator:
   - name: api-config
     behavior: merge
-    literals: [GCP_PROJECT=${project}, GREENPATH_BUCKET=${bucket}]
+    literals: [GCP_PROJECT=${project}, GREENPATH_BUCKET=${bucket}, FIREBASE_PROJECT_ID=${firebase_project}, FIRESTORE_DATABASE_ID=${firestore_database}]
   - name: model-config
     behavior: merge
     literals: [GREENPATH_BUCKET=${bucket}]

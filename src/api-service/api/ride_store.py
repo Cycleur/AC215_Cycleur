@@ -25,7 +25,7 @@ def valid_id(value):
 
 @lru_cache
 def client():
-    return firestore.Client(project=os.getenv("FIREBASE_PROJECT_ID", PROJECT), database="(default)")
+    return firestore.Client(project=os.getenv("FIREBASE_PROJECT_ID", PROJECT), database=os.getenv("FIRESTORE_DATABASE_ID", "(default)"))
 
 
 def _transaction(callback):

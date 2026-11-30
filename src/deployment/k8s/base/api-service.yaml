@@ -19,6 +19,8 @@ data:
   # deploy-k8s.sh fills these in for your project
   GCP_PROJECT: ""
   GREENPATH_BUCKET: ""
+  FIREBASE_PROJECT_ID: ""
+  FIRESTORE_DATABASE_ID: "(default)"
 ---
 apiVersion: apps/v1
 kind: Deployment
