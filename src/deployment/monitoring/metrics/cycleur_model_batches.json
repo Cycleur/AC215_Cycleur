@@ -1,0 +1,10 @@
+{
+  "name": "cycleur_model_batches",
+  "description": "Model Service /predict batches",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-model-service\"\njsonPayload.service=\"model-service\"\njsonPayload.event=\"prediction_completed\"",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1"
+  }
+}

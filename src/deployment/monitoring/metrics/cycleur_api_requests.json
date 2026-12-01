@@ -1,0 +1,19 @@
+{
+  "name": "cycleur_api_requests",
+  "description": "API requests, one per request log line (GPU warm-up polling excluded)",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-api-service\"\njsonPayload.service=\"api-service\"\njsonPayload.event=(\"request_completed\" OR \"request_failed\" OR \"route_completed\" OR \"route_failed\")\nNOT jsonPayload.http_path:\"/gpu\"",
+  "labelExtractors": {
+    "feature": "REGEXP_EXTRACT(jsonPayload.http_path, \"^/([a-z]+)\")"
+  },
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "feature",
+        "description": "First part of the path: route, advisor, rides, users, regions, ..."
+      }
+    ]
+  }
+}

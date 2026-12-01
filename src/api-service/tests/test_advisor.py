@@ -91,6 +91,15 @@ def test_a_failing_or_slow_tool_does_not_fail_the_turn(broken):
     assert sent["error"]["code"] in ("failed", "timeout") and "ZeroDivision" not in json.dumps(sent)
 
 
+@pytest.mark.parametrize("broken,error_type", [(lambda args, ctx: 1 / 0, "ZeroDivisionError"),
+                                               (lambda args, ctx: time.sleep(2), "Timeout")])
+def test_a_failing_or_slow_tool_is_logged_for_monitoring(broken, error_type, capsys):
+    # the cycleur_advisor_tool_failures metric counts these lines, so a slow source must show up as well
+    run(Scripted(wants("a"), says("ok")), [fake_tool("a", run=broken, timeout_s=0.2)])
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert [(e["tool"], e["error_type"]) for e in lines if e["event"] == "advisor_tool_failed"] == [("a", error_type)]
+
+
 def test_unknown_tool_is_reported_to_the_model():
     model = Scripted(wants("nope"), says("ok"))
     run(model, [])

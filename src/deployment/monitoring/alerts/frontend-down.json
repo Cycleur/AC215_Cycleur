@@ -1,0 +1,35 @@
+{
+  "displayName": "Cycleur: frontend down",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "The home page failed from two or more regions for 10 minutes.\n\nCheck: open the frontend URL; Cloud Run \u2192 greenpath-frontend \u2192 Revisions and Logs; the dashboard Cycleur System Health."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Home page fails from 2 or more regions",
+      "conditionThreshold": {
+        "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND metric.label.\"check_id\"=starts_with(\"cycleur-frontend-uptime\")",
+        "aggregations": [
+          {
+            "alignmentPeriod": "600s",
+            "perSeriesAligner": "ALIGN_NEXT_OLDER",
+            "crossSeriesReducer": "REDUCE_COUNT_FALSE",
+            "groupByFields": [
+              "resource.label.\"host\""
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 1,
+        "duration": "600s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  }
+}

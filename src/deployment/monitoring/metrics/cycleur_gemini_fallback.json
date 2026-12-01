@@ -1,0 +1,10 @@
+{
+  "name": "cycleur_gemini_fallback",
+  "description": "Of those, the ones where Gemini failed three times and the weights fell back to zero",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-api-service\"\njsonPayload.service=\"api-service\"\njsonPayload.event=\"route_completed\"\njsonPayload.http_path=(\"/route/stream\" OR \"/route\")\njsonPayload.used_fallback=true",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1"
+  }
+}

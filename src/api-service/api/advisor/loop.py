@@ -65,6 +65,8 @@ def _run_tools(calls, tools: dict[str, Tool], ctx: ToolContext, emit) -> list[tu
             try:
                 result = future.result(timeout=max(limit, 0))
             except FutureTimeout:
+                log_event("advisor_tool_failed", "Advisor tool timed out", severity="WARNING",
+                          tool=tool.name, error_type="Timeout")
                 result = ToolResult.failed("timeout", "The source took too long", f"{tool.starting.rstrip('…')}: too slow.")
             except Exception as error:      # never show a tool's internals to the model or the rider
                 log_event("advisor_tool_failed", "Advisor tool failed", severity="WARNING",
