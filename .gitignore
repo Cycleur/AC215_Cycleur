@@ -10,14 +10,15 @@ node_modules/
 *.zip
 trainer.tar*
 
+# Test coverage results (CI puts them on the run's summary page)
+.coverage
+coverage.xml
+
 # RAG runtime data belongs outside version control.
 src/rag-service/docker-volumes/chromadb/
 src/rag-service/input-datasets/
 src/rag-service/*.sqlite*
 src/rag-service/**/*.bin
-
-# Keep RAG tests local.
-src/rag-service/tests/
 
 # Local only: the Kubernetes tutorial copy (own git repo, kubeconfig) and Claude Code skills
 k8s reference/

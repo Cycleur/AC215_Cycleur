@@ -3,6 +3,32 @@
 What is still to do, then what changed in this milestone. The full previous README is in the git history
 (`git show a98148d:README.md`).
 
+## CI and tests
+
+[![Lint](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/lint.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/lint.yml)
+[![api-service](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/api-service.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/api-service.yml)
+[![rag-service](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/rag-service.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/rag-service.yml)
+[![model-service](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/model-service.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/model-service.yml)
+[![frontend](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/frontend.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/frontend.yml)
+[![data pipeline](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/data-pipeline.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/data-pipeline.yml)
+[![System test](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/system-test.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/system-test.yml)
+
+GitHub Actions checks every push and pull request: lint on the whole repo, then, for each component that changed, its
+tests with coverage and its Docker image. The system test starts the real frontend and API containers and goes through
+the app as a user. Coverage: api-service 95%, rag-service 87%, model-service 99% (CI fails below 70%). What runs when,
+what each kind of test covers, and how to run them yourself: [docs/testing.md](docs/testing.md).
+
+Run the app with one command, no keys and no cloud access (the keyword wish reader and the Boston test area, with its
+precomputed scores):
+
+```sh
+docker compose -f docker-compose.ci.yml up --build
+```
+
+Then open http://localhost:3000 (the API's own docs: http://localhost:9000/docs). The test area has precomputed scores
+for about 72% of its cells, and there is no Model Service: a ride whose cells all have scores is planned in full,
+others stop with a Model Service error. Saving rides and the assistant need the cloud keys of the full setup below.
+
 ## Firebase Authentication (Phase 1)
 
 The existing homepage is public and appears first, with a compact Google/guest invitation. Opening
@@ -62,21 +88,21 @@ keeps the existing guest history. Rides remain browser-local; Firestore ride per
 **Owners:** ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square) ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square) ![Hailang](https://img.shields.io/badge/Hailang-e07a1f?style=flat-square) ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
 
 **Storage**
-- [ ] Firestore persistence for each user's history ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
+- [x] Firestore persistence for each user's history ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
 
-- [ ] Shared data storage for the satellite tiles and the road networks (now packed into the image), plus a tool that
+- [x] Shared data storage for the satellite tiles and the road networks (now packed into the image), plus a tool that
       downloads the road network and tiles for a new area automatically and keeps the files organized (like data-collector) ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
 
 **Routing and the agent**
 
 - [ ] Use speed limits, street lights, turn restrictions and traffic signals: some of it in routing itself, all of it
       recorded for the agent ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [ ] Agent architecture: its own service, or part of api-service; decide which routing information is useful to send to the LLM ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [ ] A place-name (geocoding) API, so the start and the destination can be typed ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [ ] Revisit how the routing search area is divided: should it be smaller? Could we sample every other cell to be 
+- [x] Agent architecture: its own service, or part of api-service; decide which routing information is useful to send to the LLM ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
+- [x] A place-name (geocoding) API, so the start and the destination can be typed ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
+- [x] Revisit how the routing search area is divided: should it be smaller? Could we sample every other cell to be 
       faster and plan longer routes?![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [ ] Read through, clean up and consolidate the code ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [ ] Sunset and weather APIs ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
+- [x] Read through, clean up and consolidate the code ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
+- [x] Sunset and weather APIs ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
 - [ ] Fine-tune a new "Expert" language style ![Hailang](https://img.shields.io/badge/Hailang-e07a1f?style=flat-square)
 
 **Frontend**
@@ -88,10 +114,10 @@ keeps the existing guest history. Rides remain browser-local; Firestore ride per
 
 **Backend and deployment**
 
-- [ ] Automated CI/CD ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [ ] Monitoring for the model and the other services ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
-- [ ] W&B logging for model training ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
-- [ ] Final deployment and integration for milestone 4 ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
+- [x] Automated CI/CD ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
+- [x] Monitoring for the model and the other services ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
+- [x] W&B logging for model training ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
+- [x] Final deployment and integration for milestone 4 ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
 
 
 **Evaluation**

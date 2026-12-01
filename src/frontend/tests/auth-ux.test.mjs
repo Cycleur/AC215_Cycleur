@@ -12,9 +12,9 @@ function loadComponent(path, imports, globals = {}) {
         jsc: { parser: { syntax: 'ecmascript', jsx: true }, transform: { react: { runtime: 'automatic' } } },
         module: { type: 'commonjs' },
     });
-    const module = { exports: {} };
-    new Function('require', 'module', 'exports', ...Object.keys(globals), code)(name => imports[name] ?? require(name), module, module.exports, ...Object.values(globals));
-    return module.exports;
+    const loaded = { exports: {} };
+    new Function('require', 'module', 'exports', ...Object.keys(globals), code)(name => imports[name] ?? require(name), loaded, loaded.exports, ...Object.values(globals));
+    return loaded.exports;
 }
 
 // Exercise provider handlers and Firebase events without a browser or real accounts.

@@ -14,9 +14,9 @@ function load(path, imports = {}) {
         jsc: { parser: { syntax: 'ecmascript', jsx: true }, transform: { react: { runtime: 'automatic' } } },
         module: { type: 'commonjs' },
     });
-    const module = { exports: {} };
-    new Function('require', 'module', 'exports', code)(name => imports[name] ?? require(name), module, module.exports);
-    return module.exports;
+    const loaded = { exports: {} };
+    new Function('require', 'module', 'exports', code)(name => imports[name] ?? require(name), loaded, loaded.exports);
+    return loaded.exports;
 }
 
 const items = [{ kind: 'speed', text: 'Usually rides at 20 km/h.', speed_kmh: 20 }];

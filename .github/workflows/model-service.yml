@@ -1,0 +1,53 @@
+# model-service: tests with coverage, and the Docker image, when the scoring service changes. The same two jobs as
+# _python.yml, written out because of two differences:
+# - the tests install the small CPU build of torch (--no-sources skips the CUDA index in pyproject.toml), not the
+#   CUDA build of the image, which is gigabytes; the tests use a tiny stand-in network anyway (tests/conftest.py);
+# - the image needs artifacts/network.py, which is not in git: it is the training network, copied from model-training.
+name: model-service
+
+on:
+  push:
+    paths: &paths
+      - src/model-service/**
+      - src/model-training/package/trainer/network.py
+      - "!**/*.md"
+      - .github/workflows/model-service.yml
+  pull_request:
+    paths: *paths
+
+jobs:
+  test:
+    name: Tests and coverage
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/model-service
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install the dependencies, with the CPU build of torch
+        run: |
+          uv venv --python 3.12
+          uv pip install -r pyproject.toml --group dev --no-sources --torch-backend cpu
+      - run: .venv/bin/pytest --cov --cov-report=term-missing --cov-report=xml --cov-fail-under=70
+      - name: Coverage table on the summary page
+        if: ${{ !cancelled() }}
+        run: |
+          echo "### Coverage of src/model-service" >> "$GITHUB_STEP_SUMMARY"
+          .venv/bin/coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage
+          path: src/model-service/coverage.xml
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make room for the CUDA build of torch
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - name: Add the training network (on a laptop, `python cli.py --prepare` in src/deployment does this)
+        run: mkdir -p src/model-service/artifacts && cp src/model-training/package/trainer/network.py src/model-service/artifacts/
+      - run: docker build src/model-service

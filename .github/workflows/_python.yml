@@ -1,0 +1,48 @@
+# The CI of one Python service, shared by api-service.yml and rag-service.yml (`uses: ./.github/workflows/_python.yml`).
+# - test: install exactly what the service's uv.lock says, run its tests with coverage (what is measured is set by
+#   [tool.coverage.run] in its pyproject.toml), fail below 70%, and put the coverage table on the run's summary page.
+# - image: build the service's Docker image, to show it still builds. Nothing is pushed: deploying is done by hand
+#   (src/deployment), not by CI.
+# Lint is not here: lint.yml checks the whole repo.
+name: Python service
+
+on:
+  workflow_call:
+    inputs:
+      dir:
+        description: The service's folder, e.g. src/api-service
+        type: string
+        required: true
+
+env:
+  UV_PYTHON: "3.12"            # the Python of the service images
+
+jobs:
+  test:
+    name: Tests and coverage
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.dir }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --frozen
+      - run: uv run --frozen pytest --cov --cov-report=term-missing --cov-report=xml --cov-fail-under=70
+      - name: Coverage table on the summary page
+        if: ${{ !cancelled() }}
+        run: |
+          echo "### Coverage of ${{ inputs.dir }}" >> "$GITHUB_STEP_SUMMARY"
+          uv run --frozen coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage
+          path: ${{ inputs.dir }}/coverage.xml
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build ${{ inputs.dir }}

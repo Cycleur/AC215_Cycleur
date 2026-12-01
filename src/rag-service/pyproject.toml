@@ -16,8 +16,18 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.0", "httpx>=0.28.0"]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.28.0",
+    "pytest-cov>=7.1.0",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source_pkgs = ["rag", "cli"]    # what `pytest --cov` measures (CI: .github/workflows/_python.yml)
+
+[tool.coverage.report]
+exclude_also = ['if __name__ == "__main__":']    # cli.py's argument parsing, run only from the command line

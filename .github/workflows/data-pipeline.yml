@@ -1,0 +1,58 @@
+# The data pipeline and the deployment tools: their tests, and every one of their Docker images, when one of them
+# changes. Each component is its own job (a matrix), so one failing does not hide the others.
+name: data pipeline
+
+on:
+  push:
+    paths: &paths
+      - src/data-collector/**
+      - src/data-labeler/**
+      - src/data-processor/**
+      - src/data-versioning/**
+      - src/deployment/**
+      - src/region-builder/**
+      - src/routing-graph/**
+      - src/workflow/**
+      - "!**/*.md"
+      - .github/workflows/data-pipeline.yml
+  pull_request:
+    paths: *paths
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dir: src/data-processor
+          - dir: src/deployment
+          - dir: src/routing-graph
+            project: ../region-builder      # routing-graph has no pyproject: region-builder runs its code
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run --frozen --project ${{ matrix.project || '.' }} --with pytest python -m pytest -q tests
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [data-collector, data-labeler, data-processor, data-versioning, deployment, workflow]
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build src/${{ matrix.component }}
+
+  region-builder-image:
+    name: Docker image (region-builder)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Built from src/, as it also takes code from data-collector and routing-graph
+        run: docker build --file src/region-builder/Dockerfile src
