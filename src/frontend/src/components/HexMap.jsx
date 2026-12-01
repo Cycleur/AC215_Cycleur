@@ -95,7 +95,8 @@ function pop(layer) {
 // onRouteHover(kind or null, latlng), onRouteSelect(kind, latlng): the pointer is over / clicked a route line, at the
 // nearest point on it. overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
 // areas: [[[south, west], [north, east]], ...] outlines of the supported areas. onCentre(latlng): the map stopped moving
-// with its middle there. focus: {key, points}; the map flies to the points each time the key changes.
+// with its middle there. focus: {key, points, settle?}; the map flies to the points each time the key changes (with
+// settle, it only adjusts: it is already close).
 // inset: {top, right, bottom, left} pixels covered by panels.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, selected, chosen, locked, onRouteHover, onRouteSelect,
@@ -338,6 +339,8 @@ export default function HexMap({
         // Flying needs a current view and a size; the very first placement (a ride opened while the map loads) jumps there
         const size = m.getSize();
         if (!placed.current || !m._loaded || !size.x || !size.y || reducedMotion()) m.fitBounds(bounds, { ...options, animate: false });
+        // settle: the map already flew close (to a ride's two ends while it loaded): adjust, rather than fly again
+        else if (focus.settle) m.fitBounds(bounds, { ...options, animate: true });
         else {
             // flyTo divides by the distance it travels, so for a target at the same centre it just zooms instead
             const target = m._getBoundsCenterZoom(bounds, options);

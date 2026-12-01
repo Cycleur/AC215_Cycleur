@@ -9,6 +9,7 @@ import { useAuth } from '@/components/AuthProvider';
 import DataService from '@/services/DataService';
 import useRideHistory from '@/hooks/useRideHistory';
 import useMemories from '@/hooks/useMemories';
+import useGpuWarm from '@/hooks/useGpuWarm';
 import TrafficLegend from '@/components/TrafficLegend';
 import Composer from '@/components/Composer';
 import ConversationPanel, { resultSummary } from '@/components/ConversationPanel';
@@ -16,7 +17,8 @@ import PointMenu from '@/components/PointMenu';
 import RouteInfo from '@/components/RouteInfo';
 import HomeScreen from '@/components/Home';
 import RoutePicker from '@/components/RoutePicker';
-import Sidebar, { DEFAULT_LIMITS, DETOUR_CHOICES, EXTRA_KM_CHOICES } from '@/components/Sidebar';
+import Sidebar from '@/components/Sidebar';
+import SearchMenu, { DEFAULT_LIMITS, tierOf } from '@/components/SearchMenu';
 import { Icon } from '@/components/icons';
 import { DEFAULT_CUSTOM, ROUTE_LABELS, makeScale } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
@@ -31,6 +33,8 @@ const boxSize = ({ bbox: [w, s, e, n] }) => (e - w) * (n - s);
 // The largest region that holds all the given points (undefined if none does)
 const regionOf = (regions, ...points) => regions.filter(r => points.every(p => holds(r, p))).sort((a, b) => boxSize(b) - boxSize(a))[0];
 const NO_POINTS = { origin: null, destination: null };
+const THEME_KEY = 'cycleur-theme';                       // read before the first paint by app/layout.jsx
+const ADVISOR_HOLD_MS = 2 * 60 * 1000;   // longer than an advisor turn may run (ADVISOR_BUDGET_S, 60 s)
 const samePoint = (a, b) => a === b || (!!a && !!b && a.lat === b.lat && a.lng === b.lng);
 const toLatLng = routes => routes.flatMap(r => r.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
 
@@ -59,7 +63,8 @@ export default function Home() {
     const SOURCE_KEY = 'cycleur-score-source' + ':' + user.uid;
     const LIMITS_KEY = 'cycleur-detour-limits' + ':' + user.uid;
     const TRAFFIC_KEY = 'cycleur-traffic-colours' + ':' + user.uid;
-    const { rides, saveRide, persistRide, getRide, adoptRide, deleteRide, clearRides: clearSavedRides, error: persistenceError } = useRideHistory(user.uid);
+    const { rides, saveRide, persistRide, getRide, cachedRide, prefetchRide, holdRide, releaseRide, adoptRide, deleteRide,
+        clearRides: clearSavedRides, error: persistenceError } = useRideHistory(user.uid);
     const { memories, error: memoryError, remember, forget, forgetAll } = useMemories(user.uid);
     // The ride on screen. A ride starts with two taps on the map and a description; later messages are questions.
     const [rideId, setRideId] = useState(null);
@@ -95,6 +100,8 @@ export default function Home() {
     // Traffic the advisor last looked at, for colouring the route it was about. Never saved: it is old in minutes.
     const [traffic, setTraffic] = useState(null);
     const [trafficColours, setTrafficColours] = useState(true);
+    // Appearance: light | dark, for this browser (not per account: it applies before anyone signs in, see app/layout.jsx)
+    const [theme, setTheme] = useState('light');
 
     // Follow-up conversation. Once a route is chosen or locked, questions go to the ride advisor, which is given that
     // route and the earlier turns of the ride.
@@ -129,11 +136,17 @@ export default function Home() {
     const [regions, setRegions] = useState([]);              // the areas we cover, each outlined on the map
     const mapCentre = useRef(null);                          // the middle of the map, for searching typed places
     const [scoreSource, setScoreSource] = useState('precomputed');   // precomputed (scores made in advance, fast) | live (by the model, now)
-    // How much longer than the shortest route the options may be: {detour: share of it, km}, the smaller one wins
+    // How much longer than the shortest route the options may be: {detour: share of it, km}, the smaller one wins; one of
+    // the searches in SearchMenu (Close, Balanced, Wide)
     const [limits, setLimits] = useState(DEFAULT_LIMITS);
+    // Live scores: Medium uses the GPUs that are up, Extra warms all of them (password, typed into the message box)
+    const gpu = useGpuWarm(scoreSource === 'live');
+    const [effortPick, setEffortPick] = useState(null);      // 'medium' once chosen while the GPUs are still warm
+    const effort = gpu.on && effortPick !== 'medium' ? 'extra' : 'medium';
+    const [secret, setSecret] = useState(null);              // {attempt, error, busy} while the box asks for the GPU password
     const limitFields = { max_detour: limits.detour, max_extra_m: limits.km * 1000 };
-    // Cell colours: {id: aurora | viridis | custom, custom: {poor, middle, good}}
-    const [scheme, setScheme] = useState({ id: 'aurora', custom: DEFAULT_CUSTOM });
+    // Cell colours: {id: aurora | viridis | custom, custom: {poor, middle, good}}; blue to orange unless chosen otherwise
+    const [scheme, setScheme] = useState({ id: 'custom', custom: DEFAULT_CUSTOM });
     const scale = useMemo(() => makeScale(scheme), [scheme]);
     // Colours of the Map basemap, one per kind of feature (mapStyle.js)
     const [mapColours, setMapColours] = useState(DEFAULT_MAP_COLOURS);
@@ -186,8 +199,10 @@ export default function Home() {
             if (width >= SIDE_MIN && width <= SIDE_MAX) setSideWidth(width);
             if (localStorage.getItem(SOURCE_KEY) === 'live') setScoreSource('live');
             if (localStorage.getItem(TRAFFIC_KEY) === 'off') setTrafficColours(false);
+            if (localStorage.getItem(THEME_KEY) === 'dark') setTheme('dark');
             const savedLimits = JSON.parse(localStorage.getItem(LIMITS_KEY) || 'null');
-            if (DETOUR_CHOICES.includes(savedLimits?.detour) && EXTRA_KM_CHOICES.includes(savedLimits?.km)) setLimits({ detour: savedLimits.detour, km: savedLimits.km });
+            const savedTier = tierOf(savedLimits);
+            if (savedTier) setLimits({ detour: savedTier.detour, km: savedTier.km });
             const painted = JSON.parse(localStorage.getItem(MAP_COLOURS_KEY) || 'null');
             if (painted && typeof painted === 'object') setMapColours({ ...DEFAULT_MAP_COLOURS, ...painted });
             const colours = JSON.parse(localStorage.getItem(SCHEME_KEY) || 'null');
@@ -226,6 +241,14 @@ export default function Home() {
         if (!settingsLoaded) return;
         try { localStorage.setItem(TRAFFIC_KEY, trafficColours ? 'on' : 'off'); } catch { /* not kept */ }
     }, [trafficColours, settingsLoaded]);
+
+    // The theme lives on <html> (global.css: :root[data-theme="dark"]), so the sidebar, menus and dialogs all follow it
+    useEffect(() => {
+        if (!settingsLoaded) return;
+        if (theme === 'dark') document.documentElement.dataset.theme = 'dark';
+        else delete document.documentElement.dataset.theme;
+        try { localStorage.setItem(THEME_KEY, theme); } catch { /* not kept */ }
+    }, [theme, settingsLoaded]);
 
     useEffect(() => {
         DataService.Regions().then(setRegions, () => setMessage('Could not load the areas we cover. Please reload the page.'));
@@ -385,10 +408,20 @@ export default function Home() {
     async function restore(summary) {
         const current = nextJob();
         stopAdvisor();
-        let ride;
-        try { ride = await getRide(summary.id); }
-        catch (error) { if (current.id === job.current.id && error.name !== 'AbortError') setMessage(error.message); return; }
-        if (current.id !== job.current.id) return;
+        // A ride read before (or while the pointer rested on it) opens at once; any other is read first, and meanwhile
+        // the map flies to its two ends from the list, so the click is answered at once
+        let ride = cachedRide(summary);
+        let peeked = false;
+        if (!ride) {
+            const { origin, destination } = summary.points || {};
+            if (origin && destination) {
+                setFocus({ key: `peek-${current.id}`, points: [[origin.lat, origin.lng], [destination.lat, destination.lng]] });
+                peeked = true;
+            }
+            try { ride = await getRide(summary.id); }
+            catch (error) { if (current.id === job.current.id && error.name !== 'AbortError') setMessage(error.message); return; }
+            if (current.id !== job.current.id) return;
+        }
         adoptRide(ride);
         clearRide();
         setView('map');
@@ -420,10 +453,10 @@ export default function Home() {
             setPhase('done');
             setHeat('hidden');
             setScanKey(`ride-${restoredJob.id}`);
-            setFocus({ key: `ride-${restoredJob.id}`, points: toLatLng(ride.result.routes) });
+            setFocus({ key: `ride-${restoredJob.id}`, points: toLatLng(ride.result.routes), settle: peeked });
         } else if (ride.plan) {
             setPhase('ready');
-            setFocus({ key: `ride-${restoredJob.id}`, points: toLatLng([ride.plan.shortest]) });
+            setFocus({ key: `ride-${restoredJob.id}`, points: toLatLng([ride.plan.shortest]), settle: peeked });
         }
         if (narrow) setSidebarOpen(false);
     }
@@ -615,6 +648,9 @@ export default function Home() {
         advisorJob.current = abort;
         const current = () => rideRef.current === id && advisorJob.current === abort;
         let steps = [];
+        // The API writes this turn into the ride: a copy read now would miss it. Released once the API has answered;
+        // if the page stops waiting, the API may still write, so nothing is kept for a while.
+        holdRide(id, ADVISOR_HOLD_MS);
         try {
             await persistRide(rideSnapshot());
             abort.signal.throwIfAborted();
@@ -626,6 +662,7 @@ export default function Home() {
                 steps = applyStep(steps, event);
                 setAdvisorSteps(steps);
             }, abort.signal);
+            releaseRide(id);
             if (!current()) return;
             if (reply.traffic) setTraffic({ ...reply.traffic, version_id: versionId });
             setMessages(list => [...list.filter(m => m.id !== reply.message_id), {
@@ -635,6 +672,8 @@ export default function Home() {
                 recommendations: reply.recommendations, memory: reply.memory, steps: reply.steps || [], seconds: reply.seconds,
             }]);
         } catch (error) {
+            // The API sent an error, so the turn is over; a stopped or broken connection may leave it running
+            if (error.name !== 'AbortError' && !(error instanceof TypeError)) releaseRide(id);
             if (!current()) return;
             setMessages(list => [...list, { id: `advisor-${turnId}-error`, turn_id: turnId, route_version_id: versionId,
                 role: 'assistant', error: true, text: error.message || 'Could not connect. Please try again.', question }]);
@@ -658,6 +697,48 @@ export default function Home() {
         else if (plan && (phase === 'ready' || phase === 'done') && !talking) planRoutes(sent);
         else ask(sent);
     }
+
+    // Effort (live scores): Extra asks for the password in the message box; Medium never does: GPUs warmed here go back
+    // at once, any others when the server lets them go (5 minutes without a ride request)
+    function chooseEffort(choice) {
+        if (choice === 'medium') {
+            setSecret(null);
+            setEffortPick('medium');
+            if (gpu.on) gpu.off();
+        } else {
+            setEffortPick(null);
+            if (!gpu.on) setSecret({ attempt: 0, error: '', busy: false });
+        }
+    }
+    function chooseSource(source) {
+        setScoreSource(source);
+        if (source === 'precomputed') {
+            setSecret(null);
+            if (gpu.on) gpu.off();               // precomputed scores need no GPU
+        }
+    }
+    async function sendSecret(password) {
+        setSecret(s => ({ ...s, busy: true, error: '' }));
+        try {
+            await gpu.warm(password);
+            setSecret(null);
+        } catch (error) {
+            setSecret(s => s && { attempt: s.attempt + 1, busy: false, error: error.message || 'That did not work. Please try again.' });
+        }
+    }
+    useEffect(() => { if (!gpu.on) setEffortPick(null); }, [gpu.on]);
+
+    // The status line sits just above everything in the dock (fields, message box, search menu), however tall it is
+    const dock = useRef(null);
+    useEffect(() => {
+        const el = dock.current;
+        if (!el || typeof ResizeObserver === 'undefined') return undefined;
+        const measure = () => el.parentElement?.style.setProperty('--dock-h', `${el.offsetHeight}px`);
+        measure();                                   // at once, not only when the first resize report comes in
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
 
     // Quote a piece of the conversation in the message box, Markdown style, and put the cursor after it
     function quote(passage) {
@@ -733,7 +814,7 @@ export default function Home() {
 
     return (
         <main ref={appRef} className="app" data-view={view} data-side={sidebarOpen === null ? 'auto' : sideOpen ? 'open' : 'closed'} data-convo={convoOpen ? 'open' : 'closed'}
-            data-tone={basemap === 'satellite' ? 'dark' : 'light'} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px` }}>
+            data-tone={basemap === 'satellite' || theme === 'dark' ? 'dark' : 'light'} data-base={basemap} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px` }}>
             <div className="map-area">
                 <HexMap traffic={trafficShown} scan={scan} values={values} heat={heat} colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
                     points={draft} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
@@ -755,12 +836,6 @@ export default function Home() {
                     <div key={`${phase}-${message || persistenceError ? 'm' : ''}`} className={message || persistenceError ? 'status warn' : 'status'} role="status">
                         {phase === 'planning' && <span className="spinner" />}{hint}
                     </div>
-                )}
-
-                {view === 'map' && (
-                    <RoutePicker draft={draft} armed={adjusting} busy={planningBusy} canConfirm={unconfirmed && bothDrafted && !planningBusy}
-                        canCancel={editing && !planningBusy} within={covered} regionFor={searchRegion} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
-                        onSwap={swapPoints} onConfirm={confirmPoints} onCancel={cancelPoints} />
                 )}
 
                 <div className="map-controls">
@@ -794,9 +869,19 @@ export default function Home() {
                     </button>
                 )}
 
-                <div className="dock">
+                {/* Bottom up: how to search, the message box, and the two ends of the ride just above it */}
+                <div className="dock" ref={dock}>
+                    {view === 'map' && (
+                        <RoutePicker draft={draft} armed={adjusting} busy={planningBusy} canConfirm={unconfirmed && bothDrafted && !planningBusy}
+                            canCancel={editing && !planningBusy} within={covered} regionFor={searchRegion} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
+                            onSwap={swapPoints} onConfirm={confirmPoints} onCancel={cancelPoints} />
+                    )}
                     <Composer inputRef={composerInput} pulse={pulse} value={text} onChange={setText} onSubmit={submit} placeholder={placeholder} disabled={false}
-                        canSend={canSend} running={busy} glow={glow} failed={!!message} />
+                        canSend={canSend} running={busy} glow={glow} failed={!!message}
+                        secret={secret && { ...secret, placeholder: `Password to warm up ${gpu.gpus} GPUs · about $8.50 an hour` }}
+                        onSecret={sendSecret} onSecretCancel={() => setSecret(null)} />
+                    <SearchMenu limits={limits} onLimits={setLimits} source={scoreSource} onSource={chooseSource} gpu={gpu}
+                        effort={effort} onEffort={chooseEffort} />
                 </div>
             </div>
 
@@ -814,10 +899,10 @@ export default function Home() {
                 onPointerDown={startResize} onKeyDown={resizeByKey} onDoubleClick={() => { setSidebarOpen(true); setSideWidth(SIDE_DEFAULT); }}
                 title="Drag to resize · double-click to reset" />
             <Sidebar open={sideOpen} onToggle={() => setSidebarOpen(!sideOpen)} rides={rides} currentId={rideId}
-                onRestore={restore} onNewRide={newRide}
+                onRestore={restore} onPrefetch={prefetchRide} onNewRide={newRide}
                 onDeleteRide={async id => { if (id === rideId) { clearRide(); setRideId(newId()); } await deleteRide(id); }}
-                basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels} scoreSource={scoreSource} setScoreSource={setScoreSource}
-                limits={limits} setLimits={setLimits} scheme={scheme} setScheme={setScheme} gradient={scale.gradient} mapColours={mapColours} setMapColours={setMapColours}
+                basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels}
+                theme={theme} setTheme={setTheme} scheme={scheme} setScheme={setScheme} gradient={scale.gradient} mapColours={mapColours} setMapColours={setMapColours}
                 onClearRides={async () => { clearRide(); setRideId(newId()); await clearSavedRides(); }} onHome={goHome}
                 memories={memories} memoryError={memoryError} onForget={forget} onForgetAll={forgetAll}
                 trafficColours={trafficColours} setTrafficColours={setTrafficColours} />

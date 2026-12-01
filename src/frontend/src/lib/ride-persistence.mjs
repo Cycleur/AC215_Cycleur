@@ -106,6 +106,7 @@ export function createRideWriter({ save, onSubmitted = () => {}, onSaved = () =>
         },
         flush: () => Promise.all([...states.values()].map(s => { clearTimeout(s.timer); return run(s); })),
         hasPending: () => [...states.values()].some(s => s.jobs.length),
+        pending: id => !!states.get(id)?.jobs.length,
         discard,
         discardAll() { for (const id of states.keys()) discard(id); },
         cancel() { cancelled = true; for (const id of states.keys()) discard(id); },

@@ -12,6 +12,10 @@ import { spring, settleTime, reducedMotion } from './spring';
 import { matchColor } from './palette';
 
 const COLOR_ALPHA = 0.66;
+// Each coloured cell has a thin white edge, which sets the cells apart up close. Zoomed out the cells shrink but the
+// edge does not, until the edges are most of what is seen and the heatmap turns grey-white: the edge fades out as a
+// cell's radius on screen falls from EDGE_FULL_PX to EDGE_NONE_PX, and the colour is laid on a little thicker instead.
+const EDGE_FULL_PX = 18, EDGE_NONE_PX = 8, ZOOMED_OUT_ALPHA = 0.14;
 const GLASS_RIPPLE = 0.45;       // seconds for the glass to ripple from the route to the farthest cell
 const SHEEN_PERIOD = 2.2;        // seconds for one band of light to cross the field
 const WAVE_SPREAD = 0.32;        // seconds between the nearest and the farthest cell when showing or hiding
@@ -224,8 +228,13 @@ export const HexField = L.Renderer.extend({
         const sheenAt = scanning ? (((now - this._t0) / 1000 / SHEEN_PERIOD) % 1) * 1.6 - 0.3 : 0;
         const t = now / 1000;
 
+        let edge = null;                              // how much of the white edge to draw at this zoom, 0..1
         for (const cell of this._cells.values()) {
             if (cell.z !== zoom) this._project(cell, zoom);
+            if (edge === null) {
+                const p = cell.proj, radius = Math.hypot(p[2] - p[0], p[3] - p[1]);
+                edge = Math.min(1, Math.max(0, (radius - EDGE_NONE_PX) / (EDGE_FULL_PX - EDGE_NONE_PX)));
+            }
             const cx = cell.proj[0] + ox, cy = cell.proj[1] + oy;
             if (cx < -60 || cy < -60 || cx > this._w + 60 || cy > this._h + 60) continue;
             const dn = cell.d / this._maxD;
@@ -271,13 +280,15 @@ export const HexField = L.Renderer.extend({
             }
             if (colour > 0.004) {
                 this._path(ctx, cell, ox, oy, scale);
-                ctx.globalAlpha = COLOR_ALPHA * colour * visible;
+                ctx.globalAlpha = (COLOR_ALPHA + ZOOMED_OUT_ALPHA * (1 - edge)) * colour * visible;
                 ctx.fillStyle = cell.color;
                 ctx.fill();
-                ctx.globalAlpha = 0.5 * colour * visible;
-                ctx.strokeStyle = '#ffffff';
-                ctx.lineWidth = 0.6;
-                ctx.stroke();
+                if (edge > 0.02) {
+                    ctx.globalAlpha = 0.5 * edge * colour * visible;
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 0.6;
+                    ctx.stroke();
+                }
                 const crest = 4 * colour * (1 - colour);           // a brief highlight while the colour arrives
                 if (crest > 0.02) {
                     ctx.globalAlpha = 0.28 * crest * visible;
