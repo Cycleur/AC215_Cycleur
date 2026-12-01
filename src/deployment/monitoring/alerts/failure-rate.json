@@ -1,0 +1,46 @@
+{
+  "displayName": "Cycleur: route or advisor failing",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "More than 20% of route planning or advisor requests failed on our side in 15 minutes (HTTP 5xx, or a stream that ended with a 5xx error event).\n\nCheck: Cycleur System Health \u2192 Recent Warnings & Errors; copy a request_id and search `jsonPayload.request_id=\"\u2026\"` in Logs Explorer to see the API, Model Service and RAG lines of that request. With little traffic, one failed request can be enough to trigger this."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Failure rate above 20% (per feature, 15 minutes)",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/cycleur_api_failures\" AND resource.type=\"cloud_run_revision\" AND metric.label.\"feature\"=one_of(\"route\",\"advisor\")",
+        "aggregations": [
+          {
+            "alignmentPeriod": "900s",
+            "perSeriesAligner": "ALIGN_RATE",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.\"feature\""
+            ]
+          }
+        ],
+        "denominatorFilter": "metric.type=\"logging.googleapis.com/user/cycleur_api_requests\" AND resource.type=\"cloud_run_revision\" AND metric.label.\"feature\"=one_of(\"route\",\"advisor\")",
+        "denominatorAggregations": [
+          {
+            "alignmentPeriod": "900s",
+            "perSeriesAligner": "ALIGN_RATE",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.\"feature\""
+            ]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0.2,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  }
+}

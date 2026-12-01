@@ -1,0 +1,153 @@
+'use client';
+// Under the message box, like a chat app's model picker: how wide to search for a nicer route, and where the scores come
+// from. Plain text on the map (white on the dark imagery, dark on the light maps); a click opens a menu upwards.
+//   Close / Balanced / Wide   how much longer than the shortest route the options may be (hover: the exact limits)
+//   Effort                    live scores only: Medium (the GPUs that are up) or Extra (warm up all of them, password)
+//   Scores                    Precomputed (made in advance, fast) or Live (by the model, now)
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Icon } from './icons';
+
+// Each search: a share of the shortest route and at most so many km longer (the smaller wins; the API allows 10 km)
+export const TIERS = [
+    { id: 'close', name: 'Close', detour: 0.5, km: 2, note: 'Near the shortest route. Quickest.' },
+    { id: 'balanced', name: 'Balanced', detour: 0.75, km: 5, note: 'Some room for a nicer way.' },
+    { id: 'wide', name: 'Wide', detour: 1, km: 10, note: 'The most choice. A little slower.' },
+];
+export const DEFAULT_LIMITS = { detour: 1, km: 10 };
+export const tierOf = limits => TIERS.find(t => t.detour === limits?.detour && t.km === limits?.km);
+
+const SOURCES = [
+    ['precomputed', 'Precomputed', 'Scored in advance. Fast.'],
+    ['live', 'Live', 'Scored as you ask. Slower.'],
+];
+const EFFORTS = [['medium', 'Medium'], ['extra', 'Extra']];
+const SIDE_W = 236;                 // the side panel's width: it opens on the right of the menu where it fits, else on the left
+
+const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+// limits / onLimits({detour, km}); source / onSource; gpu: useGpuWarm(); effort ('medium' | 'extra') / onEffort
+export default function SearchMenu({ limits, onLimits, source, onSource, gpu, effort, onEffort }) {
+    const [open, setOpen] = useState(false);
+    const [side, setSide] = useState(null);         // {kind: 'tier' | 'effort' | 'source', id?, bottom}
+    const [left, setLeft] = useState(false);        // no room on the right of the menu: the side panel opens on its left
+    const box = useRef(null);
+    const menu = useRef(null);
+    const tier = tierOf(limits) || TIERS[TIERS.length - 1];
+    const live = source === 'live';
+    const showEffort = live && gpu.configured;
+
+    useEffect(() => {
+        if (!open) return undefined;
+        const away = e => { if (!box.current?.contains(e.target)) setOpen(false); };
+        const key = e => {
+            if (e.key === 'Escape') { e.preventDefault(); setOpen(false); }
+            const n = Number(e.key);
+            if (n >= 1 && n <= TIERS.length && !e.target.closest?.('input, textarea')) { e.preventDefault(); pick(TIERS[n - 1]); }
+        };
+        document.addEventListener('pointerdown', away);
+        document.addEventListener('keydown', key);
+        return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open]);
+    useEffect(() => { if (!open) setSide(null); }, [open]);
+    // The menu stays over its text; the side panel goes on its right when that fits in the window, else on its left.
+    // Decided as the menu opens (and again if the window is resized), so it never jumps sides while hovering.
+    useLayoutEffect(() => {
+        if (!open) return undefined;
+        const place = () => {
+            const m = menu.current?.getBoundingClientRect();
+            if (m) setLeft(m.right + 8 + SIDE_W > window.innerWidth - 4);
+        };
+        place();
+        window.addEventListener('resize', place);
+        return () => window.removeEventListener('resize', place);
+    }, [open]);
+
+    // The side panel lines up with the bottom of the row it belongs to, and grows upwards
+    function show(kind, id, row) {
+        const m = menu.current?.getBoundingClientRect(), r = row.getBoundingClientRect();
+        if (!m) return;
+        setSide({ kind, id, bottom: m.bottom - r.bottom });
+    }
+    function pick(t) { onLimits({ detour: t.detour, km: t.km }); setOpen(false); }
+
+    const effortName = effort === 'extra' ? 'Extra' : 'Medium';
+    const detail = live ? `Live · ${effortName}` : 'Precomputed';
+    const sideTier = side?.kind === 'tier' && TIERS.find(t => t.id === side.id);
+
+    return (
+        <div className="search-menu" ref={box}>
+            <button type="button" className="search-pill" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}
+                aria-label={`Search: ${tier.name}, ${detail}`}>
+                <b>{tier.name}</b><span>{detail}</span>
+            </button>
+            {open && (
+                <div className="sm-menu" ref={menu} role="menu" aria-label="Search" onMouseLeave={() => side?.kind === 'tier' && setSide(null)}>
+                    {TIERS.map((t, i) => (
+                        <button key={t.id} type="button" role="menuitemradio" aria-checked={t.id === tier.id} className="sm-item"
+                            onMouseEnter={e => show('tier', t.id, e.currentTarget)} onFocus={e => show('tier', t.id, e.currentTarget)} onClick={() => pick(t)}>
+                            <span>{t.name}</span>
+                            {t.id === tier.id && <Icon name="check" size={16} />}
+                            <kbd>{i + 1}</kbd>
+                        </button>
+                    ))}
+                    <hr />
+                    {showEffort && (
+                        <>
+                            <button type="button" className="sm-item sm-sub" aria-haspopup="menu" aria-expanded={side?.kind === 'effort'}
+                                onMouseEnter={e => show('effort', null, e.currentTarget)} onClick={e => show('effort', null, e.currentTarget)}>
+                                <span>Effort</span><small>{effortName}</small><Icon name="chevron" size={14} />
+                            </button>
+                            <hr />
+                        </>
+                    )}
+                    <button type="button" className="sm-item sm-sub" aria-haspopup="menu" aria-expanded={side?.kind === 'source'}
+                        onMouseEnter={e => show('source', null, e.currentTarget)} onClick={e => show('source', null, e.currentTarget)}>
+                        <span>Scores</span><small>{live ? 'Live' : 'Precomputed'}</small><Icon name="chevron" size={14} />
+                    </button>
+
+                    {side && (
+                        <div className={left ? 'sm-side left' : 'sm-side'} style={{ bottom: side.bottom }} role={sideTier ? 'note' : 'menu'}>
+                            {sideTier && (
+                                <>
+                                    <p className="sm-title">{sideTier.name} search</p>
+                                    <dl>
+                                        <dt>Detour</dt><dd>+{Math.round(sideTier.detour * 100)}% of the shortest</dd>
+                                        <dt>At most</dt><dd>+{sideTier.km} km</dd>
+                                    </dl>
+                                    <p className="sm-note">{sideTier.note}</p>
+                                </>
+                            )}
+                            {side.kind === 'effort' && (
+                                <>
+                                    <p className="sm-note">More GPUs: faster live scores, higher cost.</p>
+                                    {EFFORTS.map(([id, name]) => (
+                                        <button key={id} type="button" role="menuitemradio" aria-checked={effort === id} className="sm-item"
+                                            onClick={() => { onEffort(id); setOpen(false); }}>
+                                            <span>{name}</span>
+                                            {id === 'medium' && <em>Recommended</em>}
+                                            {id === 'extra' && <small>{gpu.on ? (gpu.starting ? `Starting ${gpu.gpus}…` : `${gpu.gpus} on · ${clock(gpu.left)}`) : `${gpu.gpus} GPUs · password`}</small>}
+                                            {effort === id && <Icon name="check" size={16} />}
+                                        </button>
+                                    ))}
+                                </>
+                            )}
+                            {side.kind === 'source' && (
+                                <>
+                                    <p className="sm-note">Where the scores of the places come from.</p>
+                                    {SOURCES.map(([id, name, note]) => (
+                                        <button key={id} type="button" role="menuitemradio" aria-checked={source === id} className="sm-item sm-two"
+                                            onClick={() => { onSource(id); setOpen(false); }}>
+                                            <span>{name}<small>{note}</small></span>
+                                            {source === id && <Icon name="check" size={16} />}
+                                        </button>
+                                    ))}
+                                </>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}

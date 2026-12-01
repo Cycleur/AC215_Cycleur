@@ -131,7 +131,7 @@ def _run(args: dict, ctx: ToolContext) -> ToolResult:
     shown = [fact for fact in facts if fact[0] not in hidden]
     looks = f", expected to be {quality}" if quality else ""
     summary = f"Sunrise {sunrise:%H:%M}, sunset {sunset:%H:%M}{looks}; {light}."
-    data = {"daylight": dict(facts), "assumed_speed_kmh": ride.SPEED_KMH}
+    data = {"daylight": dict(facts), "assumed_speed_kmh": ride.speed(ctx)}
     if not quality:
         data["note"] = "No forecast of how the sunset will look: do not guess it."
     return ToolResult(data=data, summary=summary, scores=facts, shown=shown, sources=sources, note=note)

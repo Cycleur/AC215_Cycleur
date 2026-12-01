@@ -58,6 +58,34 @@ gcloud scheduler jobs create http greenpath-gpu-tick --project $P --location us-
 To turn them off by hand: `gcloud run services update greenpath-model-service --region us-east4 --min 0`. A minimum set by
 hand to anything above 0 is set back to 0 by the next check.
 
+### Monitoring
+
+Every service prints one JSON line per request or event (`api/logging.py`: path, status, latency, `request_id`, and for
+routes the cells, batches and timings). Cloud Run sends these lines to Cloud Logging, and the monitoring only counts them:
+each log-based metric in `monitoring/metrics/` counts the lines that match its filter, and the dashboard
+**Cycleur System Health** (`monitoring/dashboard.json`) draws them per hour. Create or update all of it in the container:
+
+```sh
+./scripts/monitoring.sh
+```
+
+| Chart | Answers | Counted from |
+|---|---|---|
+| Frontend Uptime | Does the site open? | the uptime check on the home page, every 5 minutes |
+| Failure Rate (route / advisor / other API) | Do requests fail on our side? | API lines with status ≥ 500, or a stream that ended with a 5xx error event; `/gpu` polling left out |
+| Gemini Fallback Rate | Did Gemini fail to read the wish? | `/route/stream` and `/route` lines with `used_fallback` |
+| Model Batches With Missing Images | Is the model asked for cells it cannot score? | Model Service `prediction_completed` lines with `unscored_count > 0` |
+| Advisor Data Sources That Failed | Which outside source is down or slow? | `advisor_tool_failed` lines, by tool (weather, sunset, elevation, knowledge, traffic) |
+| Recent Warnings & Errors | What went wrong? | every WARNING or ERROR line of the API, Model and RAG services |
+
+Two alerts (`monitoring/alerts/`) email `ALERT_EMAIL` from `.env`: the home page fails from two or more regions for 10
+minutes, or more than 20% of route or advisor requests fail within 15 minutes (with little traffic, one failure can be
+enough). Without `ALERT_EMAIL` the script skips them.
+
+To follow one failure: open it in Recent Warnings & Errors, copy its `request_id`, and search Logs Explorer for
+`jsonPayload.request_id="…"`: the API, Model Service and RAG lines of that request appear together. A metric counts from
+the moment it is created, not backwards; with little traffic, look at the last 7 days.
+
 ## Kubernetes on GKE
 
 The same images on a GKE cluster, built the way the Kubernetes tutorial builds it: Pulumi for the cloud pieces,

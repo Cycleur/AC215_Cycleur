@@ -19,6 +19,8 @@ data:
   # deploy-k8s.sh fills these in for your project
   GCP_PROJECT: ""
   GREENPATH_BUCKET: ""
+  FIREBASE_PROJECT_ID: ""
+  FIRESTORE_DATABASE_ID: "(default)"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -47,9 +49,13 @@ spec:
           env:
             - name: SUNSETHUE_API_KEY # deploy-k8s.sh makes the Secret from .env; without it sunset times are computed locally
               valueFrom: { secretKeyRef: { name: sunsethue, key: api-key, optional: true } }
+            - name: TOMTOM_API_KEY # deploy-k8s.sh makes the Secret from .env; without it there is no live traffic
+              valueFrom: { secretKeyRef: { name: tomtom, key: api-key, optional: true } }
           resources:
-            requests: { cpu: 500m, memory: 1Gi }
-            limits: { memory: 2Gi } # the same memory as on Cloud Run
+            requests: { cpu: 500m, memory: 1Gi } # about what it uses with one region loaded (Cloud Run p99 ~1 GiB)
+            # Each region it serves stays in memory (road graph, scores), so switching areas adds up. Cloud Run gives it
+            # 8 GiB; a web node (e2-standard-2) has only about 6 GiB for all its pods, so 4 GiB here.
+            limits: { memory: 4Gi }
           readinessProbe:
             httpGet: { path: /, port: http }
             periodSeconds: 5

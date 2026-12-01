@@ -6,8 +6,10 @@
 // ↑/↓ pick one, Enter or a click starts it, Esc closes the list.
 // Each time the scanning light fades out in the distance, the box catches it (catchLight.js).
 import { useEffect, useRef, useState } from 'react';
+import { useAuth } from './AuthProvider';
 import { passedCue, playCatch } from './catchLight';
 import Composer from './Composer';
+import AuthCallout from './AuthCallout';
 import HomeLandscape from './HomeLandscape';
 import { Icon } from './icons';
 import Wordmark from './Wordmark';
@@ -26,6 +28,7 @@ function CatchLayer({ kind }) {
 }
 
 export default function Home({ open, value, onChange, onStart, onExplore }) {
+    const { user } = useAuth();
     const input = useRef(null);
     const video = useRef(null);
     const search = useRef(null);
@@ -142,9 +145,10 @@ export default function Home({ open, value, onChange, onStart, onExplore }) {
                         </ul>
                     ) : null}
                 </div>
-                <button type="button" className="home-explore" onClick={onExplore}>
+                {user && <button type="button" className="home-explore" onClick={onExplore}>
                     Or open the map first <Icon name="chevron" size={18} />
-                </button>
+                </button>}
+                <AuthCallout onGuest={() => value.trim() ? onStart(value.trim()) : onExplore()} onExplore={onExplore} />
             </div>
         </section>
     );

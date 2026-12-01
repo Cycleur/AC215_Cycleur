@@ -74,4 +74,3 @@ class TileScore(Tile):
         elif any(not SCORE_MIN <= value <= SCORE_MAX for value in self.scores.values()):
             raise ValueError(f"scores must be in [{SCORE_MIN}, {SCORE_MAX}]")
         return self
-

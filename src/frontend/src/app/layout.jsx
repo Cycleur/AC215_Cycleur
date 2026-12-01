@@ -1,3 +1,4 @@
+import AuthProvider from '@/components/AuthProvider';
 import './global.css';
 
 export const metadata = {
@@ -18,10 +19,15 @@ export const viewport = {
     themeColor: '#1b4332',
 };
 
+// Appearance (Settings): the dark theme is put on <html> before the first paint, so a dark page never flashes white.
+// The page keeps it up to date afterwards (app/page.jsx); the attribute differs from the server's HTML on purpose.
+const THEME_SCRIPT = "try{if(localStorage.getItem('cycleur-theme')==='dark')document.documentElement.dataset.theme='dark'}catch(e){}";
+
 export default function RootLayout({ children }) {
     return (
-        <html lang="en">
-            <body>{children}</body>
+        <html lang="en" suppressHydrationWarning>
+            <head><script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} /></head>
+            <body><AuthProvider>{children}</AuthProvider></body>
         </html>
     );
 }

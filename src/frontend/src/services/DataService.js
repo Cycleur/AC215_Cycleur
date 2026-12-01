@@ -1,10 +1,30 @@
+import { firebaseAuth } from '@/lib/firebase';
+import { sessionFetch } from '@/lib/auth-session.mjs';
 import { readNdjson } from '@/lib/ndjson.mjs';
 
 // Browser requests stay on the frontend origin; Next.js authenticates to the private API.
 const BASE_API_URL = '/api';
+const authFetch = (input, options, expectedUid) => {
+    const user = firebaseAuth().currentUser;
+    if (expectedUid && user?.uid !== expectedUid) return Promise.reject(new DOMException('Account changed', 'AbortError'));
+    return sessionFetch(user, input, options);
+};
+
+async function historyRequest(path, method, body, signal, expectedUid) {
+    const response = await authFetch(BASE_API_URL + path, { method, signal,
+        headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }, expectedUid);
+    const result = await response.json();
+    signal?.throwIfAborted();
+    if (!response.ok) {
+        const error = new Error(typeof result.detail === 'string' ? result.detail : 'Could not save or load ride history.');
+        error.status = response.status;
+        throw error;
+    }
+    return result;
+}
 
 async function request(path, body) {
-    const response = await fetch(BASE_API_URL + path, body === undefined ? undefined : {
+    const response = await authFetch(BASE_API_URL + path, body === undefined ? undefined : {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     if (!response.ok) throw new Error(`API ${path} failed: ${response.status}`);
@@ -13,7 +33,7 @@ async function request(path, body) {
 
 // POST JSON and return the response; a failure becomes an Error carrying the API's message in `message` and the HTTP code in `status`
 async function post(path, body, signal) {
-    const response = await fetch(BASE_API_URL + path, {
+    const response = await authFetch(BASE_API_URL + path, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
     });
     if (!response.ok) {
@@ -26,8 +46,20 @@ async function post(path, body, signal) {
 }
 
 const DataService = {
+    DeleteAccountData: expectedUid => historyRequest('/users/me', 'DELETE', undefined, undefined, expectedUid),
+    SyncUser: expectedUid => historyRequest('/users/me', 'PUT', {}, undefined, expectedUid),
+    // Remembered riding habits. Remember names a question: the server keeps what its answer proposed.
+    Memories: (signal, expectedUid) => historyRequest('/users/me/memories', 'GET', undefined, signal, expectedUid),
+    Remember: (turnId, rideId, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(turnId), 'PUT', { ride_id: rideId }, undefined, expectedUid),
+    Forget: (id, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(id), 'DELETE', undefined, undefined, expectedUid),
+    ForgetAll: expectedUid => historyRequest('/users/me/memories', 'DELETE', undefined, undefined, expectedUid),
+    Rides: (signal, expectedUid) => historyRequest('/rides', 'GET', undefined, signal, expectedUid),
+    GetRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'GET', undefined, signal, expectedUid),
+    SaveRide: (id, body, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'PUT', body, signal, expectedUid),
+    DeleteRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'DELETE', undefined, signal, expectedUid),
+    ClearRides: (signal, expectedUid) => historyRequest('/rides', 'DELETE', undefined, signal, expectedUid),
     RagChat: async (question) => {
-        const response = await fetch('/api/rag/chat', {
+        const response = await authFetch('/api/rag/chat', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ question }),
         });

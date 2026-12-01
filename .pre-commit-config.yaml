@@ -1,0 +1,16 @@
+# Checks that run before every commit, once per clone: `pip install pre-commit && pre-commit install`.
+# The Lint workflow (.github/workflows/lint.yml) runs the same file on GitHub for every push and pull request.
+# They only check, never change files. Skip them for one commit with `git commit --no-verify`; GitHub still checks.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check                         # the rules in ruff.toml: syntax errors, undefined names, unused imports
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml                         # workflows, docker-compose and k8s files must parse
+        args: [--allow-multiple-documents]     # k8s files hold several documents separated by ---
+      - id: check-added-large-files            # model weights and data belong in the bucket, not in git
+        args: [--maxkb=1000]
+      - id: detect-private-key                 # keys stay in ../secrets, outside the repo

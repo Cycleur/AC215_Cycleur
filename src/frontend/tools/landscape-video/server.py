@@ -80,5 +80,5 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-print(f"open http://localhost:3205/ and run record()", flush=True)
+print("open http://localhost:3205/ and run record()", flush=True)
 http.server.HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()

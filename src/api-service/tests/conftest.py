@@ -8,6 +8,7 @@ os.environ.setdefault("DEFAULT_REGION", "city_ma_boston_big")      # the Boston 
 import pytest  # noqa: E402
 
 from api import score_cache  # noqa: E402
+from test_rides import database  # noqa: E402, F401  (the Firestore fake, for every test file that saves rides or memories)
 
 
 @pytest.fixture(autouse=True)
@@ -16,3 +17,17 @@ def empty_score_cache():
     score_cache.clear()
     yield
     score_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def authenticated_route_tests(request):
+    """Existing route tests exercise routing; auth tests use the real dependency."""
+    if request.node.path.name == "test_auth.py":
+        yield
+        return
+    from api.auth import require_user
+    from api.service import app
+
+    app.dependency_overrides[require_user] = lambda: {"uid": "route-test-user"}
+    yield
+    app.dependency_overrides.pop(require_user, None)

@@ -10,6 +10,14 @@ RUN npm ci
 # Copy source files
 COPY . .
 
+# Public Firebase settings are embedded by Next.js during the build.
+ARG NEXT_PUBLIC_FIREBASE_API_KEY=AIzaSyB3zO2UhfeM1k1yw5oNf6NbB21Mrhf0tt8
+ARG NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=organic-victory-508017-v9.firebaseapp.com
+ARG NEXT_PUBLIC_FIREBASE_PROJECT_ID=organic-victory-508017-v9
+ARG NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=organic-victory-508017-v9.firebasestorage.app
+ARG NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=962868787976
+ARG NEXT_PUBLIC_FIREBASE_APP_ID=1:962868787976:web:41a367acc1539cceba4abd
+
 # Build the Next.js app
 # The repository has no public assets yet; COPY below still needs the directory.
 RUN mkdir -p public && npm run build

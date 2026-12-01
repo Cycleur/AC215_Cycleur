@@ -1,0 +1,58 @@
+"""How scorer.py finds each cell's tile and scores it (stand-ins: conftest.py)."""
+import time
+
+import pandas as pd
+import pytest
+
+import scorer
+from conftest import Bucket, cells, png
+
+
+def test_the_index_holds_the_dataset_and_the_region_cells():
+    assert sorted(scorer.INDEX.index) == ["a", "b", "c", "d"]
+
+
+def test_a_usable_tile_wins_when_a_cell_is_in_two_files():
+    both = pd.DataFrame({"h3_index": ["x", "x"], "tile_path": [None, "t.png"], "tile_ok": [False, True],
+                         "tile_reason": ["mostly_black", None]})
+    assert scorer.best(both).loc["x", "tile_path"] == "t.png"
+
+
+def test_cells_come_back_in_request_order_with_the_reason_when_unscored():
+    results = scorer.score_cells(["c", "d", "unknown", "a"])
+    assert [(r["h3_index"], r["status"]) for r in results] == [
+        ("c", "no_naip_coverage"), ("d", "ok"), ("unknown", "not_downloaded"), ("a", "ok")]
+    assert results[0]["scores"] is None and results[2]["scores"] is None
+
+
+def test_each_cell_is_scored_from_its_own_tile():
+    white, black = scorer.score_cells(["a", "b"])
+    assert white["scores"] == {target: 1.0 for target in scorer.TARGETS}
+    assert black["scores"] == {target: 0.0 for target in scorer.TARGETS}
+
+
+def test_images_are_scored_in_batches(monkeypatch):
+    monkeypatch.setattr(scorer, "BATCH_SIZE", 2)
+    timings = {}
+    rows = scorer.score_images([png(0), png(255), png(0), png(255), png(0)], timings)
+    assert [row["score_0"] for row in rows] == [0.0, 1.0, 0.0, 1.0, 0.0]
+    assert timings["decode"] >= 0 and timings["model"] >= 0
+
+
+def test_nothing_is_downloaded_when_no_cell_is_usable(bucket, monkeypatch):
+    monkeypatch.setattr(bucket, "cat", lambda paths: pytest.fail("no tile should be downloaded"))
+    assert scorer.score_cells(["c"])[0]["status"] == "no_naip_coverage"
+
+
+def test_a_region_added_while_running_is_found_at_most_once_a_minute(bucket, monkeypatch):
+    bucket.put("regions/r2/cells.parquet", cells(("e", "tiles/a.png", True, None)), updated="2026-02-01")
+    monkeypatch.setitem(scorer._look, "at", time.monotonic())          # the bucket was just listed
+    assert scorer.score_cells(["e"])[0]["status"] == "not_downloaded"
+    monkeypatch.setitem(scorer._look, "at", time.monotonic() - 61)     # a minute later it looks again
+    assert scorer.score_cells(["e"])[0]["status"] == "ok"
+
+
+def test_the_service_refuses_to_start_without_dataset_cells(monkeypatch):
+    monkeypatch.setattr(scorer, "FS", Bucket())
+    with pytest.raises(AssertionError, match="no cells found"):
+        scorer.load_index()

@@ -3,40 +3,121 @@
 What is still to do, then what changed in this milestone. The full previous README is in the git history
 (`git show a98148d:README.md`).
 
+## CI and tests
+
+[![Lint](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/lint.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/lint.yml)
+[![api-service](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/api-service.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/api-service.yml)
+[![rag-service](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/rag-service.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/rag-service.yml)
+[![model-service](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/model-service.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/model-service.yml)
+[![frontend](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/frontend.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/frontend.yml)
+[![data pipeline](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/data-pipeline.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/data-pipeline.yml)
+[![System test](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/system-test.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/system-test.yml)
+
+GitHub Actions checks every push and pull request: lint on the whole repo, then, for each component that changed, its
+tests with coverage and its Docker image. The system test starts the real frontend and API containers and goes through
+the app as a user. Coverage: api-service 95%, rag-service 87%, model-service 99% (CI fails below 70%). What runs when,
+what each kind of test covers, and how to run them yourself: [docs/testing.md](docs/testing.md).
+
+Run the app with one command, no keys and no cloud access (the keyword wish reader and the Boston test area, with its
+precomputed scores):
+
+```sh
+docker compose -f docker-compose.ci.yml up --build
+```
+
+Then open http://localhost:3000 (the API's own docs: http://localhost:9000/docs). The test area has precomputed scores
+for about 72% of its cells, and there is no Model Service: a ride whose cells all have scores is planned in full,
+others stop with a Model Service error. Saving rides and the assistant need the cloud keys of the full setup below.
+
+## Firebase Authentication (Phase 1)
+
+The existing homepage is public and appears first, with a compact Google/guest invitation. Opening
+the map or starting a ride signs visitors in anonymously without a modal, carrying their description
+into the map. Email/account modals open only from explicit actions; signing out returns to the hero.
+Sync benefits are marked as coming soon until Phase 2.
+
+The account button sits above Settings in the sidebar. Google, email/password, verification emails,
+password reset, guest login and sign-out use Firebase Authentication. Guests upgrade by linking a
+credential to their current UID. A credential conflict leaves the guest signed in; choosing
+"Sign in to an existing account instead" explicitly switches accounts without transferring rides.
+
+Run the existing local setup:
+
+```sh
+docker compose up -d --build api-service frontend
+docker compose exec -T api-service /.venv/bin/python -m pytest -q
+docker compose exec -T frontend npm test
+docker compose exec -T frontend node scripts/auth-smoke.mjs
+```
+
+Open http://localhost:3000. Use the same `-p <project>` on every command if an existing Compose
+project owns these containers. The opt-in smoke test uses real Firebase, creates disposable users,
+checks the local proxy, linking, conflicts and password login, then deletes its users. It sends no emails.
+For manual checks, sign in with Google; register with an inbox you control, follow the verification
+email and click "I verified my email"; then request a password reset and sign in with the new password.
+Start a ride as a guest, upgrade it, and confirm the ride remains. Switch to another account and
+confirm its sidebar and conversation do not contain the previous user's rides, including after reload
+and while a route request is pending. Also check sign-out in a second open tab.
+
+Configuration is in `.env.example`. Compose supplies the provided public Firebase web configuration;
+for Next.js outside Docker, put the `NEXT_PUBLIC_FIREBASE_*` values in `src/frontend/.env.local`.
+The Firebase app peer overrides keep Firebase 12 on its matching Node-compatible app packages.
+Production builds accept the same values as Docker build arguments because Next.js embeds them at
+build time. Add localhost (and any eventual application hostname) to Firebase Authentication's
+authorized domains if Google reports `auth/unauthorized-domain`.
+
+For separate local data/LLM accounts, set `GREENPATH_STORAGE_CREDENTIALS=/secrets/data-service-account.json`
+only when that mounted account can read `GREENPATH_BUCKET`. Region files use this optional override;
+Gemini and service-to-service authentication keep the existing API ADC. Cloud defaults remain unchanged.
+
+The API uses `FIREBASE_PROJECT_ID` and existing Application Default Credentials: the local read-only
+service-account mount, or Cloud Run/GKE workload identity. No Admin keys enter the frontend.
+All application endpoints require a Firebase ID token, including anonymous tokens; the health
+endpoint and API documentation remain public. Token verification checks signature, audience, issuer
+and expiry using Firebase Admin. It does not perform the optional per-request revocation lookup.
+Email verification status is shown in Account; unverified users can still plan rides in Phase 1.
+
+The proxy forwards user identity in `Authorization` and puts Cloud Run's separate service identity
+in `X-Serverless-Authorization`. Internal HTTP and GKE ingress do not require a Cloud Run token.
+For a Cloud Run custom domain, set `API_SERVICE_AUDIENCE` to its canonical service URL.
+The provider cancels requests and unmounts account state on UID changes, including changes in another
+tab. Local rides and preferences are keyed by UID; old unowned ride history is discarded, and linking
+keeps the existing guest history. Rides remain browser-local; Firestore ride persistence is not included.
+
 ## Still to do
 **Owners:** ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square) ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square) ![Hailang](https://img.shields.io/badge/Hailang-e07a1f?style=flat-square) ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
 
 **Storage**
-- [ ] User accounts, and storage for each user's history ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
+- [x] Firestore persistence for each user's history ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
 
-- [ ] Shared data storage for the satellite tiles and the road networks (now packed into the image), plus a tool that
+- [x] Shared data storage for the satellite tiles and the road networks (now packed into the image), plus a tool that
       downloads the road network and tiles for a new area automatically and keeps the files organized (like data-collector) ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
 
 **Routing and the agent**
 
 - [ ] Use speed limits, street lights, turn restrictions and traffic signals: some of it in routing itself, all of it
       recorded for the agent ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [ ] Agent architecture: its own service, or part of api-service; decide which routing information is useful to send to the LLM ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [ ] A place-name (geocoding) API, so the start and the destination can be typed ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [ ] Revisit how the routing search area is divided: should it be smaller? Could we sample every other cell to be 
+- [x] Agent architecture: its own service, or part of api-service; decide which routing information is useful to send to the LLM ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
+- [x] A place-name (geocoding) API, so the start and the destination can be typed ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
+- [x] Revisit how the routing search area is divided: should it be smaller? Could we sample every other cell to be 
       faster and plan longer routes?![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [ ] Read through, clean up and consolidate the code ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [ ] Sunset and weather APIs ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
+- [x] Read through, clean up and consolidate the code ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
+- [x] Sunset and weather APIs ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
 - [ ] Fine-tune a new "Expert" language style ![Hailang](https://img.shields.io/badge/Hailang-e07a1f?style=flat-square)
 
 **Frontend**
 
 - [ ] How the two inputs (the agent and route planning) work together ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [ ] Sign-in and account management ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
+- [x] Sign-in and account management (Phase 1) ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
 
 
 
 **Backend and deployment**
 
-- [ ] Automated CI/CD ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [ ] Monitoring for the model and the other services ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
-- [ ] W&B logging for model training ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
-- [ ] Final deployment and integration for milestone 4 ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
+- [x] Automated CI/CD ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
+- [x] Monitoring for the model and the other services ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
+- [x] W&B logging for model training ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
+- [x] Final deployment and integration for milestone 4 ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
 
 
 **Evaluation**
@@ -45,28 +126,10 @@ What is still to do, then what changed in this milestone. The full previous READ
 - [ ] Service speed test (Model running time/downloading time) (CPUs/GPUs) (GKE/Cloud Run) ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
 
 
-**After milestone 4 (in this order)**
-
-1. - [ ] Routing correctness: the extra options must stay within the rider's detour limit (some go over it now)
-2. - [ ] Live scores in small batches: ~200 cells each, up to 48 at a time on the 6 GPUs (14,000 cells as ~70 batches
-      instead of 30), so warm GPUs share the work evenly; compare `timings_ms` before and after
-3. - [ ] Faster route search (10-14 s on long rides, in both modes): find the slowest step from `timings_ms`, then cut
-      the repeated shortest-path runs
-4. - [ ] API: load the default region's road graph when the API starts, so the first ride after a restart does not wait
-5. - [ ] The fine-tuned language style, after a small evaluation against Gemini (accuracy, latency, cost); Gemini stays the fallback
-6. - [ ] A smarter agent: first 2-3 concrete scenarios (e.g. "shorter", "avoid big roads" on a planned ride), then its
-      tools and an evaluation
-7. - [ ] One connected road network instead of separate regions: roads built per state and cut into tiles (H3
-      resolution 6, OpenStreetMap node ids, so tiles join at their edges), scores stored by the same tiles and filled in
-      over time. A ride loads only the tiles around it, so it can cross what are now separate regions; missing roads end
-      the network, missing scores count as neutral (grey). Existing aerial tiles and scores are reused, only the road
-      graph is rebuilt. About 1-2 weeks; the first ride in an area is 0.3-1 s slower, long rides get faster, and
-      "good / poor" needs a new reference (the whole state instead of the region)
-
 **Later (12.1-12.14), smaller ideas**
 
 - [ ] Click a point on a route to see Street View
-- [ ] Sign in with Google (in progress)
+- [x] Sign in with Google
 - [ ] Image + text (multimodal) input
 - [ ] Small local adjustments to a chosen route
 - [ ] Routing through several waypoints

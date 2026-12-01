@@ -1,6 +1,6 @@
 'use client';
-// The two ends of the ride, like the directions panel of a map app: type a place (or tap the map) in either field, change
-// them as often as you like, swap them, and confirm. Nothing is planned until the confirm button is pressed.
+// The two ends of the ride, in one row just above the message box (start on the left): type a place (or tap the map) in
+// either field, change them as often as you like, swap them, and confirm. Nothing is planned until Confirm is pressed.
 import { useEffect, useRef, useState } from 'react';
 import DataService from '@/services/DataService';
 
@@ -103,7 +103,7 @@ export default function RoutePicker({ draft, armed, busy, canConfirm, canCancel,
                     );
                 })}
                 <button type="button" className="rp-swap" aria-label="Swap start and destination" title="Swap" onClick={onSwap}
-                    disabled={busy || (!draft.origin && !draft.destination)}>⇅</button>
+                    disabled={busy || (!draft.origin && !draft.destination)}>⇄</button>
             </div>
             {(canConfirm || canCancel || busy) && (
                 <div className="rp-actions">

@@ -1,0 +1,18 @@
+# Lint: the checks in .pre-commit-config.yaml (ruff with ruff.toml, YAML syntax, large files, private keys) on the whole
+# repo, for every push and pull request. The same file runs locally before each commit after `pre-commit install`.
+name: Lint
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pre-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pre-commit==4.7.0
+      - run: pre-commit run --all-files --show-diff-on-failure

@@ -13,4 +13,3 @@ def get_regions() -> dict:
         return {"regions": regions.list_regions()}
     except regions.RegionLoadError as exc:
         raise HTTPException(503, str(exc)) from exc
-

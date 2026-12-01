@@ -1,0 +1,10 @@
+{
+  "name": "cycleur_route_total",
+  "description": "Route requests that read the rider's wish with Gemini (/route/stream and /route)",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-api-service\"\njsonPayload.service=\"api-service\"\njsonPayload.event=\"route_completed\"\njsonPayload.http_path=(\"/route/stream\" OR \"/route\")",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1"
+  }
+}

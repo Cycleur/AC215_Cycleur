@@ -1,5 +1,6 @@
 """Ride advice: exactly three recommendations (weather, sunset, elevation). The numbers come from the tools, the model only
-words them, and every number it writes is checked against the facts it was given."""
+words them, and every number it writes is checked against the facts it was given. Current traffic, when it was checked,
+is not a fourth recommendation: it goes into the summary."""
 import json
 import re
 
@@ -24,6 +25,14 @@ INSTRUCTION = """Now answer the rider with ride advice, as JSON.
 - If a topic is "unavailable", say that you could not check it, without any number."""
 
 
+TRAFFIC_INSTRUCTION = """
+- "traffic" in the facts is the motor traffic right now on the streets beside the route. Add one sentence about it to the
+  summary: slow stretches, closures or reports, that it is the traffic now, and, if the data covers only part of the route,
+  that the rest is unknown. Never call the route clear, quiet or safe because of it."""
+NO_TRAFFIC_INSTRUCTION = """
+- "traffic" is "unavailable": say in one short sentence of the summary that live traffic could not be checked."""
+
+
 class Advice(BaseModel):
     summary: str
     weather: str
@@ -46,16 +55,24 @@ def _fallback(result: ToolResult) -> str:
 
 
 def compose(model, system: str, contents: list, question: str, results: dict[str, ToolResult], route_facts,
-            timeout_s: float, street_facts=()):
+            timeout_s: float, street_facts=(), traffic: ToolResult | None = None):
     """Return (summary, recommendations, (prompt tokens, output tokens))."""
     facts = {topic: ({"status": "ok", "facts": dict(results[topic].scores)} if results[topic].ok
                      else {"status": "unavailable"}) for topic in TOPICS}
+    if route_facts:      # so that "how long will it take?" can be answered with a number that passes the check
+        facts["route"] = dict(route_facts)
+    instruction = INSTRUCTION
+    if traffic is not None:
+        facts["traffic"] = {"status": "ok", "facts": dict(traffic.scores)} if traffic.ok else {"status": "unavailable"}
+        instruction += TRAFFIC_INSTRUCTION if traffic.ok else NO_TRAFFIC_INSTRUCTION
     quoted = question.replace("<", "(").replace(">", ")")
-    ask = types.Part(text=f"{INSTRUCTION}\n<data>\nRider's question: {quoted}\nFacts: {json.dumps(facts, ensure_ascii=False)}\n</data>")
+    ask = types.Part(text=f"{instruction}\n<data>\nRider's question: {quoted}\nFacts: {json.dumps(facts, ensure_ascii=False)}\n</data>")
     turn = types.Content(role="user", parts=[*contents[-1].parts, ask])      # one user turn, after the tool results
     allowed = {topic: (_allowed(results[topic].scores + route_facts) if results[topic].ok else set()) for topic in TOPICS}
     # street numbers belong in the summary only (the one-way warning), not in the weather, sunset or hill texts
     allowed["summary"] = set().union(*allowed.values()) | _allowed(route_facts) | _allowed(list(street_facts))
+    if traffic is not None and traffic.ok:
+        allowed["summary"] |= _allowed(traffic.scores)
     advice, wrong, tokens = None, {}, [0, 0]
     for _ in range(2):
         reply = model.generate(system, [*contents[:-1], turn], [], timeout_s, schema=Advice)

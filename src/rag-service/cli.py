@@ -42,7 +42,7 @@ def main(args=None):
     if args.query:
         query(args.chunk_type, args.question, args.n_results)
     if args.chat:
-        chat(args.chunk_type, args.question, args.n_results)
+        print(chat(args.chunk_type, args.question, args.n_results))    # the answer, for the person at the terminal (never logged)
         log_event("rag_completed", "RAG chat completed")
 
 

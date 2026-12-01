@@ -1,0 +1,35 @@
+# frontend: ESLint (eslint.config.mjs), the Node tests (tests/*.test.mjs), and the production Docker image (which runs
+# `next build`), when the frontend changes.
+name: frontend
+
+on:
+  push:
+    paths: &paths
+      - src/frontend/**
+      - "!**/*.md"
+      - .github/workflows/frontend.yml
+  pull_request:
+    paths: *paths
+
+jobs:
+  test:
+    name: Lint and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22            # the Node of the frontend image
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  image:
+    name: Docker image (next build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build src/frontend

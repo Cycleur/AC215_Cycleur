@@ -32,6 +32,7 @@ def test_unknown_regions(region_id):
 @pytest.mark.parametrize("error,expected", [(NotFound("missing"), regions.UnknownRegionError),
                                            (Forbidden("denied"), regions.RegionLoadError)])
 def test_bucket_path_and_errors(monkeypatch, error, expected):
+    monkeypatch.delenv("GREENPATH_STORAGE_CREDENTIALS", raising=False)
     client = Mock()
     monkeypatch.setattr(regions, "ROOT", None)
     monkeypatch.setattr(regions.storage, "Client", client)
@@ -44,3 +45,36 @@ def test_bucket_path_and_errors(monkeypatch, error, expected):
     blob.return_value.download_as_bytes.side_effect = error
     with pytest.raises(expected):
         regions.read("city_x", "cells.parquet")
+
+
+def test_storage_override_preserves_default_credentials(monkeypatch):
+    client = Mock()
+    monkeypatch.setattr(regions.storage, "Client", client)
+    monkeypatch.setenv("GCP_PROJECT", "project")
+    monkeypatch.setenv("GREENPATH_STORAGE_CREDENTIALS", "/secrets/data.json")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/secrets/llm.json")
+    monkeypatch.setenv("GREENPATH_BUCKET", "bucket")
+    regions._bucket()
+    client.from_service_account_json.assert_called_once_with("/secrets/data.json", project="project")
+    client.from_service_account_json.return_value.bucket.assert_called_once_with("bucket")
+    client.assert_not_called()
+    import os
+    assert os.environ["GOOGLE_APPLICATION_CREDENTIALS"] == "/secrets/llm.json"
+
+
+def test_region_listing_storage_failure_is_json_503(monkeypatch):
+    from fastapi.testclient import TestClient
+    from api.service import app
+
+    monkeypatch.setattr(regions, "ROOT", None)
+    bucket = Mock()
+    # GCS performs the request while iterating its lazy result.
+    def denied(**kwargs):
+        yield from ()
+        raise Forbidden("private account details")
+    bucket.list_blobs.side_effect = denied
+    monkeypatch.setattr(regions, "_bucket", lambda: bucket)
+    response = TestClient(app).get("/regions")
+    assert response.status_code == 503
+    assert "storage credentials" in response.json()["detail"]
+    assert "private account" not in response.text

@@ -1,0 +1,19 @@
+{
+  "name": "cycleur_advisor_tool_failures",
+  "description": "Advisor data sources that failed or timed out (weather, sunset, elevation, knowledge, traffic), by tool",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-api-service\"\njsonPayload.service=\"api-service\"\njsonPayload.event=\"advisor_tool_failed\"",
+  "labelExtractors": {
+    "tool": "EXTRACT(jsonPayload.tool)"
+  },
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "tool",
+        "description": "get_weather, sunsethue, get_elevation, search_cycling_knowledge, get_traffic, ..."
+      }
+    ]
+  }
+}

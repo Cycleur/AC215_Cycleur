@@ -1,8 +1,9 @@
 """Warm GPUs for live demos (see api/gpu_warm.py): status, warm up and turn off (password), and the every-minute tick."""
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from api import gpu_warm
+from api.auth import require_user
 
 router = APIRouter(tags=["gpu"])
 
@@ -20,17 +21,17 @@ def _call(action, *args):
         raise HTTPException(502, "Could not change the Model Service on Cloud Run") from exc
 
 
-@router.get("/gpu")
+@router.get("/gpu", dependencies=[Depends(require_user)])
 def gpu_status():
     return gpu_warm.status()
 
 
-@router.post("/gpu/warm")
+@router.post("/gpu/warm", dependencies=[Depends(require_user)])
 def gpu_warm_up(body: Password):
     return _call(gpu_warm.warm, body.password)
 
 
-@router.post("/gpu/off")
+@router.post("/gpu/off", dependencies=[Depends(require_user)])
 def gpu_off(body: Password):
     return _call(gpu_warm.off, body.password)
 

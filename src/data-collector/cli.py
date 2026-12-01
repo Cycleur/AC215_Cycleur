@@ -34,6 +34,8 @@ warnings.filterwarnings("ignore")
 STAC_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
 CONFIG_KEYS = ["h3_res", "min_year", "exclude_months", "min_images_per_cell", "max_images_per_cell",
                "tile_px", "ground_m", "naip_min_year", "worldcover_year"]
+# setup() fills these from the config file (globals()[k.upper()]); named here so readers and the linter know they exist
+H3_RES = MIN_YEAR = EXCLUDE_MONTHS = MIN_IMAGES_PER_CELL = MAX_IMAGES_PER_CELL = TILE_PX = GROUND_M = NAIP_MIN_YEAR = WORLDCOVER_YEAR = None
 MAX_NODATA = 0.05                                         # an aerial tile is usable only if at most 5% of it is black empty pixels
 CROP_WORKERS = 8                                          # how many aerial tiles to crop at the same time
 
@@ -1089,7 +1091,6 @@ def street_map(cells, sv):
                    tooltip=folium.GeoJsonTooltip(["info"], labels=False)).add_to(sel)
 
     # sample cells: each city bbox is cut into 3x3 blocks, 1 random cell with street view per block; click one to pop up its aerial tile and picked street photos
-    tile_of = cells.set_index("cell_id")
     rng = np.random.default_rng(SAMPLE_SEED); samples = []
     for a in RUN:
         if a["area_type"] != "city":

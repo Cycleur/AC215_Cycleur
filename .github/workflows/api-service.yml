@@ -1,0 +1,18 @@
+# api-service: tests with coverage, and the Docker image (see _python.yml), when the API changes.
+name: api-service
+
+on:
+  push:
+    paths: &paths
+      - src/api-service/**
+      - "!**/*.md"
+      - .github/workflows/api-service.yml
+      - .github/workflows/_python.yml
+  pull_request:
+    paths: *paths
+
+jobs:
+  ci:
+    uses: ./.github/workflows/_python.yml
+    with:
+      dir: src/api-service

@@ -1,15 +1,16 @@
 """FastAPI application: health check, browser access, and API routers."""
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 
-from api.routers import advisor, geocode, gpu, rag, regions, route
+from api.auth import require_user
+from api.routers import advisor, geocode, gpu, memories, rag, regions, rides, route
 from api.logging import RequestLoggingMiddleware, record_fields
 
 app = FastAPI(title="SmartPath API", description="Scenery preference parsing + tile scoring", version="v1")
-# Retain browser access for local development; Cloud Run access is enforced by IAM.
+# Firebase protects application routes; Cloud Run additionally enforces service IAM.
 app.add_middleware(CORSMiddleware, allow_credentials=False, allow_origins=["*"],
                    allow_methods=["*"], allow_headers=["*"])
 app.add_middleware(RequestLoggingMiddleware)
@@ -32,9 +33,20 @@ def get_index():
     return {"message": "Welcome to the SmartPath API Service"}
 
 
-app.include_router(regions.router)
-app.include_router(rag.router)
-app.include_router(route.router)
-app.include_router(advisor.router)
-app.include_router(geocode.router)
+app.include_router(regions.router, dependencies=[Depends(require_user)])
+app.include_router(rag.router, dependencies=[Depends(require_user)])
+app.include_router(route.router, dependencies=[Depends(require_user)])
+app.include_router(advisor.router, dependencies=[Depends(require_user)])
+app.include_router(geocode.router, dependencies=[Depends(require_user)])
+# GPU user actions verify Firebase; the scheduler tick retains its existing boundary.
 app.include_router(gpu.router)
+
+
+@app.get("/auth/me")
+def get_identity(user=Depends(require_user)):
+    return {"uid": user["uid"], "email": user.get("email"),
+            "email_verified": user.get("email_verified", False),
+            "is_anonymous": user.get("firebase", {}).get("sign_in_provider") == "anonymous"}
+
+app.include_router(rides.router)
+app.include_router(memories.router)

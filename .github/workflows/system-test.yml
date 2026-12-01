@@ -1,0 +1,30 @@
+# System test: start the real frontend and API containers (docker-compose.ci.yml: no keys, no cloud) and go through the
+# app as a user would (tests/system): open the page, plan a route and read its stream to the end, get refused without
+# signing in. On every pull request, and on pushes that change the frontend, the API or the test itself.
+name: System test
+
+on:
+  pull_request:
+  push:
+    paths:
+      - src/api-service/**
+      - src/frontend/**
+      - "!**/*.md"
+      - docker-compose.ci.yml
+      - tests/system/**
+      - .github/workflows/system-test.yml
+
+jobs:
+  system-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and start the app (waits until both containers are healthy)
+        run: docker compose -f docker-compose.ci.yml up --build --detach --wait
+      - name: Run the system test
+        run: pipx run pytest -v tests/system      # the test uses only the standard library and pytest
+      - name: Show the containers' logs
+        if: failure()
+        run: docker compose -f docker-compose.ci.yml logs
+      - if: always()
+        run: docker compose -f docker-compose.ci.yml down

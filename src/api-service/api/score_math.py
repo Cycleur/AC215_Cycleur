@@ -12,4 +12,3 @@ def standardize(X: np.ndarray, rmse: np.ndarray):
     mu = X.mean(axis=0)
     sigma = np.maximum(X.std(axis=0), rmse)
     return np.clip((X - mu) / sigma, -Z_CLIP, Z_CLIP), mu, sigma
-

@@ -1,5 +1,7 @@
 // Small line icons in the spirit of SF Symbols: 20 x 20, drawn with the current text colour.
 const PATHS = {
+    account: <><circle cx="10" cy="6" r="3" /><path d="M3.5 17v-1.5a6.5 6.5 0 0 1 13 0V17" /></>,
+    map: <><path d="m2.5 4.5 5-2 5 2 5-2v13l-5 2-5-2-5 2Z" /><path d="M7.5 2.5v13M12.5 4.5v13" /></>,
     sidebar: <><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="3" /><path d="M8 4v12" /></>,
     compose: <><path d="M9.5 4.25H6.5a2.75 2.75 0 0 0-2.75 2.75v6.5A2.75 2.75 0 0 0 6.5 16.25H13a2.75 2.75 0 0 0 2.75-2.75v-3" /><path d="m8.75 11.25.4-2.1 6.1-6.1a1.2 1.2 0 0 1 1.7 1.7l-6.1 6.1-2.1.4Z" /></>,
     arrowUp: <path d="M10 15.5v-11M5.25 9 10 4.25 14.75 9" />,
@@ -10,6 +12,7 @@ const PATHS = {
     search: <><circle cx="8.75" cy="8.75" r="5" /><path d="m12.5 12.5 4 4" /></>,
     gear: <><circle cx="10" cy="10" r="2.5" /><path d="M10 2.75v1.6M10 15.65v1.6M17.25 10h-1.6M4.35 10h-1.6M15.13 4.87l-1.13 1.13M6 14l-1.13 1.13M15.13 15.13 14 14M6 6 4.87 4.87" /></>,
     chevron: <path d="m7.5 5 5 5-5 5" />,
+    trash: <><path d="M3.5 5.5h13M8 3h4l1 2.5M5 5.5l1 11h8l1-11M8.5 8.5v5M11.5 8.5v5" /></>,
     close: <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />,
     enter: <><path d="M15.75 4.5v5.25a2.5 2.5 0 0 1-2.5 2.5H4.75" /><path d="m8.25 8.75-3.5 3.5 3.5 3.5" /></>,
     copy: <><rect x="7.25" y="7.25" width="9" height="9" rx="2" /><path d="M12.75 7.25V5.5a1.75 1.75 0 0 0-1.75-1.75H5.5A1.75 1.75 0 0 0 3.75 5.5V11a1.75 1.75 0 0 0 1.75 1.75h1.75" /></>,

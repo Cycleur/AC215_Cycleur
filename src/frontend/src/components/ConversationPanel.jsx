@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Icon } from './icons';
 import { ROUTE_COLORS, ROUTE_LABELS } from './palette';
+import MemoryCard from '@/components/MemoryCard';
 
 const pretty = name => name.replace(/_/g, ' ');
 const pct = value => `${Math.round(value * 100)}%`;
@@ -227,7 +228,7 @@ function Sources({ sources = [] }) {
     );
 }
 
-function Message({ message, onRetry, onQuote, pending, latest }) {
+function Message({ message, onRetry, onQuote, pending, latest, memories = [], onRemember }) {
     if (message.role === 'user') {
         return (
             <div className="msg msg-user">
@@ -253,6 +254,8 @@ function Message({ message, onRetry, onQuote, pending, latest }) {
                 }}>{message.text}</ReactMarkdown>
             </div>
             {message.recommendations && <Recommendations items={message.recommendations} />}
+            {message.memory?.length > 0 && onRemember && <MemoryCard items={message.memory} onRemember={() => onRemember(message.turn_id)}
+                saved={memories.some(m => m.id.startsWith(`${message.turn_id}-`))} />}
             <Sources sources={message.sources} />
             <Actions text={message.text} onQuote={onQuote} onRetry={!pending && message.question ? () => onRetry(message) : null} always={latest} />
         </div>
@@ -261,7 +264,7 @@ function Message({ message, onRetry, onQuote, pending, latest }) {
 
 export default function ConversationPanel({
     open, history = [], waiting, asked, phase, plan, understood, progress, expand, result, selected, chosen, locked, thinking, failure,
-    messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose,
+    messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose, memories, onRemember,
 }) {
     const scroll = useRef(null);
     const running = phase === 'running';
@@ -282,7 +285,7 @@ export default function ConversationPanel({
             </button>
             <div className="convo-scroll" ref={scroll}>
                 <div className="convo-text" role="log" aria-live="polite" aria-relevant="additions">
-                    {history.map(m => <Message key={m.id} message={m} onQuote={onQuote} pending={pending} />)}
+                    {history.map(m => <Message key={m.id} message={m} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember} />)}
                     {history.length > 0 && (asked || waiting || messages.length > 0) && <hr className="turn-break" />}
                     {waiting && !asked && (
                         <>
@@ -301,7 +304,7 @@ export default function ConversationPanel({
                     {result && <Result result={result} selected={selected} chosen={chosen} locked={locked} onSelect={onSelect}
                         onQuote={onQuote} onRetry={running ? null : onRetryRoutes} latest={!messages.length && !pending} />}
                     {messages.map((m, i) => (
-                        <Message key={m.id} message={m} onRetry={onRetry} onQuote={onQuote} pending={pending}
+                        <Message key={m.id} message={m} onRetry={onRetry} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember}
                             latest={i === messages.length - 1 && m.role === 'assistant' && !pending} />
                     ))}
                     {pending && (advisorSteps.length > 0

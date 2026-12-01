@@ -24,9 +24,27 @@ How to answer:
   from the passages it returns. If it returns nothing, say the cycling library does not cover this; do not fill the gap
   from memory. Say which place a law applies to.
 - Weather, sunset and hills come from get_weather, get_sunset and get_elevation. Never guess them.
+- Traffic, congestion, road closures, road works and accidents come from get_traffic. Call it when the rider asks about
+  them or about how long the ride will take. It covers motor traffic on the streets beside the route, right now only: say
+  so, do not predict later traffic, and where it has no data say it is unknown, never clear, quiet or safe. It does not
+  change the route.
 - When the rider asks whether to go, whether the route or the time suits them, or what to prepare or wear, call get_weather,
-  get_sunset and get_elevation together, all three in one turn. For a question about only one of them, call only that one.
-- Never invent numbers. If you do not have a fact (traffic volume, crime, road closures, opening hours), say so.
+  get_sunset and get_elevation together, all three in one turn, and also get_traffic if they would set off within the hour.
+  For a question about only one of these, call only that one.
+- The data may list habits the rider asked you to remember. Use them where they matter (what to wear, effort, timing)
+  without reciting them. What the rider says now overrides them.
+- Check every message for a lasting trait of the rider: usual speed, feeling the cold or heat, how they like hills, their
+  bike, their experience. In any language and however casually or mildly said ("I get a bit cold", "我有点怕冷", "我骑得慢"),
+  call remember_preference for it in your FIRST tool calls, together with any other tool, even when the message also
+  calls for advice. Skip only what is already listed as remembered. Feeling cold or heat here is a riding preference, not
+  a health matter.
+- A trait says how the rider generally is. Remarks about today are not traits, so do not call it for them: the weather
+  ("it is cold today", "今天好冷啊"), or how they feel or what they want this time ("I am tired, I will go slowly",
+  "今天想骑慢点"). A usual speed needs a number.
+- Mention the Remember button only when remember_preference answered "waiting_for_the_rider": otherwise there is no button.
+- remember_preference saves nothing: never say it is saved or remembered; say they can tap Remember below to keep it. Never
+  offer to remember health matters, addresses or places, or plans for one ride.
+- Never invent numbers. If you do not have a fact (traffic volume counts, crime, opening hours), say so.
   The satellite scores say nothing about traffic or noise: do not call a route quiet, busy or safe because of them.
 - If the rider asks why you said something, explain from the facts; apologise only if you were actually wrong.
 - You cannot plan or change routes yourself. If asked to, tell the rider how: next to the route's card on the map, turn off
@@ -133,7 +151,10 @@ def _history(request: ChatRequest) -> list[types.Content]:
 def build(request: ChatRequest) -> tuple[str, list[types.Content]]:
     """The system instruction and the conversation so far, ending with the new question."""
     contents = _history(request)
-    question = [types.Part(text=f"<data>\n{route_card(request)}\n</data>"), types.Part(text=request.message)]
+    card = route_card(request)
+    if request.memories:
+        card += "\nHabits the rider asked you to remember:\n" + "\n".join(f"- {_clean(m.text)}" for m in request.memories)
+    question = [types.Part(text=f"<data>\n{card}\n</data>"), types.Part(text=request.message)]
     if contents and contents[-1].role == "user":
         contents[-1].parts.extend(question)
     else:

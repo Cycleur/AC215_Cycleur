@@ -1,0 +1,10 @@
+{
+  "name": "cycleur_model_batches_missing",
+  "description": "Model Service batches with at least one cell it could not score (no usable aerial image)",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-model-service\"\njsonPayload.service=\"model-service\"\njsonPayload.event=\"prediction_completed\"\njsonPayload.unscored_count>0",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1"
+  }
+}
