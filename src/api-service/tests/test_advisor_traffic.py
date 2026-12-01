@@ -13,7 +13,6 @@ from api.advisor.tools import ToolContext, elevation, sunset, tomtom, traffic, w
 from api import ride_store as store
 from tests.test_advisor import Scripted, body, wants
 from test_advisor_persistence import UID, request as saved_request, seed
-from test_rides import database  # noqa: F401  (the Firestore fake)
 from tests.test_advisor_ride import forecast, heights
 
 LAT, WEST, EAST = 42.36, -71.10, -71.08

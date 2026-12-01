@@ -8,6 +8,7 @@ os.environ.setdefault("DEFAULT_REGION", "city_ma_boston_big")      # the Boston 
 import pytest  # noqa: E402
 
 from api import score_cache  # noqa: E402
+from test_rides import database  # noqa: E402, F401  (the Firestore fake, for every test file that saves rides or memories)
 
 
 @pytest.fixture(autouse=True)

@@ -14,7 +14,6 @@ from api.auth import require_user
 from api.routers import advisor
 from api.routers.rides import RideWrite
 from api.service import app
-from test_rides import database  # Reuse the Phase 2 Firestore fake.
 from test_advisor import Scripted, wants, says, fake_tool
 from api.advisor.tools import ToolResult
 

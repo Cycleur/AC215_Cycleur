@@ -15,7 +15,6 @@ from api.auth import require_user
 from api.service import app
 from test_advisor import Scripted, body, says, wants
 from test_advisor_persistence import UID, request, seed
-from test_rides import database  # noqa: F401  (the Firestore fake)
 
 SPEED = {"kind": "speed", "text": "Usually rides at about 20 km/h.", "speed_kmh": 20}
 HILLS = {"kind": "hills", "text": "Does not like climbs."}
