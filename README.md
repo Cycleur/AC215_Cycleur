@@ -7,8 +7,8 @@ advisor about the route you chose. (GreenPath is the project's earlier name; ser
 **Contents:** [Demo](#demo) · [Architecture](#architecture) · [1. Ride advisor and RAG](#1-ride-advisor-and-rag) ·
 [2. Kubernetes deployment](#2-kubernetes-deployment) ·
 [3. Precomputed and live, Cloud Run and GKE](#3-precomputed-and-live-cloud-run-and-gke) ·
-[4. CI/CD and tests](#4-cicd-and-tests) · [5. Monitoring](#5-monitoring) ·
-[6. Sign-in and saved rides](#6-sign-in-and-saved-rides) · [7. Next steps](#7-next-steps)
+[4. Frontend](#4-frontend) · [5. CI/CD and tests](#5-cicd-and-tests) · [6. Monitoring](#6-monitoring) ·
+[7. Sign-in and saved rides](#7-sign-in-and-saved-rides) · [8. Next steps](#8-next-steps)
 
 ## Demo
 
@@ -21,6 +21,8 @@ https://github.com/user-attachments/assets/ac976e33-7149-4a62-8abd-53dfe4bad22e
 
 The ride goes from Harvard University to Wellesley College, described as "a relaxed ride along the river with lots of
 trees and shade…". The search is set to **Wide · Live · Extra**: every cell is scored live, with all six GPUs warmed up.
+The demo uses Live because it shows the model at work. With the default, Precomputed, the heat map appears almost at
+once. Why there are both: [Why two of each](#why-two-of-each).
 - The shortest route appears at once, as a dashed line.
 - The Model Service then scores every aerial cell around it. The heat map fills in batch by batch: orange matches the
   wish, blue does not.
@@ -41,8 +43,12 @@ happens. It answers with one recommendation for each.
 
 ## Architecture
 
+The app runs on **Cloud Run** today, but diagrams 1 and 2 draw its **Kubernetes (GKE)** deployment, built from the
+same images. Diagram 1 also shows Cloud Run, in the box "Cloud Run · live today". Why there are two versions:
+[Why two of each](#why-two-of-each).
+
 The sources of the five diagrams (SVG) are next to them in [docs/architecture/](docs/architecture/); the monitoring
-diagram is in [section 5](#5-monitoring).
+diagram is in [section 6](#6-monitoring).
 
 **1. Technical architecture.** Where every part runs and how the parts talk to each other (protocol and port):
 - the Vertex AI pipeline that collects and labels the data and trains the model;
@@ -149,6 +155,30 @@ that go against one-way streets.
 - The code is now one package, `rag/` (settings, schemas, retrieval, indexing, generators, service, agent_tools). One
   Dockerfile has three targets: `development`, `rag` (the API) and `chroma`.
 
+**Evaluation and language style: a first fine-tuning experiment**
+
+We tested the advisor on 25 scenario questions covering 8 kinds of cycling knowledge, and 18 of them (72%) were fully
+answered. Three rounds of prompt changes, tried on a preview deployment, made the answers more complete and better
+grounded. This was judged by reading the answers; there is no new overall score yet. The answers were still mostly bullet
+lists, though, and we would like short spoken paragraphs from a friendly riding partner, which will also suit the voice
+assistant we plan. As a first experiment we compared two ways to get there:
+- adding a short style text to the prompt;
+- supervised fine-tuning of `gemini-3.1-flash-lite` on Vertex AI, with a LoRA adapter.
+
+The 117 training examples include the passages our RAG service actually returns. That way the model learns how to phrase
+an answer, while the knowledge base still decides what it says.
+
+![Prompt versus fine-tuning on 39 held-out questions](docs/evaluation/style_prompt_vs_finetune.svg)
+
+On 39 held-out questions, each one answered from the same retrieved passages:
+- The fine-tuned model sounds the most natural. It also adds more claims that the sources do not support: 11 of 39
+  answers, against 2 with the style text.
+- The style text turns every answer into a paragraph (33% with the live prompt), and it stays the best grounded.
+- In blind side-by-side judging, the two come out about even (15 : 14).
+
+So for now we keep the prompt with the style text, which needs no retraining. This is only an early experiment. We will
+keep improving the training data and the evaluation, and come back to fine-tuning for the final version.
+
 ## 2. Kubernetes deployment
 
 The whole app runs in one private GKE cluster, built the way the course's Kubernetes tutorial builds it: Pulumi for the
@@ -183,6 +213,27 @@ it down with `./scripts/destroy-k8s.sh` when you are done (the IP and the images
 [src/deployment/README.md](src/deployment/README.md).
 
 ## 3. Precomputed and live, Cloud Run and GKE
+
+### Why two of each
+
+The app can run in more than one way. Each pair exists for one reason.
+
+**Cloud Run or GKE: where the GPUs are.**
+- Our 6 L4 GPUs are Cloud Run quota, so Cloud Run is the main deployment and scores cells live on GPUs.
+- GKE runs the same images the Kubernetes way, but its Model Service runs on CPUs. GKE draws on the separate Compute
+  Engine GPU quota, which allows only 1 GPU for the whole project, and L4 machines are often unavailable in the zone.
+- With more quota, GKE moves to GPU by adding an L4 node pool and `nvidia.com/gpu: 1` to the model pods; the image does
+  not change.
+
+**Live or precomputed: how often the model changes.**
+- Precomputed scores belong to one model: the file is named by its `run_id`. Every new model means scoring every cell
+  of every region again (`region-builder score`).
+- **Early on, live.** The model changed with almost every training run, and scoring whole regions again each time would
+  have cost too much GPU time, mostly on cells nobody rides. Live scores only the cells a request needs, with the model
+  that is deployed.
+- **Later, precomputed.** Once the model is stable, each region is scored once, and most rides plan in seconds without
+  waiting for a GPU. Precomputed is now the default. Live stays for trying a new model, for demos, and for cells without
+  a score.
 
 ### Precomputed and live scores
 
@@ -227,11 +278,43 @@ Both deployments run at the same time, from the same images in Artifact Registry
 | Monitoring | Dashboard and alerts | Not yet: the metrics count Cloud Run logs only |
 | Deploy with | `python cli.py --deploy --service <model, api or frontend>` | Pulumi + `scripts/deploy-k8s.sh` |
 
-Why GKE is on CPU: our 6 L4 GPUs are Cloud Run quota. GKE uses the separate Compute Engine GPU quota, which allows only
-1 GPU for the whole project, and L4 machines are often unavailable in the zone. With more quota, GKE moves to GPU by
-adding an L4 node pool and `nvidia.com/gpu: 1` to the model pods; the image does not change.
+## 4. Frontend
 
-## 4. CI/CD and tests
+What changed in the app this milestone (`src/frontend/`, Next.js):
+
+- **Planning in one place.** Type a place name for the start and the destination (Photon search), or tap the map.
+  Scoring starts as soon as both ends are confirmed. A small menu under the message box picks the route width, the
+  score source and the effort.
+- **Seeing the model work.** The heat map fills in batch by batch, from blue (poor match) to orange (good match). Three
+  routes and the shortest appear as cards with their length, extra distance and match. Hover a route to see it, ✓ to
+  choose it, the lock to keep it.
+- **Following the advisor.** Each step of the advisor shows while it runs ("Thought for 21s"). Answers come with their
+  sources, traffic colours on the route, and a card to remember a riding habit.
+- **Map and themes.** Satellite, Map or Plain basemaps; place names and the heat map can each be turned on or off. Light
+  and dark themes are in Settings → Appearance.
+- **Faster history.** Opening a saved ride uses a per-tab cache of the last 8 rides, filled on hover, and the map flies to
+  the ride at once.
+- **On the phone.** The app installs as a PWA with a full-screen layout, and route streaming also works in Safari on
+  iPhone.
+
+<p>
+  <img src="docs/frontend/advisor-light.webp" width="49%" alt="Light theme: the advisor answers when to set off">
+  <img src="docs/frontend/routes-dark.webp" width="49%" alt="Dark theme: four routes over the heat map">
+</p>
+
+*Left, light theme: the advisor answers when to set off, with weather, sunset and hills. Right, dark theme: the shortest,
+efficient, balanced and best-match routes over the heat map.*
+
+### Home page
+
+<!-- Replace the next line with frontend.mp4: open README.md in GitHub's editor and drag the file onto it. -->
+https://github.com/user-attachments/assets/REPLACE-WITH-frontend.mp4
+
+We wanted the app to feel high-tech, with a sense of AI at work. On the home page, light sweeps across a landscape, and
+the message box catches it as the light passes. The same idea runs through the rest of the app: the heat map fills in as
+the model scores, the message box glows while a route is being planned, and the chosen route takes on traffic colours.
+
+## 5. CI/CD and tests
 
 [![Lint](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/lint.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/lint.yml)
 [![api-service](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/api-service.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/api-service.yml)
@@ -271,7 +354,7 @@ Then open http://localhost:3000; the API's own docs are at http://localhost:9000
   full only if all its cells have scores; otherwise it stops with a Model Service error.
 - Saving rides and the advisor need the cloud keys of the full setup.
 
-## 5. Monitoring
+## 6. Monitoring
 
 ![Monitoring](docs/architecture/6-monitoring-architecture.png)
 
@@ -292,7 +375,7 @@ Then open http://localhost:3000; the API's own docs are at http://localhost:9000
 - Everything is created or updated by `./scripts/monitoring.sh`, from `src/deployment/monitoring/`. It covers Cloud Run;
   GKE is not counted yet.
 
-## 6. Sign-in and saved rides
+## 7. Sign-in and saved rides
 
 **Firebase Authentication**
 - Riders can sign in with Google, with email and password (verification email and password reset), or as a guest
@@ -323,7 +406,7 @@ The configuration is in `.env.example`. The `NEXT_PUBLIC_FIREBASE_*` values are 
 the frontend image. If Google sign-in reports `auth/unauthorized-domain`, add the app's address to Firebase
 Authentication → Settings → Authorized domains. For GKE, that address is the Gateway IP.
 
-## 7. Next steps
+## 8. Next steps
 
 **Routing and the agent**
 - [ ] Improve the core route search algorithm
