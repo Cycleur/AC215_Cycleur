@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 820" width="1600" height="820" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="GreenPath data flow"><title>GreenPath data flow</title><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#6b7782"/></marker><marker id="aw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#d9692c"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#3567e8"/></marker></defs><rect width="1600" height="820" fill="#ffffff"/><text x="40" y="52" font-size="28" font-weight="750" fill="#1f2933" text-anchor="start">GreenPath · Data Flow</text>
+<text x="40" y="78" font-size="14.5" font-weight="400" fill="#5d6974" text-anchor="start">From street photos, aerial images and map data to a score on the heat map: each step, where it is kept, how it is versioned</text>
+<text x="40" y="118" font-size="15" font-weight="700" fill="#1f2933" text-anchor="start">Step</text>
+<text x="40" y="318" font-size="15" font-weight="700" fill="#1f2933" text-anchor="start">Stored in  (Cloud Storage bucket, unless noted)</text>
+<text x="40" y="478" font-size="15" font-weight="700" fill="#1f2933" text-anchor="start">Versioned by</text>
+<rect x="30" y="98" width="1540" height="476" rx="12" fill="none" stroke="#d5dae0" stroke-width="1.2" stroke-dasharray="6 5"/>
+<rect x="40" y="130" width="156" height="150" rx="10" fill="#f8f1e2" stroke="none" stroke-width="1.3"/>
+<rect x="50" y="140" width="136" height="130" rx="8" fill="#ffffff" stroke="#d8bf87" stroke-width="1.3"/>
+<text x="118" y="185.88" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Sources</text>
+<text x="118" y="202.35" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">Mapillary photos</text>
+<text x="118" y="217.97" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">NAIP aerial</text>
+<text x="118" y="233.59" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">OSM · WorldCover</text>
+<polyline points="196,205 210.5,205" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="40" y="330" width="156" height="112" rx="8" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.2"/>
+<text x="118" y="352" font-size="10.5" font-weight="700" fill="#1f2933" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">cache/</text>
+<text x="118" y="374" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">naip_tiles/</text>
+<text x="118" y="392" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">mapillary_images/</text>
+<text x="118" y="410" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">osm/</text>
+<rect x="40" y="490" width="156" height="56" rx="8" fill="#ffffff" stroke="#d8bf87" stroke-width="1.2"/>
+<text x="118" y="512" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="middle">download once,</text>
+<text x="118" y="532" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">shared by all</text>
+<rect x="210.5" y="130" width="156" height="150" rx="10" fill="#e4ecff" stroke="none" stroke-width="1.3"/>
+<rect x="220.5" y="140" width="136" height="130" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.3"/>
+<text x="288.5" y="178.07" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Collect</text>
+<text x="288.5" y="194.54" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">data-collector</text>
+<text x="288.5" y="210.16" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">aerial tile per cell</text>
+<text x="288.5" y="225.78" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">≤ 4 street photos</text>
+<text x="288.5" y="241.4" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">OSM features</text>
+<polyline points="366.5,205 381,205" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="210.5" y="330" width="156" height="112" rx="8" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.2"/>
+<text x="288.5" y="352" font-size="10.5" font-weight="700" fill="#1f2933" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">datasets/&lt;id&gt;/</text>
+<text x="288.5" y="374" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">cells/</text>
+<text x="288.5" y="392" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">streetview/</text>
+<text x="288.5" y="410" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">osm_features/</text>
+<rect x="210.5" y="490" width="156" height="56" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.2"/>
+<text x="288.5" y="512" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="middle">dataset_id</text>
+<text x="288.5" y="532" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">1026_Full_data</text>
+<rect x="381" y="130" width="156" height="150" rx="10" fill="#eee3fb" stroke="none" stroke-width="1.3"/>
+<rect x="391" y="140" width="136" height="130" rx="8" fill="#ffffff" stroke="#a989dc" stroke-width="1.3"/>
+<text x="459" y="178.07" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Label</text>
+<text x="459" y="194.54" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">data-labeler</text>
+<text x="459" y="210.16" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">Gemini 2.5 Flash</text>
+<text x="459" y="225.78" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">16 dimensions, 1–5</text>
+<text x="459" y="241.4" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">aerial + street</text>
+<polyline points="537,205 551.5,205" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="381" y="330" width="156" height="112" rx="8" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.2"/>
+<text x="459" y="352" font-size="10.5" font-weight="700" fill="#1f2933" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">datasets/&lt;id&gt;/labels/</text>
+<text x="459" y="374" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">&lt;aerial_id&gt;/</text>
+<text x="459" y="392" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">&lt;street_id&gt;/</text>
+<text x="459" y="410" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">one row per image</text>
+<rect x="381" y="490" width="156" height="56" rx="8" fill="#ffffff" stroke="#a989dc" stroke-width="1.2"/>
+<text x="459" y="512" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="middle">label id = prompt</text>
+<text x="459" y="532" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">a5 · v7</text>
+<rect x="551.5" y="130" width="156" height="150" rx="10" fill="#e4ecff" stroke="none" stroke-width="1.3"/>
+<rect x="561.5" y="140" width="136" height="130" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.3"/>
+<text x="629.5" y="178.07" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Process</text>
+<text x="629.5" y="194.54" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">data-processor</text>
+<text x="629.5" y="210.16" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">split · calibrate</text>
+<text x="629.5" y="225.78" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">fuse both sources</text>
+<text x="629.5" y="241.4" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">→ 15 targets</text>
+<polyline points="707.5,205 722,205" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="551.5" y="330" width="156" height="112" rx="8" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.2"/>
+<text x="629.5" y="352" font-size="10.5" font-weight="700" fill="#1f2933" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">training/&lt;training_id&gt;/</text>
+<text x="629.5" y="374" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">dataset.parquet</text>
+<text x="629.5" y="410" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">tracked by DVC</text>
+<rect x="551.5" y="490" width="156" height="56" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.2"/>
+<text x="629.5" y="512" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="middle">training_id</text>
+<text x="629.5" y="532" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">full_v2</text>
+<rect x="722" y="130" width="156" height="150" rx="10" fill="#fff0e4" stroke="none" stroke-width="1.3"/>
+<rect x="732" y="140" width="136" height="130" rx="8" fill="#ffffff" stroke="#f0a06a" stroke-width="1.3"/>
+<text x="800" y="178.07" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Train</text>
+<text x="800" y="194.54" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">model-training</text>
+<text x="800" y="210.16" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">Vertex custom job</text>
+<text x="800" y="225.78" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">DINOv2-S + head</text>
+<text x="800" y="241.4" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">logged in W&amp;B</text>
+<polyline points="878,205 892.5,205" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="722" y="330" width="156" height="112" rx="8" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.2"/>
+<text x="800" y="352" font-size="10.5" font-weight="700" fill="#1f2933" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">results/&lt;training_id&gt;/</text>
+<text x="800" y="374" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">final/&lt;run_id&gt;/</text>
+<text x="800" y="392" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">best_model.pt</text>
+<text x="800" y="410" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">predictions.parquet</text>
+<rect x="722" y="490" width="156" height="56" rx="8" fill="#ffffff" stroke="#f0a06a" stroke-width="1.2"/>
+<text x="800" y="512" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="middle">run_id</text>
+<text x="800" y="532" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">dinov2_s-…-ebcc811f</text>
+<rect x="892.5" y="130" width="156" height="150" rx="10" fill="#fff0e4" stroke="none" stroke-width="1.3"/>
+<rect x="902.5" y="140" width="136" height="130" rx="8" fill="#ffffff" stroke="#f0a06a" stroke-width="1.3"/>
+<text x="970.5" y="178.07" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Package</text>
+<text x="970.5" y="194.54" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">model-service</text>
+<text x="970.5" y="210.16" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">weights baked in</text>
+<text x="970.5" y="225.78" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">the :gpu image</text>
+<text x="970.5" y="241.4" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">/health → run_id</text>
+<polyline points="1048.5,205 1063,205" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="892.5" y="330" width="156" height="112" rx="8" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.2"/>
+<text x="970.5" y="352" font-size="10.5" font-weight="700" fill="#1f2933" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">Artifact Registry</text>
+<text x="970.5" y="374" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">greenpath-</text>
+<text x="970.5" y="392" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">model-service</text>
+<text x="970.5" y="410" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">:gpu</text>
+<rect x="892.5" y="490" width="156" height="56" rx="8" fill="#ffffff" stroke="#f0a06a" stroke-width="1.2"/>
+<text x="970.5" y="512" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="middle">image tag</text>
+<text x="970.5" y="532" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">+ run_id</text>
+<rect x="1063" y="130" width="156" height="150" rx="10" fill="#fff0e4" stroke="none" stroke-width="1.3"/>
+<rect x="1073" y="140" width="136" height="130" rx="8" fill="#ffffff" stroke="#f0a06a" stroke-width="1.3"/>
+<text x="1141" y="178.07" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Precompute</text>
+<text x="1141" y="194.54" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">region-builder</text>
+<text x="1141" y="210.16" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">road graph + tiles</text>
+<text x="1141" y="225.78" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">Model Service</text>
+<text x="1141" y="241.4" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">scores every cell</text>
+<polyline points="1219,205 1233.5,205" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="1063" y="330" width="156" height="112" rx="8" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.2"/>
+<text x="1141" y="352" font-size="10.5" font-weight="700" fill="#1f2933" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">regions/&lt;region&gt;/</text>
+<text x="1141" y="374" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">graph/</text>
+<text x="1141" y="392" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">cells.parquet</text>
+<text x="1141" y="410" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">scores/&lt;run_id&gt;</text>
+<rect x="1063" y="490" width="156" height="56" rx="8" fill="#ffffff" stroke="#f0a06a" stroke-width="1.2"/>
+<text x="1141" y="512" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="middle">file name</text>
+<text x="1141" y="532" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">= run_id</text>
+<rect x="1233.5" y="130" width="156" height="150" rx="10" fill="#e6eef8" stroke="none" stroke-width="1.3"/>
+<rect x="1243.5" y="140" width="136" height="130" rx="8" fill="#ffffff" stroke="#8fa8d6" stroke-width="1.3"/>
+<text x="1311.5" y="178.07" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Serve</text>
+<text x="1311.5" y="194.54" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">api-service</text>
+<text x="1311.5" y="210.16" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">z-score vs area</text>
+<text x="1311.5" y="225.78" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">route search</text>
+<text x="1311.5" y="241.4" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">NDJSON cells</text>
+<polyline points="1389.5,205 1404,205" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="1233.5" y="330" width="156" height="112" rx="8" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.2"/>
+<text x="1311.5" y="352" font-size="10.5" font-weight="700" fill="#1f2933" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">in memory</text>
+<text x="1311.5" y="374" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">graphs, scores (LRU)</text>
+<text x="1311.5" y="392" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">score cache 6 h</text>
+<text x="1311.5" y="410" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">baselines/manifest</text>
+<rect x="1233.5" y="490" width="156" height="56" rx="8" fill="#ffffff" stroke="#8fa8d6" stroke-width="1.2"/>
+<text x="1311.5" y="512" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="middle">manifest run_id</text>
+<text x="1311.5" y="532" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">checked at deploy</text>
+<rect x="1404" y="130" width="156" height="150" rx="10" fill="#e6eef8" stroke="none" stroke-width="1.3"/>
+<rect x="1414" y="140" width="136" height="130" rx="8" fill="#ffffff" stroke="#8fa8d6" stroke-width="1.3"/>
+<text x="1482" y="178.07" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Show</text>
+<text x="1482" y="194.54" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">frontend</text>
+<text x="1482" y="210.16" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">heat map 0–1</text>
+<text x="1482" y="225.78" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">blue → orange</text>
+<text x="1482" y="241.4" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">ride saved</text>
+<rect x="1404" y="330" width="156" height="112" rx="8" fill="#eef0f3" stroke="#c7cdd4" stroke-width="1.2"/>
+<text x="1482" y="352" font-size="10.5" font-weight="700" fill="#1f2933" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">Firestore</text>
+<text x="1482" y="374" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">the ride:</text>
+<text x="1482" y="392" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">points, routes,</text>
+<text x="1482" y="410" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">scores</text>
+<rect x="1404" y="490" width="156" height="56" rx="8" fill="#ffffff" stroke="#8fa8d6" stroke-width="1.2"/>
+<text x="1482" y="512" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="middle">ride</text>
+<text x="1482" y="532" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">version_id</text>
+<text x="40" y="598" font-size="15" font-weight="700" fill="#1f2933" text-anchor="start">Two ways a score reaches the heat map</text>
+<rect x="40" y="612" width="1520" height="176" rx="12" fill="#eef0f3" stroke="none" stroke-width="1.3"/>
+<rect x="82.3" y="636" width="139.4" height="22" rx="11" fill="#e4ecff"/>
+<text x="152" y="651.1" font-size="11.5" font-weight="700" fill="#2a55c9" text-anchor="middle">Precomputed · default</text>
+<rect x="262" y="626" width="330" height="46" rx="8" fill="#ffffff" stroke="#f0a06a" stroke-width="1.3"/>
+<text x="427" y="644.78" font-size="12.5" font-weight="700" fill="#1f2933" text-anchor="middle">regions/&lt;region&gt;/scores/&lt;run_id&gt;.parquet</text>
+<text x="427" y="660.41" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">computed in advance by region-builder</text>
+<polyline points="592,649 632,649" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="632" y="626" width="270" height="46" rx="8" fill="#ffffff" stroke="#8fa8d6" stroke-width="1.3"/>
+<text x="767" y="644.78" font-size="12.5" font-weight="700" fill="#1f2933" text-anchor="middle">api-service</text>
+<text x="767" y="660.41" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">z-score each cell against the area</text>
+<polyline points="902,649 942,649" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="942" y="626" width="270" height="46" rx="8" fill="#ffffff" stroke="#8fa8d6" stroke-width="1.3"/>
+<text x="1077" y="644.78" font-size="12.5" font-weight="700" fill="#1f2933" text-anchor="middle">frontend</text>
+<text x="1077" y="660.41" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">colours the cells at once</text>
+<text x="1258" y="646" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="start">no Model Service call:</text>
+<text x="1258" y="662" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="start">most rides plan in seconds</text>
+<rect x="58.5" y="700" width="187.0" height="22" rx="11" fill="#fff0e4"/>
+<text x="152" y="715.1" font-size="11.5" font-weight="700" fill="#b8561c" text-anchor="middle">Live, or a cell without a score</text>
+<rect x="262" y="690" width="250" height="46" rx="8" fill="#ffffff" stroke="#8fa8d6" stroke-width="1.3"/>
+<text x="387" y="708.78" font-size="12.5" font-weight="700" fill="#1f2933" text-anchor="middle">api-service</text>
+<text x="387" y="724.41" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">≤ 30 batches in parallel</text>
+<polyline points="512,713 552,713" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="552" y="690" width="250" height="46" rx="8" fill="#ffffff" stroke="#f0a06a" stroke-width="1.3"/>
+<text x="677" y="708.78" font-size="12.5" font-weight="700" fill="#1f2933" text-anchor="middle">Model Service</text>
+<text x="677" y="724.41" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">aerial tile from cache/ → DINOv2-S</text>
+<polyline points="802,713 842,713" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="842" y="690" width="250" height="46" rx="8" fill="#ffffff" stroke="#8fa8d6" stroke-width="1.3"/>
+<text x="967" y="708.78" font-size="12.5" font-weight="700" fill="#1f2933" text-anchor="middle">api-service</text>
+<text x="967" y="724.41" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">keeps scores 6 h (score cache)</text>
+<polyline points="1092,713 1132,713" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<rect x="1132" y="690" width="250" height="46" rx="8" fill="#ffffff" stroke="#8fa8d6" stroke-width="1.3"/>
+<text x="1257" y="708.78" font-size="12.5" font-weight="700" fill="#1f2933" text-anchor="middle">frontend</text>
+<text x="1257" y="724.41" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">fills in batch by batch</text>
+<text x="56" y="768" font-size="11.5" font-weight="700" fill="#1f2933" text-anchor="start">Version guard:</text>
+<text x="152" y="768" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="start">deploying the API stops if the run_id of its baselines differs from the run_id the Model Service reports at /health, so precomputed and live scores always come from the same model.</text></svg>

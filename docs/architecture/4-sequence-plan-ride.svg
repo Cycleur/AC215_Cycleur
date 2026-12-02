@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 905" width="1600" height="905" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="GreenPath sequence: plan a ride"><title>GreenPath sequence: plan a ride</title><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#6b7782"/></marker><marker id="aw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#d9692c"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#3567e8"/></marker></defs><rect width="1600" height="905" fill="#ffffff"/><text x="40" y="52" font-size="28" font-weight="750" fill="#1f2933" text-anchor="start">GreenPath · Sequence: plan a ride</text>
+<text x="40" y="78" font-size="14.5" font-weight="400" fill="#5d6974" text-anchor="start">Two taps and one sentence to three scenic routes: the numbers give the order, orange is what happens when the Model Service is down</text>
+<rect x="40" y="104" width="1520" height="52" rx="8" fill="#e6eef8" stroke="#8fa8d6" stroke-width="1.6"/>
+<text x="800" y="136" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Frontend · Next.js — confirm the two ends, describe the ride, watch the heat map and the routes appear</text>
+<rect x="40" y="252" width="1300" height="470" rx="10" fill="none" stroke="#7f9ff0" stroke-width="1.6" stroke-dasharray="8 6"/>
+<text x="56" y="710" font-size="15" font-weight="700" fill="#2a55c9" text-anchor="start">api-service · FastAPI</text>
+<text x="232" y="710" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="start">(coloured boxes: the services it calls)</text>
+<rect x="60" y="330" width="210" height="230" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.8"/>
+<text x="165" y="360" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Prepare</text>
+<text x="165" y="378" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">route_search.prepare</text>
+<rect x="106.3" y="390" width="117.5" height="22" rx="11" fill="#e7eaf0"/>
+<text x="165" y="405.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">snap ends ≤ 500 m</text>
+<rect x="120.6" y="418" width="88.7" height="22" rx="11" fill="#e7eaf0"/>
+<text x="165" y="433.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">shortest path</text>
+<rect x="107.4" y="446" width="115.2" height="22" rx="11" fill="#e7eaf0"/>
+<text x="165" y="461.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">cells in the detour</text>
+<rect x="320" y="300" width="220" height="130" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.8"/>
+<text x="430" y="330" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Read the wish</text>
+<text x="430" y="348" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">preference_parser.py</text>
+<rect x="367.2" y="360" width="125.5" height="22" rx="11" fill="#e7eaf0"/>
+<text x="430" y="375.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">15 weights in (−1, 1)</text>
+<rect x="360.9" y="388" width="138.2" height="22" rx="11" fill="#e7eaf0"/>
+<text x="430" y="403.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">≤ 3 tries, else all zero</text>
+<rect x="320" y="470" width="220" height="130" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.8"/>
+<text x="430" y="500" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Get scores</text>
+<text x="430" y="518" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">score_cache.py</text>
+<rect x="372.7" y="530" width="114.6" height="22" rx="11" fill="#e7eaf0"/>
+<text x="430" y="545.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">precomputed first</text>
+<rect x="372.7" y="558" width="114.6" height="22" rx="11" fill="#e7eaf0"/>
+<text x="430" y="573.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">then the 6 h cache</text>
+<text x="430" y="452" font-size="11.5" font-weight="500" fill="#5d6974" text-anchor="middle" font-style="italic">both at the same time</text>
+<rect x="590" y="300" width="210" height="130" rx="8" fill="#eee3fb" stroke="#a989dc" stroke-width="2"/>
+<text x="695" y="330" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Gemini</text>
+<text x="695" y="348" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">3.1 Flash-Lite · Vertex AI</text>
+<rect x="617.3" y="360" width="155.4" height="22" rx="11" fill="#ffffff"/>
+<text x="695" y="375.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">JSON checked by Pydantic</text>
+<rect x="590" y="470" width="210" height="100" rx="8" fill="#eef0f3" stroke="#b7bec6" stroke-width="1.8"/>
+<text x="695" y="500" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Precomputed scores</text>
+<text x="695" y="518" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">regions/…/scores</text>
+<rect x="637.1" y="530" width="115.8" height="22" rx="11" fill="#ffffff"/>
+<text x="695" y="545.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">most cells: instant</text>
+<rect x="590" y="600" width="210" height="100" rx="8" fill="#fff0e4" stroke="#f0a06a" stroke-width="2"/>
+<text x="695" y="630" font-size="14" font-weight="700" fill="#1f2933" text-anchor="middle">Model Service</text>
+<text x="695" y="648" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">DINOv2-S · HTTP 8080</text>
+<rect x="616.4" y="660" width="157.2" height="22" rx="11" fill="#ffffff"/>
+<text x="695" y="675.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">only cells without a score</text>
+<rect x="860" y="330" width="210" height="230" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.8"/>
+<text x="965" y="360" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Score cells</text>
+<text x="965" y="378" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">route_search.py</text>
+<rect x="901.7" y="390" width="126.7" height="22" rx="11" fill="#e7eaf0"/>
+<text x="965" y="405.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">z-score vs the area</text>
+<rect x="907.4" y="418" width="115.2" height="22" rx="11" fill="#e7eaf0"/>
+<text x="965" y="433.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">mismatch per cell</text>
+<rect x="917.5" y="446" width="95.0" height="22" rx="11" fill="#e7eaf0"/>
+<text x="965" y="461.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">no score → 0.5</text>
+<rect x="1110" y="330" width="210" height="230" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.8"/>
+<text x="1215" y="360" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Route search</text>
+<text x="1215" y="378" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">Dijkstra</text>
+<rect x="1165.5" y="390" width="99.1" height="22" rx="11" fill="#e7eaf0"/>
+<text x="1215" y="405.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">25 sensitivities</text>
+<rect x="1162.3" y="418" width="105.4" height="22" rx="11" fill="#e7eaf0"/>
+<text x="1215" y="433.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">3 distinct routes</text>
+<rect x="1149.7" y="446" width="130.7" height="22" rx="11" fill="#e7eaf0"/>
+<text x="1215" y="461.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">shortest always kept</text>
+<rect x="1380" y="470" width="180" height="100" rx="8" fill="#fff3e6" stroke="#f0a06a" stroke-width="1.8"/>
+<text x="1470" y="500" font-size="14.5" font-weight="700" fill="#1f2933" text-anchor="middle">Firestore</text>
+<text x="1470" y="518" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">saved rides</text>
+<polyline points="270,365 320,365" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="280" y="357" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">text</text>
+<polyline points="270,520 320,520" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="279" y="512" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">cells</text>
+<polyline points="540,365 590,365" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<circle cx="565" cy="345" r="10" fill="#3a4a5c"/>
+<text x="565" y="349" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<polyline points="800,365 860,365" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="806" y="357" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">weights</text>
+<polyline points="540,520 590,520" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<circle cx="565" cy="500" r="10" fill="#3a4a5c"/>
+<text x="565" y="504" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<polyline points="695,570 695,600" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="800,520 860,520" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="808" y="512" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">scores</text>
+<polyline points="800,650 830,650 830,522" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round"/>
+<polyline points="1070,445 1110,445" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<polyline points="100,156 100,328" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="112" y="196" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">POST /api/route/plan</text>
+<text x="112" y="211" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">the two ends · limits</text>
+<circle cx="100" cy="176" r="10" fill="#3a4a5c"/>
+<text x="100" y="180" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<polyline points="250,330 250,158" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="262" y="286" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">shortest route + cells</text>
+<text x="262" y="301" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">dashed on the map</text>
+<circle cx="250" cy="306" r="10" fill="#3a4a5c"/>
+<text x="250" y="310" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<polyline points="430,156 430,298" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="442" y="196" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">POST /api/route/stream</text>
+<text x="442" y="211" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">the wish · score source</text>
+<circle cx="430" cy="176" r="10" fill="#3a4a5c"/>
+<text x="430" y="180" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<polyline points="965,330 965,158" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="977" y="286" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">cells → heat map</text>
+<text x="977" y="301" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">batch by batch, as NDJSON</text>
+<circle cx="965" cy="306" r="10" fill="#3a4a5c"/>
+<text x="965" y="310" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<polyline points="1215,330 1215,158" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="1227" y="286" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">result → three routes</text>
+<text x="1227" y="301" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">the last NDJSON event</text>
+<circle cx="1215" cy="306" r="10" fill="#3a4a5c"/>
+<text x="1215" y="310" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<polyline points="1470,156 1470,468" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="1458" y="196" font-size="12" font-weight="600" fill="#1f2933" text-anchor="end" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">PUT /api/rides</text>
+<text x="1458" y="211" font-size="11" font-weight="400" fill="#5d6974" text-anchor="end" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">save the ride, via api-service</text>
+<circle cx="1470" cy="176" r="10" fill="#3a4a5c"/>
+<text x="1470" y="180" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<rect x="320" y="748" width="1020" height="124" rx="10" fill="#fff4ec" stroke="#ef8a4a" stroke-width="1.5" stroke-dasharray="7 5"/>
+<polyline points="695,700 695,746" fill="none" stroke="#d9692c" stroke-width="1.7" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#aw)"/>
+<path d="M688,717 L702,731 M702,717 L688,731" stroke="#d9692c" stroke-width="2.8" stroke-linecap="round"/>
+<text x="338" y="772" font-size="13.5" font-weight="700" fill="#c4561d" text-anchor="start">If the Model Service is down, or too slow</text>
+<rect x="333.4" y="786" width="217.6" height="22" rx="11" fill="#ffffff" stroke="#ef8a4a" stroke-width="1"/>
+<text x="442.163" y="801.1" font-size="11.5" font-weight="600" fill="#d9692c" text-anchor="middle">api retries 429 / 5xx, then gives up</text>
+<polyline points="559.582,797 577.582,797" fill="none" stroke="#d9692c" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#aw)"/>
+<rect x="577.8" y="786" width="210.8" height="22" rx="11" fill="#ffffff" stroke="#ef8a4a" stroke-width="1"/>
+<text x="683.158" y="801.1" font-size="11.5" font-weight="600" fill="#d9692c" text-anchor="middle">event: error · 502 (504 if too slow)</text>
+<polyline points="796.38,797 814.38,797" fill="none" stroke="#d9692c" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#aw)"/>
+<rect x="810.7" y="786" width="369.7" height="22" rx="11" fill="#ffffff" stroke="#ef8a4a" stroke-width="1"/>
+<text x="995.567" y="801.1" font-size="11.5" font-weight="600" fill="#d9692c" text-anchor="middle">the rider sees why · shortest route stays · text back in the box</text>
+<text x="338" y="846" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="start">Precomputed mode (the default): cells that already have a score never reach the Model Service, so most rides still plan.</text>
+<text x="40" y="893" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="start">While the rider waits: a status line with a spinner, and the heat map filling in batch by batch; the frontend proxy waits up to 15 minutes for a stream.</text></svg>
