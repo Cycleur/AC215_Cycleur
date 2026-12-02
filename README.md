@@ -308,7 +308,8 @@ efficient, balanced and best-match routes over the heat map.*
 ### Home page
 
 <!-- Replace the next line with frontend.mp4: open README.md in GitHub's editor and drag the file onto it. -->
-https://github.com/user-attachments/assets/REPLACE-WITH-frontend.mp4
+https://github.com/user-attachments/assets/7b7409ea-1357-40cf-9f1f-0f9861737458
+
 
 We wanted the app to feel high-tech, with a sense of AI at work. On the home page, light sweeps across a landscape, and
 the message box catches it as the light passes. The same idea runs through the rest of the app: the heat map fills in as
