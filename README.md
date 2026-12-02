@@ -15,7 +15,9 @@ advisor about the route you chose. (GreenPath is the project's earlier name; ser
 ### Routing, scored live
 
 <!-- Replace the next line with routing.mp4: open README.md in GitHub's editor and drag the file onto it. -->
-https://github.com/user-attachments/assets/REPLACE-WITH-routing.mp4
+https://github.com/user-attachments/assets/ac976e33-7149-4a62-8abd-53dfe4bad22e
+
+
 
 The ride goes from Harvard University to Wellesley College, described as "a relaxed ride along the river with lots of
 trees and shade…". The search is set to **Wide · Live · Extra**: every cell is scored live, with all six GPUs warmed up.
@@ -29,7 +31,9 @@ How the routes are found: [src/api-service/ROUTING.md](src/api-service/ROUTING.m
 ### The ride advisor (agent)
 
 <!-- Replace the next line with agent.mp4: open README.md in GitHub's editor and drag the file onto it. -->
-https://github.com/user-attachments/assets/REPLACE-WITH-agent.mp4
+https://github.com/user-attachments/assets/4f315b55-c4b4-4790-bc1a-176a918e8a17
+
+
 
 The best-match route is locked, then the rider asks: "I'd like to ride this route tomorrow. Could you tell me when would
 be a good time to set off?" The advisor checks the weather, the sunset and the hills, and each step shows as it
