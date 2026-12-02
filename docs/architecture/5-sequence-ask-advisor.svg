@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 905" width="1600" height="905" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="GreenPath sequence: ask the advisor"><title>GreenPath sequence: ask the advisor</title><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#6b7782"/></marker><marker id="aw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#d9692c"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#3567e8"/></marker></defs><rect width="1600" height="905" fill="#ffffff"/><text x="40" y="52" font-size="28" font-weight="750" fill="#1f2933" text-anchor="start">GreenPath · Sequence: ask the advisor</text>
+<text x="40" y="78" font-size="14.5" font-weight="400" fill="#5d6974" text-anchor="start">A question about the chosen route: Gemini picks the tools, they run at once, and the answer still comes when the weather API is down</text>
+<rect x="40" y="104" width="1520" height="52" rx="8" fill="#e6eef8" stroke="#8fa8d6" stroke-width="1.6"/>
+<text x="800" y="136" font-size="15" font-weight="700" fill="#1f2933" text-anchor="middle">Frontend · Next.js — ask about the chosen route, watch each step, read the answer</text>
+<rect x="40" y="252" width="1380" height="312" rx="10" fill="none" stroke="#7f9ff0" stroke-width="1.6" stroke-dasharray="8 6"/>
+<text x="56" y="552" font-size="15" font-weight="700" fill="#2a55c9" text-anchor="start">api-service · advisor loop</text>
+<text x="262" y="552" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="start">(coloured boxes: the services it calls)</text>
+<rect x="60" y="320" width="220" height="170" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.8"/>
+<text x="170" y="350" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Begin the turn</text>
+<text x="170" y="368" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">advisor/persistence.py</text>
+<rect x="114.4" y="380" width="111.2" height="22" rx="11" fill="#e7eaf0"/>
+<text x="170" y="395.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">save the question</text>
+<rect x="128.8" y="408" width="82.4" height="22" rx="11" fill="#e7eaf0"/>
+<text x="170" y="423.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">take a lease</text>
+<rect x="330" y="320" width="230" height="170" rx="8" fill="#eee3fb" stroke="#a989dc" stroke-width="2"/>
+<text x="445" y="350" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Gemini picks tools</text>
+<text x="445" y="368" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">3.1 Flash-Lite</text>
+<rect x="386.0" y="380" width="118.1" height="22" rx="11" fill="#ffffff"/>
+<text x="445" y="395.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">rules + route facts</text>
+<rect x="401.5" y="408" width="87.0" height="22" rx="11" fill="#ffffff"/>
+<text x="445" y="423.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">+ the tool list</text>
+<rect x="610" y="320" width="230" height="170" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.8"/>
+<text x="725" y="350" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Run the tools</text>
+<text x="725" y="368" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">advisor/loop.py</text>
+<rect x="663.7" y="380" width="122.6" height="22" rx="11" fill="#e7eaf0"/>
+<text x="725" y="395.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">all at the same time</text>
+<rect x="671.7" y="408" width="106.5" height="22" rx="11" fill="#e7eaf0"/>
+<text x="725" y="423.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">a time limit each</text>
+<rect x="890" y="320" width="230" height="170" rx="8" fill="#eee3fb" stroke="#a989dc" stroke-width="2"/>
+<text x="1005" y="350" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Gemini writes it</text>
+<text x="1005" y="368" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">briefing.py</text>
+<rect x="948.3" y="380" width="113.5" height="22" rx="11" fill="#ffffff"/>
+<text x="1005" y="395.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">numbers checked</text>
+<rect x="940.8" y="408" width="128.4" height="22" rx="11" fill="#ffffff"/>
+<text x="1005" y="423.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">against the tool facts</text>
+<rect x="1170" y="320" width="230" height="170" rx="8" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.8"/>
+<text x="1285" y="350" font-size="15.5" font-weight="700" fill="#1f2933" text-anchor="middle">Save and send</text>
+<text x="1285" y="368" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace">persistence.complete</text>
+<rect x="1245.2" y="380" width="79.5" height="22" rx="11" fill="#e7eaf0"/>
+<text x="1285" y="395.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">saved first,</text>
+<rect x="1251.8" y="408" width="66.3" height="22" rx="11" fill="#e7eaf0"/>
+<text x="1285" y="423.1" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="middle">then sent</text>
+<polyline points="280,405 330,405" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="289" y="397" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">ask</text>
+<polyline points="560,405 610,405" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<circle cx="585" cy="385" r="10" fill="#3a4a5c"/>
+<text x="585" y="389" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="585" y="425" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">calls</text>
+<polyline points="840,405 890,405" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<circle cx="865" cy="385" r="10" fill="#3a4a5c"/>
+<text x="865" y="389" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="865" y="425" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">results</text>
+<polyline points="1120,405 1170,405" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="1127" y="397" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">answer</text>
+<polyline points="680,320 680,284 500,284 500,318" fill="none" stroke="#6b7782" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="590" y="278" font-size="11.5" font-weight="500" fill="#5d6974" text-anchor="middle" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">more tool calls · up to 4 rounds, 60 s in all</text>
+<polyline points="130,156 130,318" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="142" y="196" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">POST /api/advisor/chat</text>
+<text x="142" y="211" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">question · ride · turn id (route saved first)</text>
+<circle cx="130" cy="176" r="10" fill="#3a4a5c"/>
+<text x="130" y="180" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<polyline points="790,320 790,158" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="802" y="196" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">step events</text>
+<text x="802" y="211" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">“Checking the weather…” → the result</text>
+<circle cx="790" cy="176" r="10" fill="#3a4a5c"/>
+<text x="790" y="180" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<polyline points="1285,320 1285,158" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="1297" y="196" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">event: answer</text>
+<text x="1297" y="211" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">text · sources · tips · traffic colours</text>
+<circle cx="1285" cy="176" r="10" fill="#3a4a5c"/>
+<text x="1285" y="180" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<rect x="560" y="610" width="330" height="130" rx="10" fill="#f8f1e2" stroke="#d8bf87" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="576" y="634" font-size="13.5" font-weight="700" fill="#8a6a1f" text-anchor="start">Tools</text>
+<rect x="588.8" y="648" width="142.5" height="22" rx="11" fill="#ffffff" stroke="#d8bf87" stroke-width="1"/>
+<text x="660" y="663.1" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">rag-service · Chroma</text>
+<rect x="767.5" y="648" width="85.0" height="22" rx="11" fill="#ffffff" stroke="#d8bf87" stroke-width="1"/>
+<text x="810" y="663.1" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">Open-Meteo</text>
+<rect x="640.3" y="680" width="169.3" height="22" rx="11" fill="#ffffff" stroke="#d8bf87" stroke-width="1"/>
+<text x="725" y="695.1" font-size="11.5" font-weight="600" fill="#1f2933" text-anchor="middle">SunsetHue · USGS · TomTom</text>
+<text x="725" y="727" font-size="11" font-weight="400" fill="#5d6974" text-anchor="middle">sunset · elevation · traffic</text>
+<polyline points="725,490 725,608" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<circle cx="725" cy="550" r="10" fill="#3a4a5c"/>
+<text x="725" y="554" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<rect x="930" y="600" width="320" height="160" rx="10" fill="#fff4ec" stroke="#ef8a4a" stroke-width="1.5" stroke-dasharray="7 5"/>
+<polyline points="876,659 928,659" fill="none" stroke="#d9692c" stroke-width="1.7" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#aw)"/>
+<path d="M857,652 L871,666 M871,652 L857,666" stroke="#d9692c" stroke-width="2.8" stroke-linecap="round"/>
+<text x="946" y="624" font-size="13.5" font-weight="700" fill="#c4561d" text-anchor="start">If Open-Meteo is down, or slow</text>
+<text x="946" y="648" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="start">after 10 s the weather tool says “unavailable”</text>
+<text x="946" y="674" font-size="11.5" font-weight="500" fill="#d9692c" text-anchor="start">→ step: “The weather forecast is unavailable”</text>
+<text x="946" y="700" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="start">→ the other tools carry on; the answer comes</text>
+<text x="946" y="726" font-size="11.5" font-weight="500" fill="#1f2933" text-anchor="start">→ its weather line: “I could not check this one.”</text>
+<rect x="60" y="790" width="1340" height="48" rx="8" fill="#fff3e6" stroke="#f0a06a" stroke-width="1.8"/>
+<text x="730" y="820" font-size="14.5" font-weight="700" fill="#1f2933" text-anchor="middle">Firestore · rides and conversation turns</text>
+<polyline points="250,490 250,788" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<text x="262" y="640" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">question + lease</text>
+<text x="262" y="655" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">a reload never runs it twice</text>
+<circle cx="250" cy="610" r="10" fill="#3a4a5c"/>
+<text x="250" y="614" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<polyline points="1285,490 1285,788" fill="none" stroke="#6b7782" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#ah)"/>
+<text x="1297" y="640" font-size="12" font-weight="600" fill="#1f2933" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">the answer</text>
+<text x="1297" y="655" font-size="11" font-weight="400" fill="#5d6974" text-anchor="start" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">even if the browser has gone</text>
+<circle cx="1285" cy="610" r="10" fill="#3a4a5c"/>
+<text x="1285" y="614" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<text x="40" y="880" font-size="11.5" font-weight="400" fill="#5d6974" text-anchor="start">Whole turn over 60 s → event: error 504, “The assistant took too long. Please try again.” The turn is marked failed, so a retry starts clean.</text></svg>

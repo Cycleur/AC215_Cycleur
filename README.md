@@ -1,9 +1,233 @@
 # Cycleur · Milestone 4
 
-What is still to do, then what changed in this milestone. The full previous README is in the git history
-(`git show a98148d:README.md`).
+Cycleur plans bike rides that feel the way the rider wants. Tap a start and a destination, then describe the ride. Our
+fine-tuned model scores the aerial image of every cell along the way, and the app proposes three routes. Then ask the
+advisor about the route you chose. (GreenPath is the project's earlier name; service and image names still use it.)
 
-## CI and tests
+**Contents:** [Demo](#demo) · [Architecture](#architecture) · [1. Ride advisor and RAG](#1-ride-advisor-and-rag) ·
+[2. Kubernetes deployment](#2-kubernetes-deployment) ·
+[3. Precomputed and live, Cloud Run and GKE](#3-precomputed-and-live-cloud-run-and-gke) ·
+[4. CI/CD and tests](#4-cicd-and-tests) · [5. Monitoring](#5-monitoring) ·
+[6. Sign-in and saved rides](#6-sign-in-and-saved-rides) · [7. Next steps](#7-next-steps)
+
+## Demo
+
+### Routing, scored live
+
+<!-- Replace the next line with routing.mp4: open README.md in GitHub's editor and drag the file onto it. -->
+https://github.com/user-attachments/assets/REPLACE-WITH-routing.mp4
+
+The ride goes from Harvard University to Wellesley College, described as "a relaxed ride along the river with lots of
+trees and shade…". The search is set to **Wide · Live · Extra**: every cell is scored live, with all six GPUs warmed up.
+- The shortest route appears at once, as a dashed line.
+- The Model Service then scores every aerial cell around it. The heat map fills in batch by batch: orange matches the
+  wish, blue does not.
+- Last come three routes plus the shortest.
+
+How the routes are found: [src/api-service/ROUTING.md](src/api-service/ROUTING.md).
+
+### The ride advisor (agent)
+
+<!-- Replace the next line with agent.mp4: open README.md in GitHub's editor and drag the file onto it. -->
+https://github.com/user-attachments/assets/REPLACE-WITH-agent.mp4
+
+The best-match route is locked, then the rider asks: "I'd like to ride this route tomorrow. Could you tell me when would
+be a good time to set off?" The advisor checks the weather, the sunset and the hills, and each step shows as it
+happens. It answers with one recommendation for each.
+
+## Architecture
+
+The sources of the five diagrams (SVG) are next to them in [docs/architecture/](docs/architecture/); the monitoring
+diagram is in [section 5](#5-monitoring).
+
+**1. Technical architecture.** Where every part runs and how the parts talk to each other (protocol and port):
+- the Vertex AI pipeline that collects and labels the data and trains the model;
+- Artifact Registry and Cloud Storage;
+- the GKE cluster: Gateway → frontend → api-service → rag-service and vector-db, plus four model-service pods;
+- Cloud Run, with the Model Service on L4 GPUs;
+- Gemini, Firebase, and the outside APIs.
+
+![Technical architecture](docs/architecture/1-technical-architecture.png)
+
+**2. Solution architecture.** Who does what:
+- five processes: collect and label data, train the model, build and deploy, plan a ride, ask about a route;
+- the parts that carry them out;
+- the state each one leaves behind: code, images, data and models, dataset versions, regions, the knowledge index,
+  accounts and rides, infrastructure.
+
+![Solution architecture](docs/architecture/2-solution-architecture.png)
+
+**3. Data flow.** From street photos, aerial tiles and OpenStreetMap to a colour on the heat map: each step, where its
+output is kept and how it is versioned. At the bottom:
+- the two ways a score reaches the map: precomputed, or live from the Model Service;
+- the version guard that makes both come from the same model.
+
+![Data flow](docs/architecture/3-data-flow.png)
+
+**4. Sequence: plan a ride.** One ride request, numbered in order:
+1. The shortest route comes back first.
+2. Gemini reads the wish while the scores come from the precomputed file or from the Model Service.
+3. The route search runs, and the three routes stream back as NDJSON.
+
+The orange box shows what the rider sees when the Model Service is down or too slow.
+
+![Sequence: plan a ride](docs/architecture/4-sequence-plan-ride.png)
+
+**5. Sequence: ask the advisor.** One advisor turn:
+1. The question and a lease are saved.
+2. Gemini picks tools, and they run at the same time.
+3. Gemini writes the answer, with its numbers checked against the tools' facts.
+4. The answer is saved, then sent.
+
+The orange box: when the weather API is down, the turn still answers.
+
+![Sequence: ask the advisor](docs/architecture/5-sequence-ask-advisor.png)
+
+### Code organization
+
+Each folder in `src/` is one component with its own Dockerfile, `docker-shell.sh` and README.
+
+| Folder | Part | What it does |
+|---|---|---|
+| `src/frontend/` | App | Next.js web app (PWA): map, heat map, route options, advisor chat, sign-in, saved rides |
+| `src/api-service/` | App | FastAPI backend: reads the wish with Gemini, scores and searches routes, runs the advisor agent, stores rides in Firestore |
+| `src/model-service/` | App | Scores H3 cells from their aerial tiles (DINOv2-S, 15 scores each); runs on an L4 GPU on Cloud Run, or on CPU on GKE |
+| `src/rag-service/` | App | Cycling knowledge: Chroma index of 398 passages, searched by the advisor |
+| `src/data-collector/` | ML pipeline | Turns map boxes into a dataset: a NAIP aerial tile and OSM / WorldCover features per cell, plus Mapillary street photos in cities |
+| `src/data-labeler/` | ML pipeline | Gemini labels each aerial tile and street photo on 16 dimensions |
+| `src/data-processor/` | ML pipeline | Splits, calibrates and fuses the labels into the training table (15 targets) |
+| `src/model-training/` | ML pipeline | Trains DINOv2-S with a linear head on Vertex AI, logged to W&B |
+| `src/workflow/` | ML pipeline | Chains collect, label, process and train into one Vertex AI pipeline |
+| `src/data-versioning/` | ML pipeline | Snapshots a training set (table and tiles) with DVC |
+| `src/region-builder/` | Serving data | Builds a serving region from a box: road graph, aerial tiles, precomputed scores; large regions run as Cloud Run jobs |
+| `src/routing-graph/` | Serving data | Builds the bike road graph from OpenStreetMap; used by region-builder |
+| `src/deployment/` | Operations | Cloud Run deploy tool (`cli.py`), Pulumi and Kubernetes for GKE, monitoring config |
+
+Also: `docs/` (diagrams, [testing](docs/testing.md), [advisor](docs/agent.md)), `tests/system/` (the system test),
+`tools/area-explorer/` (draws a region's box), `.github/workflows/` (CI).
+
+## 1. Ride advisor and RAG
+
+Once a route is chosen (✓) or locked, the message box asks the **advisor** instead of planning a new route. The advisor
+answers about that route and the current conditions. It never changes the route. Design, keys and known limits are in
+[docs/agent.md](docs/agent.md).
+
+**How a turn runs** (`src/api-service/api/advisor/`, diagram 5)
+
+- Gemini 3.1 Flash-Lite (Vertex AI) gets the question, the last 6 turns, a summary of the route (no coordinates) and the
+  list of tools, and picks the tools to call. The API runs them at the same time, each with its own time limit. A turn
+  has up to 4 rounds and 60 s.
+- The page shows each step as it happens ("Checking the weather…"), streamed as NDJSON.
+- Ride advice ("should I go?") always covers weather, sunset and hills. Every number in it must come from a tool;
+  otherwise the answer is rewritten or replaced by the facts.
+- A tool that fails says so, the other tools carry on, and the answer still comes.
+- The question is saved in Firestore with a lease before the turn starts, so a reload never runs the turn twice. The
+  answer is saved before it is sent, so it is kept even if the browser has closed.
+
+| Tool | Source | Gives |
+|---|---|---|
+| `search_cycling_knowledge` | rag-service (Chroma) | Passages on rules and safety, with their sources |
+| `get_weather` | Open-Meteo | Temperature, wind and rain for the hours of the ride |
+| `get_sunset` | Local formula, plus Sunsethue (optional key) | Sunset, dusk and golden hour; with the key, the sunset's quality |
+| `get_elevation` | USGS 3DEP | Climb, descent and the steepest part |
+| `get_traffic` | TomTom (optional key) | Slow stretches and closures. Also paints the route green, red, dark red or grey |
+| `remember_preference` | Firestore | Offers to remember a riding habit; it is saved only when the rider clicks **Remember** |
+
+Street data from OpenStreetMap goes in with the route summary: speed limits, lighting, signals, bike lanes, and stretches
+that go against one-way streets.
+
+**RAG** (`src/rag-service/`)
+
+- RAG now provides retrieval for the advisor. The advisor asks `/query` for the 4 closest passages, drops any farther
+  than a cosine distance of 0.30, and writes the answer itself with the sources linked.
+- The knowledge is 398 passages in Chroma, embedded with `gemini-embedding-001` (256 dimensions). The index is packaged
+  in Cloud Storage and restored when Chroma starts (checked by SHA-256), so nothing is embedded again on deploy.
+- The code is now one package, `rag/` (settings, schemas, retrieval, indexing, generators, service, agent_tools). One
+  Dockerfile has three targets: `development`, `rag` (the API) and `chroma`.
+
+## 2. Kubernetes deployment
+
+The whole app runs in one private GKE cluster, built the way the course's Kubernetes tutorial builds it: Pulumi for the
+cloud pieces and plain YAML for the workloads, all in `src/deployment/`. No service code is specific to the cluster.
+
+| Pod (namespace `greenpath`) | Copies | Node pool | Memory (request / limit) |
+|---|---|---|---|
+| frontend | 2 | web: 3 × e2-standard-2 | 256 MiB / 512 MiB |
+| api-service | 2 | web | 1 GiB / 4 GiB (each region it serves stays in memory) |
+| rag-service, vector-db (Chroma) | 1 each | web | 512 MiB / 1 GiB |
+| model-service | 4, one per node, 3 CPUs each | model: 4 × e2-standard-4, model pods only | 4 GiB / 8 GiB |
+
+- There is one public entrance: a Gateway (Google's global load balancer) on a static IP. It sends everything to the
+  frontend, with a 15-minute timeout for long route streams. Inside the cluster, services call each other by name
+  (`http://api-service:9000`).
+- The nodes are private: they reach the outside APIs through Cloud NAT. Pods act as the same Google service accounts as
+  on Cloud Run (Workload Identity), so there are no key files.
+- `deploy-k8s.sh` turns `TOMTOM_API_KEY` and `SUNSETHUE_API_KEY` from `.env` into Secrets. Both are optional.
+
+Deploy from inside the deployment container (`cd src/deployment && sh docker-shell.sh`). Before the first deploy, push the
+model image with `src/model-service/docker-build-push.sh`.
+
+```sh
+cd /app/src/deployment/deploy_base   && pulumi stack select dev --create && pulumi up --stack dev -y   # static IP
+cd /app/src/deployment/deploy_images && pulumi stack select dev --create && pulumi up --stack dev -y   # images
+cd /app/src/deployment/deploy_k8s    && pulumi stack select dev --create && pulumi up --stack dev -y   # cluster, ~10 min
+cd /app/src/deployment && ./scripts/deploy-k8s.sh                                                       # prints http://<IP>
+```
+
+Check it with `kubectl -n greenpath get pods -o wide`: there should be 10 pods. The cluster bills by the hour, so take
+it down with `./scripts/destroy-k8s.sh` when you are done (the IP and the images stay). Details are in
+[src/deployment/README.md](src/deployment/README.md).
+
+## 3. Precomputed and live, Cloud Run and GKE
+
+### Precomputed and live scores
+
+Each route request needs a score for every aerial cell in its search area (diagram 3, bottom).
+
+| | Precomputed (default) | Live |
+|---|---|---|
+| Scores come from | `regions/<region>/scores/<run_id>.parquet`, made in advance by `src/region-builder` for every cell of the region | The Model Service, for every cell of every request |
+| Model Service is called for | Only cells without a score | Every cell; the 6-hour score cache is skipped |
+| Speed | Most rides plan in seconds | Shows the real speed of the model on the GPUs |
+
+The menu under the message box has three settings:
+
+- **Width**: Close, Balanced or Wide (the default). This is how much longer than the shortest route the options may be:
+  +50% and at most 2 km longer, +75% and at most 5 km, or +100% and at most 10 km.
+- **Scores**: Precomputed or Live.
+- **Effort** (Live only, on Cloud Run):
+  - **Medium** uses the GPUs that are already running.
+  - **Extra** warms up all 6 L4 GPUs; the password is typed into the message box. The API sets the Model Service's
+    minimum number of instances to 6.
+  - The minimum goes back to 0 after 5 minutes without a route request, or after 2 hours at most. A Cloud Scheduler
+    job checks this every minute.
+  - Switching back to Medium or to Precomputed turns the GPUs off at once.
+
+Both modes use the same model. `src/api-service/data/baselines/manifest.json` names the `model_run_id`. The deployment
+tool refuses to deploy the API if the Model Service's `/health` reports a different one.
+
+### Cloud Run and GKE: two deployments of the same images
+
+Both deployments run at the same time, from the same images in Artifact Registry.
+
+| | Cloud Run (main) | GKE |
+|---|---|---|
+| Model service | **GPU**: 0–6 instances in us-east4, 1 NVIDIA L4 each, 8 batches at a time | **CPU**: 4 pods × 3 CPUs, one batch at a time each |
+| API → model concurrency | `MODEL_MAX_CONCURRENCY=48` | `MODEL_MAX_CONCURRENCY=4` per API copy |
+| Scoring a whole area live (Boston, 2,098 cells) | Fast | About 2 minutes |
+| GPU warm-up (Effort: Extra) | Yes | No (no GPUs) |
+| Scaling and cost | Scales to 0, pay per use | 7 fixed nodes, billed every hour |
+| Entrance | A `run.app` URL per service | One static IP through the Gateway |
+| Service-to-service calls | HTTPS with ID tokens | Plain HTTP inside the cluster |
+| Versions | Every deploy is a new revision; old revisions stay for rollback | Images are tagged by a hash of their files, so a change rolls out new pods |
+| Monitoring | Dashboard and alerts | Not yet: the metrics count Cloud Run logs only |
+| Deploy with | `python cli.py --deploy --service <model, api or frontend>` | Pulumi + `scripts/deploy-k8s.sh` |
+
+Why GKE is on CPU: our 6 L4 GPUs are Cloud Run quota. GKE uses the separate Compute Engine GPU quota, which allows only
+1 GPU for the whole project, and L4 machines are often unavailable in the zone. With more quota, GKE moves to GPU by
+adding an L4 node pool and `nvidia.com/gpu: 1` to the model pods; the image does not change.
+
+## 4. CI/CD and tests
 
 [![Lint](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/lint.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/lint.yml)
 [![api-service](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/api-service.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/api-service.yml)
@@ -13,211 +237,106 @@ What is still to do, then what changed in this milestone. The full previous READ
 [![data pipeline](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/data-pipeline.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/data-pipeline.yml)
 [![System test](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/system-test.yml/badge.svg?branch=milestone4)](https://github.com/XiaozaoWang/AC215_Cycleur/actions/workflows/system-test.yml)
 
-GitHub Actions checks every push and pull request: lint on the whole repo, then, for each component that changed, its
-tests with coverage and its Docker image. The system test starts the real frontend and API containers and goes through
-the app as a user. Coverage: api-service 95%, rag-service 87%, model-service 99% (CI fails below 70%). What runs when,
-what each kind of test covers, and how to run them yourself: [docs/testing.md](docs/testing.md).
+GitHub Actions checks every push and pull request:
+1. Lint runs on the whole repository (ruff and pre-commit; the same checks also run before each local commit).
+2. For each component that changed, its tests run with coverage and its Docker image is built.
+3. The system test starts the real frontend and API containers and goes through the app as a user would.
 
-Run the app with one command, no keys and no cloud access (the keyword wish reader and the Boston test area, with its
-precomputed scores):
+| Component | Tests | Line coverage |
+|---|---|---|
+| api-service | 318 | 95% |
+| rag-service | 55 | 87% |
+| model-service | 14 | 99% |
+| frontend | 48 (plus ESLint and `next build`) | not measured |
+| data-processor, deployment, routing-graph | 11, 14, 11 | not measured |
+| Whole app (system test) | 5 | n/a |
+
+CI fails if coverage of a Python service drops below 70% (the course asks for 50%). CI builds images but does not push
+or deploy them. Deployment is manual through `src/deployment` (sections 2 and 3); deploying on merge is planned. What
+runs when, what each kind of test covers, and how to run the tests yourself: [docs/testing.md](docs/testing.md).
+
+Run the app with one command, with no keys and no cloud access. It uses the keyword wish reader and the Boston test
+area with its precomputed scores:
 
 ```sh
 docker compose -f docker-compose.ci.yml up --build
 ```
 
-Then open http://localhost:3000 (the API's own docs: http://localhost:9000/docs). The test area has precomputed scores
-for about 72% of its cells, and there is no Model Service: a ride whose cells all have scores is planned in full,
-others stop with a Model Service error. Saving rides and the assistant need the cloud keys of the full setup below.
+Then open http://localhost:3000; the API's own docs are at http://localhost:9000/docs.
+- The test area has precomputed scores for about 72% of its cells, and there is no Model Service. A ride is planned in
+  full only if all its cells have scores; otherwise it stops with a Model Service error.
+- Saving rides and the advisor need the cloud keys of the full setup.
 
-## Firebase Authentication (Phase 1)
+## 5. Monitoring
 
-The existing homepage is public and appears first, with a compact Google/guest invitation. Opening
-the map or starting a ride signs visitors in anonymously without a modal, carrying their description
-into the map. Email/account modals open only from explicit actions; signing out returns to the hero.
-Sync benefits are marked as coming soon until Phase 2.
+![Monitoring](docs/architecture/6-monitoring-architecture.png)
 
-The account button sits above Settings in the sidebar. Google, email/password, verification emails,
-password reset, guest login and sign-out use Firebase Authentication. Guests upgrade by linking a
-credential to their current UID. A credential conflict leaves the guest signed in; choosing
-"Sign in to an existing account instead" explicitly switches accounts without transferring rides.
+- Every service prints one JSON line per request or event. Cloud Logging collects these lines.
+- Seven log-based metrics count them, and the dashboard **Cycleur System Health** charts them per hour:
+  - frontend uptime;
+  - the failure rate of routes, the advisor and the rest of the API;
+  - Gemini fallbacks;
+  - model batches with missing images;
+  - which advisor data sources failed;
+  - recent warnings and errors.
+- Two alerts email `ALERT_EMAIL`:
+  - the home page fails from two or more regions for 10 minutes;
+  - more than 20% of route or advisor requests fail within 15 minutes.
+- Every line of a request carries its `request_id`. Searching for it in Logs Explorer shows the API, Model Service and
+  RAG lines of that request together.
+- Model training logs its loss, MAE and accuracy to W&B.
+- Everything is created or updated by `./scripts/monitoring.sh`, from `src/deployment/monitoring/`. It covers Cloud Run;
+  GKE is not counted yet.
 
-Run the existing local setup:
+## 6. Sign-in and saved rides
+
+**Firebase Authentication**
+- Riders can sign in with Google, with email and password (verification email and password reset), or as a guest
+  (anonymous).
+- The home page is public. Opening the map signs the visitor in as a guest without a dialog. A guest can upgrade later by
+  linking an account, and keeps their rides.
+- Every application endpoint of the API checks the Firebase ID token (signature, audience, issuer, expiry). Only the
+  health check and the API docs are public, and the frontend holds no admin keys.
+- Switching accounts, including in another tab, cancels pending requests and clears the previous user's rides from the
+  page.
+
+**Firestore**
+- The API is the only part that reads and writes Firestore.
+- Rides are stored in `users/{uid}/rides/{ride}`. Each ride has its route versions and its conversation turns, compressed
+  to fit Firestore's 1 MiB document limit. Remembered habits are stored in `users/{uid}.memories`.
+- The sidebar lists the latest rides. Opening one uses a per-tab cache of the last 8 rides, which is fetched on hover,
+  and the map flies to the ride at once.
+- Deleting the account deletes its rides and memories.
+
+Local check (real Firebase, disposable users that are deleted afterwards):
 
 ```sh
 docker compose up -d --build api-service frontend
-docker compose exec -T api-service /.venv/bin/python -m pytest -q
-docker compose exec -T frontend npm test
 docker compose exec -T frontend node scripts/auth-smoke.mjs
 ```
 
-Open http://localhost:3000. Use the same `-p <project>` on every command if an existing Compose
-project owns these containers. The opt-in smoke test uses real Firebase, creates disposable users,
-checks the local proxy, linking, conflicts and password login, then deletes its users. It sends no emails.
-For manual checks, sign in with Google; register with an inbox you control, follow the verification
-email and click "I verified my email"; then request a password reset and sign in with the new password.
-Start a ride as a guest, upgrade it, and confirm the ride remains. Switch to another account and
-confirm its sidebar and conversation do not contain the previous user's rides, including after reload
-and while a route request is pending. Also check sign-out in a second open tab.
+The configuration is in `.env.example`. The `NEXT_PUBLIC_FIREBASE_*` values are public configuration and are built into
+the frontend image. If Google sign-in reports `auth/unauthorized-domain`, add the app's address to Firebase
+Authentication → Settings → Authorized domains. For GKE, that address is the Gateway IP.
 
-Configuration is in `.env.example`. Compose supplies the provided public Firebase web configuration;
-for Next.js outside Docker, put the `NEXT_PUBLIC_FIREBASE_*` values in `src/frontend/.env.local`.
-The Firebase app peer overrides keep Firebase 12 on its matching Node-compatible app packages.
-Production builds accept the same values as Docker build arguments because Next.js embeds them at
-build time. Add localhost (and any eventual application hostname) to Firebase Authentication's
-authorized domains if Google reports `auth/unauthorized-domain`.
-
-For separate local data/LLM accounts, set `GREENPATH_STORAGE_CREDENTIALS=/secrets/data-service-account.json`
-only when that mounted account can read `GREENPATH_BUCKET`. Region files use this optional override;
-Gemini and service-to-service authentication keep the existing API ADC. Cloud defaults remain unchanged.
-
-The API uses `FIREBASE_PROJECT_ID` and existing Application Default Credentials: the local read-only
-service-account mount, or Cloud Run/GKE workload identity. No Admin keys enter the frontend.
-All application endpoints require a Firebase ID token, including anonymous tokens; the health
-endpoint and API documentation remain public. Token verification checks signature, audience, issuer
-and expiry using Firebase Admin. It does not perform the optional per-request revocation lookup.
-Email verification status is shown in Account; unverified users can still plan rides in Phase 1.
-
-The proxy forwards user identity in `Authorization` and puts Cloud Run's separate service identity
-in `X-Serverless-Authorization`. Internal HTTP and GKE ingress do not require a Cloud Run token.
-For a Cloud Run custom domain, set `API_SERVICE_AUDIENCE` to its canonical service URL.
-The provider cancels requests and unmounts account state on UID changes, including changes in another
-tab. Local rides and preferences are keyed by UID; old unowned ride history is discarded, and linking
-keeps the existing guest history. Rides remain browser-local; Firestore ride persistence is not included.
-
-## Still to do
-**Owners:** ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square) ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square) ![Hailang](https://img.shields.io/badge/Hailang-e07a1f?style=flat-square) ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
-
-**Storage**
-- [x] Firestore persistence for each user's history ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-
-- [x] Shared data storage for the satellite tiles and the road networks (now packed into the image), plus a tool that
-      downloads the road network and tiles for a new area automatically and keeps the files organized (like data-collector) ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
+## 7. Next steps
 
 **Routing and the agent**
-
-- [ ] Use speed limits, street lights, turn restrictions and traffic signals: some of it in routing itself, all of it
-      recorded for the agent ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [x] Agent architecture: its own service, or part of api-service; decide which routing information is useful to send to the LLM ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [x] A place-name (geocoding) API, so the start and the destination can be typed ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [x] Revisit how the routing search area is divided: should it be smaller? Could we sample every other cell to be 
-      faster and plan longer routes?![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [x] Read through, clean up and consolidate the code ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [x] Sunset and weather APIs ![Xiaozao](https://img.shields.io/badge/Xiaozao-1f8a66?style=flat-square)
-- [ ] Fine-tune a new "Expert" language style ![Hailang](https://img.shields.io/badge/Hailang-e07a1f?style=flat-square)
-
-**Frontend**
-
-- [ ] How the two inputs (the agent and route planning) work together ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [x] Sign-in and account management (Phase 1) ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
-
-
-
-**Backend and deployment**
-
-- [x] Automated CI/CD ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-- [x] Monitoring for the model and the other services ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
-- [x] W&B logging for model training ![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
-- [x] Final deployment and integration for milestone 4 ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-
-
-**Evaluation**
-
-- [ ] Model Evaluation: Comparing our model with Gemini 2.5 flash to discuss the necessity of the model training with street view. ![Hailang](https://img.shields.io/badge/Hailang-e07a1f?style=flat-square)![Liufei](https://img.shields.io/badge/Liufei-c2457f?style=flat-square)
-- [ ] Service speed test (Model running time/downloading time) (CPUs/GPUs) (GKE/Cloud Run) ![Hongyu](https://img.shields.io/badge/Hongyu-2c64a6?style=flat-square)
-
-
-**Later (12.1-12.14), smaller ideas**
-
+- [ ] Improve the core route search algorithm
+- [ ] Make the advisor more flexible with the questions and requests it can handle
+- [ ] Use the rider's real location
+- [ ] Routes through several waypoints
 - [ ] Click a point on a route to see Street View
-- [x] Sign in with Google
-- [ ] Image + text (multimodal) input
-- [ ] Small local adjustments to a chosen route
-- [ ] Routing through several waypoints
-- [ ] Use the user's real location
-- [ ] Open a planned route in Google Maps navigation
-- [ ] Voice input and a voice assistant (Wang's suggestion)
+- [ ] Visual planning for part of a route on the map
+- [ ] Fine-tune the advisor's language style
 
-## What we've finished in this milestone
+**Frontend, backend and deployment**
+- [ ] Polish the frontend
+- [ ] Fix the remaining backend bugs
+- [ ] Tune the deployment's workers and threads
+- [ ] Scale up to more cities
 
-1. [RAG service](#1-rag-service) was reorganized
-2. [Kubernetes on GKE](#2-kubernetes-on-gke) is a new way to deploy the whole app
-3. [Cloud Run vs GKE](#3-cloud-run-vs-gke): the two deployments side by side
-
-## 1. RAG service
-
-`src/rag-service/` was refactored (same behaviour, cleaner layout):
-
-| Before | Now |
-|---|---|
-| `service.py`, `generators.py` at the top level | Code in the `rag/` package: `settings`, `schemas`, `retrieval`, `indexing`, `generators`, `service`, `agent_tools` |
-| Separate Dockerfiles in `deploy/` | One `Dockerfile`, three targets: `development` (docker compose), `rag` (the API) and `chroma` (Chroma that restores the knowledge from Cloud Storage when it starts) |
-| `deploy/` with Cloud Build, `service.yaml`, `plan.json` | Removed. `docker-build-push.sh` builds and pushes the two images (`greenpath-rag-service`, `greenpath-rag-chroma`) and deploys nothing |
-| Tests in git | Tests are local only (`src/rag-service/tests/` is ignored) |
-
-- The knowledge is not embedded again on deploy: Chroma downloads the packaged index from Cloud Storage
-  (`RAG_INDEX_URI`, checked against `RAG_INDEX_SHA256`, 398 passages) and loads it at startup.
-- `rag/agent_tools.py` declares `search_cycling_knowledge` (retrieval only, no answer), ready to be a tool for a
-  future route agent.
-- Cloud Run: the live `greenpath-rag-service` (API + Chroma sidecar) still runs, but the repo no longer has a
-  script that deploys it. On GKE it is deployed with everything else (below).
-
-## 2. Kubernetes on GKE
-
-Built the way the course's Kubernetes tutorial builds it: Pulumi for the cloud pieces, plain YAML for the
-workloads. No service code changed; only `src/deployment/` did.
-
-**New in `src/deployment/`**
-
-| Path | What it does |
-|---|---|
-| `Dockerfile`, `docker-shell.sh`, `docker-entrypoint.sh` | The deployment container now also has kubectl, Pulumi and the GKE login plugin. It uses your gcloud login (no key file) and keeps Pulumi's state in `gs://<project>-pulumi-state-bucket` |
-| `deploy_base/` | Pulumi: the Gateway's static IP |
-| `deploy_images/` | Pulumi: builds and pushes frontend, api, rag and chroma, tagged by a hash of their files; pins the model's `:gpu` image |
-| `deploy_k8s/` | Pulumi: VPC + Cloud NAT, a private GKE cluster, two node pools, Workload Identity |
-| `k8s/base/` | The workloads (Deployments, Services, ConfigMaps, ServiceAccounts) |
-| `k8s/gke/gateway.yaml` | The one public entrance: a Google load balancer, everything to the frontend, 15-minute timeout |
-| `scripts/deploy-k8s.sh`, `scripts/destroy-k8s.sh` | Apply the workloads with this project's settings; take the cluster down in the right order |
-
-**What runs** (namespace `greenpath`)
-
-| Pod | Copies | Node pool |
-|---|---|---|
-| frontend | 2 | web: 3 × e2-standard-2 |
-| api-service | 2 | web |
-| rag-service, vector-db (Chroma) | 1 each | web |
-| model-service | 4, one per node, 3 CPUs each | model: 4 × e2-standard-4, only model pods allowed |
-
-Only the frontend is public. The other services call each other inside the cluster by name
-(`http://api-service:9000`); pods reach Gemini and Cloud Storage as the same Google service accounts Cloud Run
-uses (Workload Identity).
-
-**Deploy** (inside `sh docker-shell.sh`; once before: push the model image with `src/model-service/docker-build-push.sh`)
-
-```sh
-cd /app/src/deployment/deploy_base   && pulumi stack select dev --create && pulumi up --stack dev -y   # static IP
-cd /app/src/deployment/deploy_images && pulumi stack select dev --create && pulumi up --stack dev -y   # images
-cd /app/src/deployment/deploy_k8s    && pulumi stack select dev --create && pulumi up --stack dev -y   # cluster, ~10 min
-cd /app/src/deployment && ./scripts/deploy-k8s.sh                                                       # prints http://<IP>
-```
-
-Check with `kubectl -n greenpath get pods -o wide`. The cluster bills by the hour: take it down with
-`./scripts/destroy-k8s.sh` when you are done (the IP and images stay). More in [src/deployment/README.md](src/deployment/README.md).
-
-## 3. Cloud Run vs GKE
-
-The same app, two deployments; they can run at the same time.
-
-| | Cloud Run (live now) | GKE (new) |
-|---|---|---|
-| Model service | **GPU**: up to 6 instances in us-east4, 1 NVIDIA L4 each, 8 batches at a time | **CPU**: 4 pods × 3 CPUs, one batch at a time each |
-| API → model concurrency | `MODEL_MAX_CONCURRENCY=48` | `MODEL_MAX_CONCURRENCY=4` (per API copy) |
-| Speed (Boston, 2098 cells) | Fast | About 2 minutes |
-| Model image | `greenpath-model-service:gpu` | The same image; with no GPU it scores on the CPU |
-| Scaling and cost | Scales to 0, pay per use | Fixed 7 nodes, billed every hour it runs |
-| Entrance | A `run.app` URL per service | One static IP through a Gateway |
-| Service-to-service calls | HTTPS with ID tokens | Plain HTTP inside the cluster |
-| Deploy with | `python cli.py --deploy` / `--test` | Pulumi + `scripts/deploy-k8s.sh` |
-
-Why GKE is on CPU: our 6 L4s are Cloud Run quota. GKE uses the separate Compute Engine GPU quota, which allows
-only 1 GPU for the whole project, and L4 machines are often unavailable in the zone. With more quota, GKE moves to
-GPU by adding an L4 node pool and `nvidia.com/gpu: 1` to the model pods; the image does not change.
+**Model and product**
+- [ ] Refine the model
+- [ ] Evaluation
+- [ ] Move to mobile
