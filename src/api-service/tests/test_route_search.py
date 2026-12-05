@@ -83,8 +83,22 @@ def test_prepare_returns_base_route_and_cells_under_the_ellipse(setup):
 
 
 def test_prepare_rejects_points_outside_the_graph():
-    with pytest.raises(NoRouteError):
+    with pytest.raises(NoRouteError) as far:
         route_search.prepare(toy_graph(), (-70.0, 42.35), NODES[4])
+    assert far.value.code == "too_far_from_road" and far.value.info["which"] == "start" and far.value.info["distance_m"] > 80_000
+    with pytest.raises(NoRouteError) as outside:
+        road_graph.check_covered(toy_graph(), NODES[0], (-70.0, 42.35))
+    assert outside.value.code == "outside_coverage" and outside.value.info == {"which": "end"}
+    road_graph.check_covered(toy_graph(), NODES[0], (-71.075, 42.355))       # 400 m east of the graph's box: still inside
+
+
+def test_prepare_says_when_the_two_points_are_not_connected():
+    g = toy_graph()
+    island = Graph(np.r_[g.lon, -71.08, -71.079], np.r_[g.lat, 42.365, 42.365], np.r_[g.u, 5], np.r_[g.v, 6],
+                   np.r_[g.length, 80.0], [[c] for c in CELLS] + [[CELLS[0]]], [[*NODES[a], *NODES[b]] for a, b, _ in EDGES] + [[-71.08, 42.365, -71.079, 42.365]])
+    with pytest.raises(NoRouteError) as cut:
+        route_search.prepare(island, NODES[0], (-71.079, 42.365))
+    assert cut.value.code == "not_connected" and str(cut.value) == "No road connects the start and the destination."
 
 
 def test_split_preference_separates_direction_from_intensity():

@@ -161,6 +161,30 @@ def test_unknown_region_is_404():
     assert client.post("/route/plan", json={k: BODY[k] for k in ("origin", "destination")} | {"region_id": "atlantis"}).status_code == 404
 
 
+def test_a_ride_prepares_once_for_plan_and_stream(toy, monkeypatch):
+    calls, real = [], route_search.prepare
+    monkeypatch.setattr(route_search, "prepare", lambda *a, **k: calls.append(a[1:]) or real(*a, **k))
+    plan_body = {k: BODY[k] for k in ("origin", "destination")}
+    planned = client.post("/route/plan", json=plan_body).json()
+    events = stream_events(BODY)                               # the same points and limits: the plan's prepare is reused
+    assert len(calls) == 1 and events[-1]["type"] == "result" and events[0]["cells_total"] == len(planned["cells"])
+    assert client.post("/route/plan", json={**plan_body, "max_detour": 0.75}).status_code == 200    # other limits
+    assert len(calls) == 2
+
+
+def test_a_ride_without_a_route_says_why():
+    """422 with a code the app can act on (Boston test graph): far from every road, with the distance, or outside the area."""
+    plan = lambda origin: client.post("/route/plan", json={"origin": origin, "destination": {"lon": -71.0655, "lat": 42.3550}})
+    far = plan({"lon": -71.0465, "lat": 42.3861})            # Boston Harbor, inside the graph's box
+    assert far.status_code == 422
+    body = far.json()
+    assert body["code"] == "too_far_from_road" and body["which"] == "start" and body["distance_m"] > 500
+    assert body["detail"] == f"The start is {body['distance_m']:,} m from the nearest road we route on. Choose a spot closer to a road."
+    outside = plan({"lon": -70.0, "lat": 42.35})
+    assert outside.status_code == 422
+    assert outside.json() == {"detail": "The start is outside the area we cover.", "code": "outside_coverage", "which": "start"}
+
+
 def test_boston_graph_plans_a_real_route(monkeypatch):
     """Smoke test with the real Boston graph (tests/data/regions): Cambridge Common to Boston Common with synthetic scores."""
     def predict(tiles, on_batch=None):

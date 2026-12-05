@@ -2,7 +2,7 @@
 
 Two people change routing at the same time:
 
-- **Data layer** (stage 2): where the road graph and the scores come from. It is moving to one connected network per state, stored in tiles that are loaded when needed.
+- **Data layer** (stage 2): where the road graph and the scores come from. Since stage 2 it is one connected network per state, stored in tiles that are loaded when needed ([network.md](network.md)).
 - **Search algorithm** (stage 3): how the candidate routes are found and how three of them are chosen.
 
 This page fixes the line between the two. Each side may rewrite everything on its own side of the line. Neither side changes the line itself without agreeing with the other. The rules that every search result must keep are tested: see `tests/test_route_invariants.py`.
@@ -41,7 +41,7 @@ The data layer may change how the graph is stored, loaded and cut, and how the e
 | `X` | Raw predicted scores, one row per `prep.cells`, 15 columns in `DIMENSION_NAMES` order. A NaN row means the cell has no score. |
 | `weights` | 15 weights in −1..1 from the preference parser (0 = does not care) |
 | `must_have` | Dimension indexes the rider insists on |
-| `reference` | The baseline the scores are standardized against (`regions.baseline`), or `None`. Stage 1 decides what it should be: see [baseline-experiment.md](baseline-experiment.md). |
+| `reference` | The baseline the scores are standardized against (`routing.baseline`), or `None`: on a state network, its fixed sample of 2,000 cells scored by the current model; on a region's own graph, every scored cell of the region ([baseline-experiment.md](baseline-experiment.md), [network.md](network.md#the-baseline)). |
 | `add_alternatives` | The API always passes `True`: fill up to three options with routes that merely differ |
 
 | `SearchResult` field | Meaning | Used by |
@@ -84,14 +84,18 @@ Two definitions also stay fixed until both sides agree on a change:
 
 ## Errors
 
-| Situation | Today | Planned in stage 2 |
-|---|---|---|
-| A point is more than `MAX_SNAP_M` (500 m) from any road | `NoRouteError` → 422, "outside the area covered by the road graph" | 422 with code `too_far_from_road` and the distance. The app can say "this spot is 611 m from the nearest road" (Blue Hills). |
-| The two points are not connected | `NoRouteError` → 422 | 422 with code `not_connected`. In Greater Boston today the graph is a single connected piece, so this cannot happen yet; it becomes possible when tiles are joined. |
-| A point is outside every region | Same 422 as the first row | 422 with code `outside_coverage` |
-| Unknown region | `UnknownGraphError` → 404 | unchanged |
-| The bucket cannot be read | `RegionLoadError` → 503 | unchanged |
-| The Model Service fails or times out (live scores) | `error` event 502 / 504 in the stream | unchanged |
+Implemented in stage 2. `prepare` (and the network's `area`) raise `NoRouteError` with a `code`; the API answers 422 with
+`{"detail": <one sentence for people>, "code": ..., ...}`. `detail` is still a string, so clients that only show it keep
+working. `/route/stream` prepares the ride before it starts streaming, so it gives the same 422.
+
+| Situation | Answer |
+|---|---|
+| A point is more than `MAX_SNAP_M` (500 m) from any road | 422, `code` `too_far_from_road`, `which` (`start` or `end`) and `distance_m`: "The start is 611 m from the nearest road we route on. Choose a spot closer to a road." (Blue Hills) |
+| The two points are not connected | 422, `code` `not_connected`: "No road connects the start and the destination." Possible on a state network (islands are not joined to the mainland) |
+| A point is outside the network (or outside the box of a region routed on its own graph) | 422, `code` `outside_coverage`, `which`: "The end is outside the area we cover." |
+| Unknown region | `UnknownGraphError` → 404 |
+| The bucket cannot be read | `RegionLoadError` → 503 |
+| The Model Service fails or times out (live scores, or scoring a new model's baseline sample) | `error` event 502 / 504 in the stream |
 
 `search` itself raises nothing for a normal request. With no preference it returns only the shortest route.
 

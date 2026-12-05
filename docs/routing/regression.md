@@ -4,20 +4,22 @@ A fixed set of requests that every routing change is checked against: the detour
 
 ## The cases
 
-[`src/api-service/regression/cases.json`](../../src/api-service/regression/cases.json) holds 38 cases:
+[`src/api-service/regression/cases.json`](../../src/api-service/regression/cases.json) holds 42 cases:
 
 - **11 in the Boston test region** (`city_ma_boston_big`, in git). These run in CI: `tests/test_route_invariants.py` runs each one with all five preferences.
-- **27 in Greater Boston** (`city_ma_greater_boston`, the production region):
+- **31 in Greater Boston** (`city_ma_greater_boston`, the production region):
   - short, medium and long trips;
   - river crossings, coastline, parks and suburbs;
-  - two cases that must fail with 422: a Blue Hills point 611 m from the nearest road, and a point in Worcester.
+  - three trips near the edge of the region's box (`burlington_lynnfield`, `sudbury_maynard`, `dedham_norwood`), whose search area reaches beyond it on the state network (stage 2);
+  - Worcester to Back Bay (`outside_region`, 62 km): outside the region's box but inside the state. It failed with 422 until stage 2 and gives routes on the state network;
+  - two cases that must fail with 422, with their `expect_code`: a Blue Hills point 611 m from the nearest road (`too_far_from_road`), and Concord, New Hampshire (`outside_coverage`).
 
 Every case sends the app's default search area, **Wide** (up to twice the shortest route, at most 10 km longer). Each case has one of five preferences (shade, water, quiet, historic, green):
 
 - Sent to the deployed app, a case carries the preference as text, and Gemini parses it as usual.
 - Run locally, it uses fixed weights instead, written the way the parser's rules turn that text into weights. Local runs therefore need neither Gemini nor the Model Service, and give the same result every time.
 
-Add new cases at the end, and never change existing ones: snapshots are compared by case name.
+Add new cases at the end, and never change existing ones: snapshots are compared by case name. The one exception so far is `outside_region`, which became routable with the state network (stage 2).
 
 ## Snapshots and comparisons
 
@@ -43,8 +45,12 @@ gcloud storage cp -r gs://ac215-notebook/regions/city_ma_greater_boston ~/greenp
 Then run the cases locally and compare against a saved snapshot:
 
 ```bash
-uv run python -m regression.run local --regions-root ~/greenpath-regions --region city_ma_greater_boston --label "my change" --out after.json
+uv run python -m regression.run local --regions-root ~/greenpath-regions --networks-root ~/greenpath-networks --region city_ma_greater_boston --label "my change" --out after.json
 ```
+
+`--networks-root` routes Greater Boston on the state network, as the app does since stage 2. Download it once too (374 MB):
+`gcloud storage cp -r gs://ac215-notebook/networks/us_ma ~/greenpath-networks/`. Without it, Greater Boston is routed on its
+own graph, as before stage 2.
 
 ```bash
 uv run python -m regression.run compare regression/snapshots/greater-boston-local.json after.json --regions-root ~/greenpath-regions
@@ -55,8 +61,9 @@ The saved snapshots in [`src/api-service/regression/snapshots/`](../../src/api-s
 | File | What it is |
 |---|---|
 | `greater-boston-local-main.json` | `main` before the detour fix, run locally |
-| `greater-boston-local.json` | `Cycleur-V1` with the detour fix, run locally: **the reference for stage 2 and 3** |
-| `greater-boston-prod-before.json` | The deployed app before any stage 2 change (to be measured, see below) |
+| `greater-boston-local.json` | `Cycleur-V1` with the detour fix, run locally: the reference before stage 2 |
+| `greater-boston-local-stage2.json` | After stage 2 (state network, baseline sample), run locally: **the reference for stage 3** ([results below](#stage-2-locally)) |
+| `greater-boston-prod-before.json` | The deployed app before any stage 2 change, measured on 5 December 2026 ([results below](#the-deployed-app-before-stage-2)) |
 | `baseline-experiment.json` | The stage 1 experiment's raw results ([baseline-experiment.md](baseline-experiment.md)) |
 
 Local timings come from a laptop. Compare timings only between snapshots taken on the same machine; the deployed app is measured separately.
@@ -88,7 +95,7 @@ Cloud Run's 2 vCPUs are several times slower than a laptop, so the "before" spee
    uv run python -m regression.run http --url https://<the site> --region city_ma_greater_boston --label "prod before" --out regression/snapshots/greater-boston-prod-before.json
    ```
 
-   - It takes about 20–40 minutes: 27 cases at the speed users see.
+   - It takes about 6 minutes: 27 cases at the speed users see (about 14 s each).
    - The API runs a single instance, so run it when nobody else is using the app.
    - The file is saved after every case. If the token expires partway, sign in again, copy the token again, and run the same command with `--resume`: it keeps the cases already measured and runs only the rest.
 
@@ -97,3 +104,70 @@ Cloud Run's 2 vCPUs are several times slower than a laptop, so the "before" spee
    ```bash
    uv run python -m regression.run compare regression/snapshots/greater-boston-prod-before.json prod-after.json --regions-root ~/greenpath-regions
    ```
+
+## The deployed app before stage 2
+
+Measured on 5 December 2026 with the steps above (`greater-boston-prod-before.json`). The deployed app was still `main`, without the detour fix.
+
+**Outcomes.** All 27 cases behave as expected: 25 give routes, and the two that should fail (Blue Hills, 611 m from a road, and Worcester, outside the region) return 422.
+
+**The detour bug is live.** In `coolidge_kenmore` the `preferred` option is 105 % longer than the shortest route, over the +100 % limit. The fix in `Cycleur-V1` is not deployed yet. The first deploy after it should show no option over the limit.
+
+**Most routes differ from the local run, and that is expected.** 23 of the 25 routed cases have other routes than `greater-boston-local-main.json`, which runs the same code. The difference is the preference:
+
+- The deployed app has Gemini read the case's text and turn it into weights. The local run uses the fixed weights in `cases.json`.
+- `maverick_constitution_beach` shows it: the same three routes, but a best match of 0.177 locally and 0.067 deployed. Same streets, different weights.
+- Measured with one fixed yardstick, the deployed routes fit as well as the local ones. Within +20 %, +50 % and +100 %, the mean Δ is −0.012, +0.001 and +0.010.
+
+So compare local runs with local runs, and deployed runs with deployed runs, never one with the other. Gemini may also read the same text a little differently from one day to the next, so between two deployed runs, judge the routes by the fit table rather than by "changed".
+
+**Where the time goes.** Medians over the 25 routed cases:
+
+| | Local (laptop) | Deployed |
+|---|---|---|
+| `/route/plan`: the rider places the two points and sees the shortest route | 1.5 s | **4.7 s** |
+| `/route/stream`: the rider describes the ride and gets the routes | 2.4 s | **8.9 s** |
+| … of which `prepare` | 1.5 s | **4.6 s** |
+| … of which `parse_and_predict` | 0.04 s (keyword parser) | 1.1 s (Gemini) |
+| … of which `search` | 0.8 s | 2.7 s (up to 12.3 s) |
+| Both calls together | 4.1 s | 14.0 s |
+
+- **`/route/stream` computes `prepare` again.** `/route/plan` already did it for the same two points and limits when the rider placed them, and threw it away. Keeping it would cut the wait after a description from about 9 s to about 4.5 s. It is the largest single saving (stage 4).
+- **Cloud Run is about 3 times slower than a laptop,** for `prepare` (3.1×) and `search` (3.4×) alike.
+- **`search` grows with the number of cells.** The slowest case, `lexington_harvard`, scores 15,074 cells and searches for 12.3 s.
+- **The Model Service played no part.** Every cell had a precomputed score, so no time went to live scoring.
+- The first case's `/route/plan` took 9.7 s, probably a cold start of the instance.
+
+## Stage 2, locally
+
+Stage 2 ([network.md](network.md)) was checked in steps, each run locally on the same laptop and compared with the one
+before. Medians over the 25 routed cases shared with the reference:
+
+| | Before stage 2 (`greater-boston-local.json`) | Region graph, error codes, prepared once | Greater Boston in tiles | State network | State network and baseline sample (`greater-boston-local-stage2.json`) |
+|---|---|---|---|---|---|
+| Routes, compared with the column before | | all the same | all the same | all the same; Worcester routed; 1 edge case changed | 6 changed (other baseline) |
+| `/route/plan` | 1.6 s | 0.21 s | 0.43 s | 0.56 s | 0.58 s |
+| `/route/stream` | 2.56 s | 0.62 s | 0.38 s | 0.42 s | 0.40 s |
+| … of which `prepare` | 1.57 s | 0 (kept from `/plan`) | 0 | 0 | 0 |
+| … of which `search` | 0.88 s | 0.56 s | 0.34 s | 0.38 s | 0.37 s |
+| Both calls together | 4.32 s | 0.88 s | 0.77 s | 0.92 s | 0.91 s |
+
+- **Both calls are 4.3 times faster.** `/route/stream` no longer prepares the ride again, prepare itself is faster (cached
+  length matrix, Dijkstra that stops at the reach of the ellipse), and searching a graph of a few tiles is faster than
+  searching all of Greater Boston. The slowest case went from 6.7 s to 3.3 s.
+- **Joining tiles costs `/route/plan` about 0.35 s.** The state network's tiles near the edge of Greater Boston are full,
+  so rides there join more nodes than with Greater Boston's own tiles. Merging the nodes with only two roads (83 %) would
+  make every graph about five times smaller (stage 4).
+- **The routes stayed the same where they had to.** On the region graph and on Greater Boston in tiles, all 25 routes
+  are identical to the run before. On the state network, only `burlington_lynnfield` changed: its search area reaches
+  beyond the north edge of the box, where the region's graph had no roads, and it found a quieter route (best fit within
+  +50 %: 0.28 → 0.43 by the fixed yardstick).
+- **The baseline sample changed 6 of 29 routed cases, as the stage 1 experiment predicted.** By the fixed yardstick the
+  fit is unchanged on average (mean Δ 0.000 within +20 %, +50 % and +100 %); the largest drop is −0.010
+  (`charlestown_back_bay`).
+- **Worcester to Back Bay (62 km) works but is slow:** `/route/plan` 3.0 s, search 12.3 s, 59,745 cells of which
+  22,251 have no aerial tile (grey). Long rides are for the faster search of stages 3 and 4.
+- **The errors carry their code:** `blue_hills_far_from_road` is `too_far_from_road` (612 m on the state network, 611 m on
+  the region graph: another nearest road), `concord_nh_outside_state` is `outside_coverage`.
+- No option of any case is over the detour limit.
+

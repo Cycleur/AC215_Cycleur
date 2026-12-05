@@ -1,5 +1,5 @@
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from api import gpu_warm, model_client, regions, road_graph, routing
 from api.routing import RoutePlan, RoutePlanRequest, RouteRequest, RouteResponse
@@ -8,17 +8,28 @@ from api.logging import record_fields
 router = APIRouter(tags=["routing"])
 
 
-def _http_error(exc: Exception) -> HTTPException:
+def error_status(exc: Exception) -> int:
     # Route calculation stays in the backend; the frontend only forwards requests.
     if isinstance(exc, road_graph.UnknownGraphError):
-        return HTTPException(404, str(exc))
+        return 404
     if isinstance(exc, road_graph.NoRouteError):
-        return HTTPException(422, str(exc))
+        return 422
     if isinstance(exc, regions.RegionLoadError):
-        return HTTPException(503, str(exc))
+        return 503
     if isinstance(exc, model_client.ModelTimeoutError):
-        return HTTPException(504, str(exc))
-    return HTTPException(502, str(exc))
+        return 504
+    return 502
+
+
+def _error(exc: Exception) -> JSONResponse:
+    """{"detail": a sentence the app can show}; a 422 also says why: code ("too_far_from_road", "not_connected" or
+    "outside_coverage") and its details (which point, distance_m). See road_graph.NoRouteError."""
+    body = {"detail": str(exc)}
+    record_fields(error_type=type(exc).__name__)
+    if isinstance(exc, road_graph.NoRouteError):
+        body |= {"code": exc.code, **exc.info}
+        record_fields(error_code=exc.code)
+    return JSONResponse(body, status_code=error_status(exc))
 
 
 def _start(request: RoutePlanRequest) -> None:
@@ -38,7 +49,7 @@ def plan(request: RoutePlanRequest):
         record_fields(cell_count=len(result.cells), route_count=1)
         return result
     except _EXPECTED as exc:
-        raise _http_error(exc) from exc
+        return _error(exc)
 
 
 @router.post("/route/prescore")
@@ -48,7 +59,7 @@ def prescore(request: RoutePlanRequest):
     try:
         graph, prep = routing.prepare(request)
     except _EXPECTED as exc:
-        raise _http_error(exc) from exc
+        return _error(exc)
     record_fields(cell_count=len(prep.cells))
     return StreamingResponse(routing.score_stream(request, graph, prep), media_type="application/x-ndjson",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
@@ -61,7 +72,7 @@ def stream(request: RouteRequest):
     try:
         graph, prep = routing.prepare(request)      # unknown region and unreachable points are plain HTTP errors
     except _EXPECTED as exc:
-        raise _http_error(exc) from exc
+        return _error(exc)
     return StreamingResponse(routing.stream(request, graph, prep), media_type="application/x-ndjson",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
@@ -72,4 +83,4 @@ def plan_route(request: RouteRequest):
     try:
         return routing.plan_route(request)
     except _EXPECTED as exc:
-        raise _http_error(exc) from exc
+        return _error(exc)

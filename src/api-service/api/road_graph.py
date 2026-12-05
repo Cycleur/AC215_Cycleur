@@ -33,7 +33,40 @@ class UnknownGraphError(ValueError):
 
 
 class NoRouteError(ValueError):
-    pass
+    """No route can be planned (the API answers 422). `code` says why, `info` gives the details:
+      too_far_from_road  a point is farther than MAX_SNAP_M from any road; info: which ("start" or "end"), distance_m
+      outside_coverage   a point is outside the area the road graph covers; info: which
+      not_connected      no road joins the two points
+    The message is a sentence the app can show as it is."""
+
+    def __init__(self, message: str, code: str = "not_connected", **info):
+        super().__init__(message)
+        self.code, self.info = code, info
+
+
+COVERAGE_MARGIN_M = 500.0    # a point this far outside the box of a graph's nodes cannot be within reach of a road (MAX_SNAP_M)
+
+
+def snap_points(graph: "Graph", start: tuple[float, float], end: tuple[float, float]) -> tuple[int, float, int, float]:
+    """The nearest nodes to start and end (lon, lat) and their distances in metres: (s, s_m, t, t_m).
+    NoRouteError(too_far_from_road) if either is farther than COVERAGE_MARGIN_M from every road."""
+    s, s_m = graph.snap(*start)
+    t, t_m = graph.snap(*end)
+    for which, metres in (("start", s_m), ("end", t_m)):
+        if metres > COVERAGE_MARGIN_M:
+            raise NoRouteError(f"The {which} is {metres:,.0f} m from the nearest road we route on. Choose a spot closer to a road.",
+                               "too_far_from_road", which=which, distance_m=round(metres))
+    return s, s_m, t, t_m
+
+
+def check_covered(graph: "Graph", start: tuple[float, float], end: tuple[float, float]) -> None:
+    """NoRouteError(outside_coverage) if the start or end (lon, lat) is outside the graph's area: the box around its nodes,
+    widened by COVERAGE_MARGIN_M. A point inside it but far from every road is too_far_from_road (route_search.prepare)."""
+    for which, (lon, lat) in (("start", start), ("end", end)):
+        dx = max(graph.west - lon, 0.0, lon - graph.east) * graph.kx
+        dy = max(graph.south - lat, 0.0, lat - graph.north) * graph.ky
+        if math.hypot(dx, dy) > COVERAGE_MARGIN_M:
+            raise NoRouteError(f"The {which} is outside the area we cover.", "outside_coverage", which=which)
 
 
 def metres_per_degree(lat: float) -> tuple[float, float]:
@@ -103,6 +136,8 @@ class Graph:
     signal: np.ndarray | None = None  # per node: traffic lights there
     restrictions: tuple = ()          # (from_way, via node, to_way, "no" | "only")
     cell_list: list | None = None     # the H3 cells that Ragged cells refer to (made here when cells are lists)
+    ref_lat: float | None = None      # latitude of the metres-per-degree scale (default: the nodes' mean). The tiles of a
+                                      # network share one, so a part of it measures distances exactly like the whole
 
     def __post_init__(self):
         if not isinstance(self.cells, Ragged):      # lists of H3 cells, as in the small graphs that tests make by hand
@@ -116,7 +151,9 @@ class Graph:
         self.n, self.m = len(self.lon), len(self.u)
         # All (edge, cell) pairs stored edge by edge; ptr[k]:ptr[k+1] is the slice of edge k.
         self.flat, self.ptr = self.cells.values, self.cells.ptr
-        self.kx, self.ky = metres_per_degree(float(np.mean(self.lat)))
+        self.kx, self.ky = metres_per_degree(float(np.mean(self.lat)) if self.ref_lat is None else self.ref_lat)
+        self.west, self.south, self.east, self.north = (float(f(a)) for f, a in
+                                                        ((np.min, self.lon), (np.min, self.lat), (np.max, self.lon), (np.max, self.lat)))
         self.tree = cKDTree(np.c_[self.lon * self.kx, self.lat * self.ky])
 
     def snap(self, lon: float, lat: float) -> tuple[int, float]:
@@ -195,7 +232,7 @@ def _list_column(column) -> tuple[pa.Array, np.ndarray]:
     return column.flatten(), np.concatenate([[0], np.cumsum(lengths)]).astype(np.int64)
 
 
-def from_tables(nodes, edges, rules=None) -> Graph:
+def from_tables(nodes, edges, rules=None, ref_lat=None) -> Graph:
     """A graph from the region's graph/ tables (pyarrow Tables, or dicts of columns), read straight into arrays."""
     nodes, edges = (t if isinstance(t, pa.Table) else pa.table(t) for t in (nodes, edges))
     if rules is not None and not isinstance(rules, pa.Table):
@@ -214,7 +251,7 @@ def from_tables(nodes, edges, rules=None) -> Graph:
         attributes={name: _column(edges[name]) for name in ATTRIBUTES} if all(n in edges.column_names for n in ATTRIBUTES) else None,
         signal=nodes["signal"].to_numpy().astype(bool) if "signal" in nodes.column_names else None,
         restrictions=tuple(zip(*(rules[c].to_pylist() for c in ("from_way", "via", "to_way", "kind")))) if rules is not None and rules.num_rows else (),
-        cell_list=[found[i] for i in order])
+        cell_list=[found[i] for i in order], ref_lat=ref_lat)
 
 
 _lock = threading.Lock()
@@ -243,25 +280,37 @@ def load(region_id: str) -> Graph:
 def _matrix(n, u, v, cost, ids):
     """Undirected sparse matrix keeping only the cheapest of several parallel edges.
 
-    Returns (matrix, a, b, kept) where kept are the ids of the edges that were kept, between nodes a and b."""
+    Returns (matrix, keys, kept): kept are the ids of the edges that were kept, keys their node pairs as a * n + b (a < b),
+    in ascending order, so the edge between two nodes is found with a binary search."""
     a, b = np.minimum(u, v), np.maximum(u, v)
     key = a.astype(np.int64) * n + b
     order = np.lexsort((cost, key))
     first = np.r_[True, key[order][1:] != key[order][:-1]]
     keep = order[first]
-    return csr_matrix((np.maximum(cost[keep], 1e-6), (a[keep], b[keep])), shape=(n, n)), a[keep], b[keep], ids[keep]
+    return csr_matrix((np.maximum(cost[keep], 1e-6), (a[keep], b[keep])), shape=(n, n)), key[keep], ids[keep]
 
 
-def distances(graph: Graph, source: int) -> np.ndarray:
-    """Length in metres from source to every node."""
-    matrix, *_ = _matrix(graph.n, graph.u, graph.v, graph.length, np.arange(graph.m))
-    return dijkstra(matrix, directed=False, indices=source)
+def _lengths(graph: Graph):
+    """_matrix of the edge lengths over the whole graph. Lengths never change, so it is built once per graph."""
+    cached = graph.__dict__.get("_length_matrix")
+    if cached is None:
+        cached = graph._length_matrix = _matrix(graph.n, graph.u, graph.v, graph.length, np.arange(graph.m))
+    return cached
+
+
+def distances(graph: Graph, source: int, limit: float = np.inf) -> np.ndarray:
+    """Length in metres from source to every node; inf beyond limit (the search stops there, which is much faster)."""
+    matrix, *_ = _lengths(graph)
+    return dijkstra(matrix, directed=False, indices=source, limit=limit)
 
 
 def shortest_path(graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids=None):
     """Cheapest route using only edge_ids (default: all). Returns (nodes, edge numbers) or None."""
-    ids = np.arange(graph.m) if edge_ids is None else np.asarray(edge_ids)
-    matrix, a, b, kept = _matrix(graph.n, graph.u[ids], graph.v[ids], cost[ids], ids)
+    if edge_ids is None and cost is graph.length:
+        matrix, keys, kept = _lengths(graph)
+    else:
+        ids = np.arange(graph.m) if edge_ids is None else np.asarray(edge_ids)
+        matrix, keys, kept = _matrix(graph.n, graph.u[ids], graph.v[ids], cost[ids], ids)
     dist, pred = dijkstra(matrix, directed=False, indices=s, return_predecessors=True)
     if not np.isfinite(dist[t]):
         return None
@@ -269,8 +318,8 @@ def shortest_path(graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids=None)
     while nodes[-1] != s:
         nodes.append(int(pred[nodes[-1]]))
     nodes.reverse()
-    edge_of = {(int(x), int(y)): int(k) for x, y, k in zip(a, b, kept)}
-    return nodes, [edge_of[(min(p, q), max(p, q))] for p, q in zip(nodes, nodes[1:])]
+    p, q = np.array(nodes[:-1], dtype=np.int64), np.array(nodes[1:], dtype=np.int64)
+    return nodes, kept[np.searchsorted(keys, np.minimum(p, q) * graph.n + np.maximum(p, q))].tolist()
 
 
 def ellipse_mask(graph: Graph, dist_s: np.ndarray, dist_t: np.ndarray, base_length: float, detour: float) -> np.ndarray:

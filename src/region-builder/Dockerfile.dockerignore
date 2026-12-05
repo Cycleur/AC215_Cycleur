@@ -8,3 +8,4 @@
 !data-collector/configs
 !routing-graph/build_graph.py
 !routing-graph/attributes.py
+!routing-graph/tiles.py

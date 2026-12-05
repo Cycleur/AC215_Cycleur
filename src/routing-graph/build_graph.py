@@ -78,10 +78,11 @@ def bbox_of(city, config=CONFIG):
     raise KeyError(f"{city} is not in {config}")
 
 
-# pyrosm reads the whole state file and keeps what falls inside the bounding box (slow, a few minutes)
+# pyrosm reads the whole state file and keeps what falls inside the bounding box (slow, a few minutes); bbox None keeps
+# everything (a whole state: 20 GB of memory or more)
 def read_network(pbf, bbox, network_type="cycling"):
     import pyrosm
-    osm = pyrosm.OSM(str(pbf), bounding_box=list(bbox))
+    osm = pyrosm.OSM(str(pbf), bounding_box=None if bbox is None else list(bbox))
     nodes, edges = osm.get_network(network_type=network_type, nodes=True)
     return nodes, edges, read_restrictions(osm)
 

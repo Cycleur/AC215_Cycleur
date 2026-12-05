@@ -57,6 +57,29 @@ Each step waits for its job and prints a link to its logs (Cloud Console, Cloud 
 with its speed. To stop a run: `gcloud run jobs executions list --region us-central1`, then
 `gcloud run jobs executions cancel <execution> --region us-central1`; `crop` again picks up where it stopped.
 
+## A state's road network (`network-build`, `network-sync`)
+
+The API routes a region on its state's road network when the network lists the region: one connected graph for the whole
+state, cut into tiles that the API reads as a ride needs them ([docs/routing/network.md](../../docs/routing/network.md)).
+Both commands write to `gs://<bucket>/networks/<network>/`, or to `--out` (a local folder or another gs:// path).
+
+```sh
+python cli.py network-build --network us_ma                                  # the state's roads (about 5 minutes)
+python cli.py network-sync --network us_ma --regions city_ma_greater_boston  # cells, scores and baseline of these regions
+python cli.py network-sync --network us_ma                                   # again after a region was scored by a new model
+```
+
+- `network-build` reads the whole state's OpenStreetMap file and keeps the largest connected part (islands without a bridge
+  drop out). Massachusetts: 6.1 million nodes, 6.4 million edges, 691 tiles, 374 MB, about 5 minutes and 13 GB of memory
+  on a laptop. It keeps the regions the network served, with their cells and scores. A new graph numbers the nodes anew:
+  restart the API after it (deploy a new revision).
+- `network-sync` writes the cells with an aerial tile and every scores file of the regions, per tile, in place of the
+  earlier ones (so list every region the network serves), and lists those regions in `network.json`, which is what makes
+  the API route them on the network. The first time it also draws the baseline sample: 2,000 scored cells, kept from then
+  on (`--resample` draws it again). It writes each model's scores of the sample, for the models that scored all of it.
+- After a new model: `score` each region, then `network-sync`. The API deploy (`src/deployment`) refuses a model whose
+  baseline file is missing in a network.
+
 ## When something fails
 
 - A tile that cannot be read is retried 3 times. If it still fails, only its chunk is marked failed; the other chunks go on,
@@ -77,7 +100,7 @@ with its speed. To stop a run: `gcloud run jobs executions list --region us-cent
 | `graph/nodes.parquet`, `edges.parquet`, `restrictions.parquet` | the road graph, in the format api-service reads |
 | `chunks/<chunk>.parquet` | the result of one chunk (also the resume point) |
 | `cells.parquet` | one row per cell: `h3_index, lat, lon, tile_path, tile_ok, tile_reason, naip_item, naip_date, naip_year, nodata_frac` |
-| `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores (0-1); the app uses them directly and as the area baseline |
+| `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores (0-1); the app uses them directly (and as the baseline when the region is not on a network) |
 
 Tiles stay in `cache/naip_tiles/154m_256px/` (shared with training); state OSM files in `cache/osm/` (the `-latest` file is
 downloaded once: delete it there and in `persistent-folder/osm/` to get newer roads). The newest NAIP imagery is used (2025
@@ -87,6 +110,6 @@ for Massachusetts), so tiles can differ from the training ones.
 
 - The Model Service reads new regions by itself (it looks for them when asked for cells it does not know, at most once a
   minute). If `score` says it does not know the cells yet, wait a minute and run `score` again.
-- The image is built from `src/` because it runs `data-collector/cli.py` and `routing-graph/build_graph.py`;
+- The image is built from `src/` because it runs `data-collector/cli.py`, `routing-graph/build_graph.py` and `tiles.py`;
   `Dockerfile.dockerignore` keeps the rest of `src/` out (locally), and `docker-build-push.sh` uploads only those files.
 - Scoring renews its ID token every 30 minutes (a token lasts an hour), so large regions can be scored in one run.

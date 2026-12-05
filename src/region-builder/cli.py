@@ -8,8 +8,15 @@ GreenPath region builder: prepares one area for the app from a box of coordinate
 Everything goes to gs://<bucket>/regions/<region>/: region.json, plan.parquet, graph/, chunks/, cells.parquet,
 scores/<model_run_id>.parquet
 
+A state's roads, as one network cut into tiles that the API reads as needed (routing-graph/tiles.py), in
+gs://<bucket>/networks/<network>/:
+  network-build  the whole state's road graph from OpenStreetMap (20 GB of memory or more)
+  network-sync   the cells and scores of the regions it serves; from then on the API routes those regions on it
+
   python cli.py all --region city_ma_cambridge --bbox -71.16 42.35 -71.06 42.40
   python cli.py crop --region city_ma_cambridge
+  python cli.py network-build --network us_ma
+  python cli.py network-sync --network us_ma --regions city_ma_greater_boston
 On Cloud Run (large regions) the same steps run as jobs: see cloud-run.sh.
 """
 import argparse, importlib.util, io, json, os, re, sys, time
@@ -28,7 +35,7 @@ spec = importlib.util.spec_from_file_location("collector", SRC / "data-collector
 c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)
 sys.path.insert(0, str(SRC / "routing-graph"))
-import build_graph  # noqa: E402
+import build_graph, tiles  # noqa: E402
 
 load_dotenv(find_dotenv(usecwd=True))                     # locally from .env; in the container from --env-file
 BUCKET = os.environ["GREENPATH_BUCKET"]
@@ -223,13 +230,74 @@ def score(region):
     print(f"{region}: {len(scores):,} of {len(ids):,} cells scored by {run_id}", flush=True)
 
 
+# ---------- networks ----------
+
+NETWORK_OSM = {"us_ma": "massachusetts"}          # network -> its OpenStreetMap extract (Geofabrik, north-america/us/)
+network_out = lambda network: f"gs://{BUCKET}/networks/{network}"
+
+
+def network_build(network, out=None, pbf=None):
+    # The whole state's roads, the largest connected part, in tiles. The regions the network served stay listed, with
+    # their cells and scores (they do not depend on the graph). A new graph numbers nodes anew: restart the API after it
+    out = out or network_out(network)
+    url = f"https://download.geofabrik.de/north-america/us/{NETWORK_OSM[network]}-latest.osm.pbf"
+    pbf = pbf or c.get_pbf(url)
+    cached = c.gs(f"cache/osm/{Path(pbf).name}")
+    osm_date = c.fs.info(cached)["updated"][:10] if c.fs.exists(cached) else time.strftime("%Y-%m-%d", time.gmtime(os.path.getmtime(pbf)))
+    started = time.time()
+    print(f"{network}: reading all of {pbf} (20 GB of memory or more)", flush=True)
+    nodes, edges, restrictions = build_graph.read_network(pbf, None)
+    print(f"{network}: OSM {len(nodes):,} nodes, {len(edges):,} segments in {time.time() - started:.0f} s; building the graph", flush=True)
+    out_nodes, out_edges, info = build_graph.build_graph(nodes, edges, CONFIG["h3_res"], restrictions=restrictions)
+    del nodes, edges
+    print(f"{network}: graph {len(out_nodes):,} nodes, {len(out_edges):,} edges ({info['dropped_by_component']:,} edges "
+          f"outside the largest connected part) in {time.time() - started:.0f} s; writing tiles", flush=True)
+    try:
+        old = tiles._read_json(f"{out}/network.json")
+    except FileNotFoundError:
+        old = {}
+    meta = tiles.write_graph(out, network, out_nodes, out_edges, info.pop("restrictions"), regions=old.get("regions", ()),
+                             name=NETWORK_OSM[network].replace("-", " ").title(), source=f"{Path(pbf).name} ({osm_date})")
+    meta.update({k: old[k] for k in ("cells", "scores", "synced_at") if k in old})
+    tiles._write_json(meta, f"{out}/network.json")
+    print(f"{network}: {len(meta['tiles'])} tiles, {meta['graph']['km']:,} km of road, in {time.time() - started:.0f} s -> {out}. "
+          f"Next: network-sync (regions now: {meta['regions'] or 'none'})", flush=True)
+
+
+def network_sync(network, regions=None, out=None, regions_root=None, resample=False):
+    # The cells and scores of these regions (by default the ones it serves now) per tile, in place of the earlier ones, and
+    # each model's scores of the baseline sample (drawn the first time, then kept unless resample)
+    out = out or network_out(network)
+    root = regions_root or f"gs://{BUCKET}/regions"
+    regions = regions or tiles._read_json(f"{out}/network.json")["regions"]
+    meta = tiles.sync(out, [f"{root}/{r}" for r in regions], resample)
+    print(f"{network}: regions {meta['regions']}, {meta['cells']:,} cells with a tile, scores {meta['scores']}, "
+          f"baselines {meta['baselines']} -> {out}", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("step", choices=["prepare", "crop", "finish", "all", "score"])
-    p.add_argument("--region", required=True, help="area name: lowercase letters, digits and _, e.g. city_ma_cambridge")
+    p.add_argument("step", choices=["prepare", "crop", "finish", "all", "score", "network-build", "network-sync"])
+    p.add_argument("--region", help="area name: lowercase letters, digits and _, e.g. city_ma_cambridge")
     p.add_argument("--bbox", nargs=4, type=float, metavar=("WEST", "SOUTH", "EAST", "NORTH"), help="for prepare and all")
+    p.add_argument("--network", choices=sorted(NETWORK_OSM), help="for network-build and network-sync")
+    p.add_argument("--regions", nargs="+", help="network-sync: the regions the network serves (default: the ones it lists)")
+    p.add_argument("--out", help="network-build, network-sync: another folder than gs://<bucket>/networks/<network> (local or gs://)")
+    p.add_argument("--pbf", help="network-build: a local OSM file instead of the cached state extract")
+    p.add_argument("--regions-root", help="network-sync: where the region folders are (default gs://<bucket>/regions)")
+    p.add_argument("--resample", action="store_true", help="network-sync: draw the baseline sample again")
     a = p.parse_args()
-    if not re.fullmatch(r"[a-z0-9_]+", a.region):
+    if a.step.startswith("network-"):
+        if not a.network:
+            p.error("--network is needed")
+        if any(not re.fullmatch(r"[a-z0-9_]+", r) for r in a.regions or ()):
+            p.error("--regions: lowercase letters, digits and _ only")
+        if a.step == "network-build":
+            network_build(a.network, a.out, a.pbf)
+        else:
+            network_sync(a.network, a.regions, a.out, a.regions_root, a.resample)
+        return
+    if not (a.region and re.fullmatch(r"[a-z0-9_]+", a.region)):
         p.error("--region: lowercase letters, digits and _ only")
     if a.step in ("prepare", "all") and not (a.bbox and a.bbox[0] < a.bbox[2] and a.bbox[1] < a.bbox[3]):
         p.error("--bbox WEST SOUTH EAST NORTH is needed (west < east, south < north)")

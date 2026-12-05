@@ -5,10 +5,12 @@ Three entry points share one implementation:
   plan_route()  the full result in one response
   stream()      the same work as plan_route(), reported as events while it runs (newline-delimited JSON)
 """
+import dataclasses
 import json
 import queue
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from typing import Literal
@@ -16,8 +18,8 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
-from api import model_client, preference_parser, regions, road_graph, route_search, score_cache
-from api.schemas import DEFAULT_REGION, DIMENSION_NAMES, DimensionWeight
+from api import model_client, network, preference_parser, regions, road_graph, route_search, score_cache
+from api.schemas import DEFAULT_REGION, DIMENSION_NAMES, DimensionWeight, TileScore
 from api.logging import record_fields
 
 RouteKind = Literal["shortest", "efficient", "balanced", "preferred"]
@@ -118,22 +120,74 @@ def _scores_matrix(predictions) -> np.ndarray:
 
 
 def _precomputed(request: RoutePlanRequest, cells) -> list:
-    """The region's scores computed in advance for these cells; none when the rider asked for live scores."""
-    return regions.precomputed(request.region_id, cells) if request.score_source == "precomputed" else []
+    """What is known about these cells before asking the Model Service: the scores computed in advance (none when the rider
+    asked for live scores), and, on a network, the cells without an aerial tile, which the Model Service cannot score: they
+    stay without a score instead of being sent."""
+    net = network.of_region(request.region_id)
+    if net is None:
+        return regions.precomputed(request.region_id, cells) if request.score_source == "precomputed" else []
+    found = net.precomputed(regions.MODEL_RUN_ID, cells) if request.score_source == "precomputed" else []
+    have = net.imagery(cells)
+    return found + [TileScore(h3_index=c, scores=None, status="not_downloaded") for c in cells if c not in have]
+
+
+def graph_for(region_id: str, start, end, max_detour=None, max_extra_m=None) -> road_graph.Graph:
+    """The road graph a ride from start to end (lon, lat) is planned on: on a network, the tiles around the ride
+    (network.Network.area); otherwise the region's whole graph. NoRouteError when a point is outside it."""
+    net = network.of_region(region_id)
+    if net is not None:
+        return net.area(start, end, max_detour, max_extra_m)
+    graph = road_graph.load(region_id)
+    road_graph.check_covered(graph, start, end)
+    return graph
 
 
 def _vector(preference) -> np.ndarray:
     return np.array(list(preference.as_vector().values())) if preference else np.zeros(len(DIMENSION_NAMES))
 
 
+# One ride makes up to three calls for the same two points: /route/plan when they are placed, /route/prescore, then
+# /route/stream once the ride is described. They share one prepare for this long (per API instance).
+PREPARED_KEEP_S = 900
+PREPARED_MAX = 16
+PREPARED_MAX_NODES = network.MAX_NODES          # the graphs the kept rides hold, counted once each (the newest always stays)
+_prepared: OrderedDict = OrderedDict()          # (region, points, limits) -> (when, graph, Prepared)
+_prepared_lock = threading.Lock()
+
+
+def _kept_nodes() -> int:
+    return sum(g.n for g in {id(g): g for _, g, _ in _prepared.values()}.values())
+
+
+def clear_prepared() -> None:
+    with _prepared_lock:
+        _prepared.clear()
+
+
 def prepare(request: RoutePlanRequest):
-    """Load the graph and compute the shortest route and the detour ellipse; raises UnknownGraphError / NoRouteError."""
+    """Load the graph and compute the shortest route and the detour ellipse; raises UnknownGraphError / NoRouteError.
+    A ride's later calls with the same points and limits reuse the result (PREPARED_KEEP_S)."""
     started = time.perf_counter()
-    graph = road_graph.load(request.region_id)
-    prep = route_search.prepare(graph, (request.origin.lon, request.origin.lat), (request.destination.lon, request.destination.lat),
-                                request.max_detour, request.max_extra_m)
-    prep.prepare_ms = round((time.perf_counter() - started) * 1000, 1)
-    return graph, prep
+    start, end = (request.origin.lon, request.origin.lat), (request.destination.lon, request.destination.lat)
+    key = (request.region_id, start, end, request.max_detour, request.max_extra_m)
+    with _prepared_lock:
+        kept = _prepared.get(key)
+        if kept and time.monotonic() - kept[0] > PREPARED_KEEP_S:
+            del _prepared[key]
+            kept = None
+    if kept:
+        _, graph, prep = kept
+    else:
+        graph = graph_for(request.region_id, start, end, request.max_detour, request.max_extra_m)
+        prep = route_search.prepare(graph, start, end, request.max_detour, request.max_extra_m)
+        with _prepared_lock:
+            _prepared[key] = (time.monotonic(), graph, prep)
+            _prepared.move_to_end(key)
+            while len(_prepared) > PREPARED_MAX or (len(_prepared) > 1 and _kept_nodes() > PREPARED_MAX_NODES):
+                _prepared.popitem(last=False)
+    record_fields(prepare_reused=kept is not None)
+    # a copy: the kept Prepared is shared by the ride's calls, each with its own time
+    return graph, dataclasses.replace(prep, prepare_ms=round((time.perf_counter() - started) * 1000, 1))
 
 
 def _shortest_option(graph, prep, match: float = 0.0) -> RouteOption:
@@ -144,6 +198,13 @@ def _shortest_option(graph, prep, match: float = 0.0) -> RouteOption:
 def plan(request: RoutePlanRequest) -> RoutePlan:
     graph, prep = prepare(request)
     return RoutePlan(region_id=request.region_id, shortest=_shortest_option(graph, prep), cells=prep.cell_ids(graph))
+
+
+def baseline(region_id: str) -> np.ndarray | None:
+    """What a cell's scores are measured against (route_search.cell_mismatch): on a network, its fixed sample of cells
+    scored by the current model; on a region's own graph, every cell of the region scored in advance."""
+    net = network.of_region(region_id)
+    return net.baseline(regions.MODEL_RUN_ID) if net is not None else regions.baseline(region_id)
 
 
 def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
@@ -159,7 +220,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         timings[name] = round((now - last) * 1000, 1)
         last = now
 
-    reference = regions.baseline(request.region_id)
+    reference = baseline(request.region_id)
     text = request.text.strip()
     scores: dict[str, np.ndarray] = {}      # raw scores of every cell asked for so far (NaN row = no prediction)
     parsing, streamed = None, False

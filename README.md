@@ -332,11 +332,11 @@ GitHub Actions checks every push and pull request:
 
 | Component | Tests | Line coverage |
 |---|---|---|
-| api-service | 318 | 95% |
+| api-service | 417 | 95% |
 | rag-service | 55 | 87% |
 | model-service | 14 | 99% |
 | frontend | 48 (plus ESLint and `next build`) | not measured |
-| data-processor, deployment, routing-graph | 11, 14, 11 | not measured |
+| data-processor, deployment, routing-graph | 11, 16, 16 | not measured |
 | Whole app (system test) | 5 | n/a |
 
 CI fails if coverage of a Python service drops below 70% (the course asks for 50%). CI builds images but does not push

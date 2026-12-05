@@ -44,8 +44,9 @@ def test_without_a_preference_only_the_shortest_route_is_offered():
 
 @pytest.mark.parametrize("case", [c for c in CASES if c.expect_status], ids=lambda c: c.name)
 def test_points_off_the_road_graph_get_no_route(case):
-    with pytest.raises(NoRouteError):
+    with pytest.raises(NoRouteError) as error:
         build(case)
+    assert error.value.code == (case.expect_code or error.value.code)
 
 
 def test_the_rules_catch_a_route_over_the_limit_and_a_copy():

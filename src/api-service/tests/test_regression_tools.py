@@ -67,4 +67,13 @@ def test_the_yardstick_measures_a_real_route_between_0_and_1(through_the_api):
     run.run_http(load_cases("city_ma_boston_big", ["kendall_common"]), "http://testserver", "", "t", rows.append)
     matches = fixed_matches(rows[0])
     assert len(matches) == len(rows[0]["routes"]) and all(0 <= m <= 1 for m in matches)
-    assert fixed_matches({**rows[0], "routes": [{k: v for k, v in r.items() if k != "coords"} for r in rows[0]["routes"]]}) is None
+    assert fixed_matches({**rows[0], "routes": [{k: v for k, v in r.items() if k != "line"} for r in rows[0]["routes"]]}) is None
+    old = {**rows[0], "routes": [{**{k: v for k, v in r.items() if k != "line"}, "coords": run.route_coords(r)} for r in rows[0]["routes"]]}
+    assert fixed_matches(old) == matches                               # snapshots from before the encoded lines
+
+
+def test_route_lines_are_stored_encoded_and_read_back_to_one_metre():
+    coords = [(-71.0773, 42.3499), (-71.07731, 42.35012), (-70.99999, 42.40001), (-71.5, 42.18)]
+    line = run.encode_line(coords)
+    assert run.decode_line(line) == [[x, y] for x, y in coords] and len(line) < 40
+    assert run.encode_line([]) == "" and run.decode_line("") == []

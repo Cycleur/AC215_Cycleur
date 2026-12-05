@@ -36,11 +36,52 @@ def geometry_hash(coordinates) -> str:
     return hashlib.sha1(json.dumps(rounded).encode()).hexdigest()[:12]
 
 
+def encode_line(coords) -> str:
+    """(lon, lat) points as Google's encoded polyline at 5 decimals (about 1 m), so that snapshots with long routes stay
+    under git's 1 MB limit (about a quarter of the size of a list of numbers)."""
+    out, last = [], (0, 0)
+    for x, y in coords:
+        point = (round(float(y) * 1e5), round(float(x) * 1e5))         # lat, lon
+        for value, before in zip(point, last):
+            d = value - before
+            d = ~(d << 1) if d < 0 else d << 1
+            while d >= 0x20:
+                out.append(chr((0x20 | (d & 0x1F)) + 63))
+                d >>= 5
+            out.append(chr(d + 63))
+        last = point
+    return "".join(out)
+
+
+def decode_line(text: str) -> list[list[float]]:
+    coords, i, values = [], 0, [0, 0]
+    while i < len(text):
+        for k in (0, 1):
+            shift = result = 0
+            while True:
+                b = ord(text[i]) - 63
+                i += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            values[k] += ~(result >> 1) if result & 1 else result >> 1
+        coords.append([values[1] / 1e5, values[0] / 1e5])
+    return coords
+
+
+def route_coords(route: dict) -> list | None:
+    """The (lon, lat) points of a snapshot route: "line" (encoded), or "coords" in older snapshots; None without them."""
+    if "line" in route:
+        return decode_line(route["line"])
+    return route.get("coords")
+
+
 def summary(response: dict) -> dict:
     """The parts of a RouteResponse that a change to the search or the data can move."""
     routes = [{"kind": r["kind"], "distance_m": r["distance_m"], "detour": r["detour"], "match": r["match"],
                "alternative": r.get("alternative", False), "geometry": geometry_hash(r["geometry"]["coordinates"]),
-               "coords": [[round(float(x), 5), round(float(y), 5)] for x, y in r["geometry"]["coordinates"]]}
+               "line": encode_line(r["geometry"]["coordinates"])}
               for r in response["routes"]]
     over = [r["kind"] for r in routes[1:] if r["detour"] > response["max_detour"] + 1e-4]
     return {"routes": routes, "recommended": response["recommended"], "improved": response["improved"],
@@ -124,9 +165,11 @@ def run_local(cases, add) -> None:
             row["total_ms"] = round(row["plan_ms"] + row["stream_ms"], 1)
             row["model_cells"] = current["model_cells"]
         except Exception as exc:          # the HTTP error the API would answer with (routers/route.py)
-            from api.routers.route import _EXPECTED, _http_error
-            status = _http_error(exc).status_code if isinstance(exc, _EXPECTED) else 500
+            from api.routers.route import _EXPECTED, error_status
+            status = error_status(exc) if isinstance(exc, _EXPECTED) else 500
             row.update(status="error", error_status=status, detail=f"{type(exc).__name__}: {exc}")
+            if getattr(exc, "code", None):
+                row["error_code"] = exc.code
         add(row)
 
 
@@ -150,7 +193,10 @@ def run_http(cases, url: str, prefix: str, token: str | None, add) -> None:
                 raise SignInExpired(f"{r.status_code} from {url} ({detail or 'no detail'}): reload the site, copy the ID token again "
                                     "(it lasts one hour)")
             if r.status_code != 200:
-                row.update(status="error", error_status=r.status_code, detail=r.json().get("detail", r.text)[:300])
+                answer = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+                row.update(status="error", error_status=r.status_code, detail=str(answer.get("detail", r.text))[:300])
+                if answer.get("code"):
+                    row["error_code"] = answer["code"]
                 add(row)
                 continue
             started = time.perf_counter()
@@ -190,7 +236,7 @@ def compare(a: dict, b: dict, fixed=None) -> str:
         x, y = rows_a[key], rows_b[key]
         name = key.split("/", 1)[1]
         if x["status"] != "ok" or y["status"] != "ok":
-            state = lambda r: "ok" if r["status"] == "ok" else f"error {r.get('error_status')}"
+            state = lambda r: "ok" if r["status"] == "ok" else " ".join(str(x) for x in ("error", r.get("error_status"), r.get("error_code")) if x)
             lines.append(f"| {name} | {state(x)} → {state(y)} | | | | | | |")
             changed += state(x) != state(y)
             continue
@@ -265,6 +311,8 @@ def main(argv=None) -> None:
         p.add_argument("--label", default="", help="a name for this run in comparisons")
         p.add_argument("--resume", action="store_true", help="keep the results already in --out and run only the other cases")
     sub.choices["local"].add_argument("--regions-root", help="sets REGIONS_ROOT (default: the variable, else the bucket)")
+    sub.choices["local"].add_argument("--networks-root", help="sets NETWORKS_ROOT: the state road networks, in tiles (default: "
+                                                              "the variable; none when the regions are local)")
     sub.choices["http"].add_argument("--url", required=True, help="the frontend (or the API with --prefix '')")
     sub.choices["http"].add_argument("--prefix", default="/api", help="path before /route/... (the frontend proxies under /api)")
     sub.choices["http"].add_argument("--token-env", default="GREENPATH_ID_TOKEN", help="variable holding the Firebase ID token")
@@ -284,6 +332,8 @@ def main(argv=None) -> None:
         return
     if args.command == "local" and args.regions_root:
         os.environ["REGIONS_ROOT"] = str(Path(args.regions_root).resolve())
+    if args.command == "local" and args.networks_root:
+        os.environ["NETWORKS_ROOT"] = str(Path(args.networks_root).resolve())
     sys.path.insert(0, str(ROOT))
     from regression.cases import load_cases           # imports api: REGIONS_ROOT must be set by now
 
@@ -291,19 +341,24 @@ def main(argv=None) -> None:
     if not cases:
         sys.exit("no cases match")
     # where the regions were read from, without the local path (snapshots go into git)
-    extra = {"regions_root": "a local folder" if os.getenv("REGIONS_ROOT") else "the bucket"} if args.command == "local" else {"url": args.url}
+    where = lambda name: "a local folder" if os.getenv(name) else "the bucket"
+    extra = ({"regions_root": where("REGIONS_ROOT"), "networks": where("NETWORKS_ROOT") if os.getenv("NETWORKS_ROOT") or not os.getenv("REGIONS_ROOT") else "none"}
+             if args.command == "local" else {"url": args.url})
     header, results = _header(args.command, args.label, extra), []
     expected = {c.key: c.expect_status for c in load_cases()}
+    codes = {c.key: c.expect_code for c in load_cases()}
     if args.resume and Path(args.out).exists():           # an interrupted run: keep what it measured
         old = json.loads(Path(args.out).read_text())
         header = {k: v for k, v in old.items() if k not in ("unexpected", "results")}
-        results = [r for r in old["results"] if r["status"] == "ok" or r.get("error_status") == expected.get(r["key"])]
+        results = [r for r in old["results"] if r["status"] == "ok" or (r.get("error_status") == expected.get(r["key"])
+                                                                         and r.get("error_code") == (codes.get(r["key"]) or r.get("error_code")))]
         cases = [c for c in cases if c.key not in {r["key"] for r in results}]
     print(f"{len(cases)} cases to run, {args.command}" + (f" ({len(results)} kept from {args.out})" if results else ""), flush=True)
 
     def unexpected():
         return [r["key"] for r in results if (r["status"] == "ok") != (expected[r["key"]] is None)
-                or (expected[r["key"]] and r.get("error_status") != expected[r["key"]])]
+                or (expected[r["key"]] and r.get("error_status") != expected[r["key"]])
+                or (codes[r["key"]] and r.get("error_code") != codes[r["key"]])]
 
     def add(row):               # the file is rewritten after every case, so an interrupted run keeps what it measured
         results.append(row)

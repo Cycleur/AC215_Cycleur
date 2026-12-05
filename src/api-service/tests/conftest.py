@@ -7,7 +7,7 @@ os.environ.setdefault("DEFAULT_REGION", "city_ma_boston_big")      # the Boston 
 
 import pytest  # noqa: E402
 
-from api import score_cache  # noqa: E402
+from api import routing, score_cache  # noqa: E402
 from test_rides import database  # noqa: E402, F401  (the Firestore fake, for every test file that saves rides or memories)
 
 
@@ -17,6 +17,14 @@ def empty_score_cache():
     score_cache.clear()
     yield
     score_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def fresh_prepare():
+    """A graph one test prepared must not stand in for the (often monkeypatched) graph of the next."""
+    routing.clear_prepared()
+    yield
+    routing.clear_prepared()
 
 
 @pytest.fixture(autouse=True)

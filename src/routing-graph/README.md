@@ -14,4 +14,12 @@ python build_graph.py --city city_ma_boston_big --pbf massachusetts-240101.osm.p
 - Boston (`city_ma_boston_big`): 49,102 nodes, 53,347 edges, 936 km, 2,568 H3 cells under roads.
 - Simplifications: the graph is undirected (one-way streets and bike rules are ignored) and only the largest connected component is kept.
 
-Tests (pure helpers only): `python -m pytest tests` from this folder, with `h3`, `numpy`, `pandas` and `scipy` installed.
+## tiles.py: a network in tiles
+
+`tiles.py` cuts a graph into H3 resolution-6 tiles (about 36 km² each), the format api-service reads a state network in
+(`api/network.py`). The format and the commands are at the top of the file and in
+[docs/routing/network.md](../../docs/routing/network.md). region-builder's `network-build` and `network-sync` use it;
+`from-region` makes a network of one region's graph (the test network in `api-service/tests/data/networks/` is made this
+way, with `--res 7`).
+
+Tests: `uv run --project ../region-builder --with pytest python -m pytest tests` from this folder.

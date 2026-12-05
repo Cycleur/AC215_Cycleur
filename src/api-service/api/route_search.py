@@ -42,7 +42,7 @@ NEAR_M = 60.0                           # streets closer than this count as the 
 MIN_LENGTH_STEP = 0.03                  # two options should differ in length by at least this fraction of the shortest route
 PENALTIES = (1.1, 1.2, 1.35, 1.5, 2.0, 3.0, 5.0, 10.0)   # cost factor per route already using a road, tried from gentle to strong
 MISSING_MISMATCH = 0.5      # cells without a prediction count as neither good nor bad
-MAX_SNAP_M = 500.0          # a point farther than this from the road graph is outside the supported area
+MAX_SNAP_M = road_graph.COVERAGE_MARGIN_M   # a point farther than this from every road gets no route (too_far_from_road)
 
 
 @dataclass
@@ -94,16 +94,15 @@ def detour_limit(base_length: float, max_detour: float | None = None, max_extra_
 def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], max_detour: float | None = None,
             max_extra_m: float | None = None) -> Prepared:
     """start, end: (lon, lat). max_detour, max_extra_m: the two caps of detour_limit (the smaller one wins)."""
-    s, s_m = graph.snap(*start)
-    t, t_m = graph.snap(*end)
-    if max(s_m, t_m) > MAX_SNAP_M:
-        raise NoRouteError("Start or end is outside the area covered by the road graph")
+    s, s_m, t, t_m = road_graph.snap_points(graph, start, end)          # too_far_from_road beyond MAX_SNAP_M
     base = road_graph.shortest_path(graph, graph.length, s, t)
     if base is None:
-        raise NoRouteError("Start and end are not connected on the road graph")
+        raise NoRouteError("No road connects the start and the destination.", "not_connected")
     base_length = float(graph.length[base[1]].sum())
     max_detour = detour_limit(base_length, max_detour, max_extra_m)
-    ellipse = road_graph.ellipse_mask(graph, road_graph.distances(graph, s), road_graph.distances(graph, t), base_length, max_detour)
+    reach = (1 + max_detour) * base_length                  # no node farther than this from s or t can be on an allowed route
+    ellipse = road_graph.ellipse_mask(graph, road_graph.distances(graph, s, reach), road_graph.distances(graph, t, reach),
+                                      base_length, max_detour)
     allowed = np.flatnonzero(ellipse)
     cells = _nearest_first(graph, graph.edge_cells(allowed), graph.route_coords(*base))
     return Prepared(s, t, (s_m, t_m), base[0], base[1], base_length, allowed, cells, max_detour)

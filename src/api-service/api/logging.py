@@ -62,7 +62,7 @@ class RequestLoggingMiddleware:
                 event = "route_failed" if route and failed else "route_completed" if route else "request_failed" if failed else "request_completed"
                 fields = {k: context[k] for k in ("region", "score_source", "cell_count", "cells_precomputed", "cells_cached",
                                                  "model_batch_count", "route_count", "used_fallback", "timings_ms",
-                                                 "error_type", "stream_status_code") if k in context}
+                                                 "error_type", "error_code", "stream_status_code", "prepare_reused") if k in context}
                 log_event(event, "Route request completed" if route and not failed else "Request failed" if failed else "Request completed",
                           severity="ERROR" if failed else "INFO", http_method=scope["method"],
                           http_path=scope["path"], status_code=status,

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from api import regions, road_graph, route_search
+from api import network, regions, road_graph, route_search, routing
 from api.schemas import DIMENSION_NAMES
 
 FILE = Path(__file__).with_name("cases.json")
@@ -39,6 +39,7 @@ class Case:
     tags: tuple[str, ...] = ()
     expect_status: int | None = None      # the HTTP error the API must answer with; None: routes
     note: str = ""
+    expect_code: str | None = None        # which error: too_far_from_road, not_connected, outside_coverage
     max_detour: float = LIMITS["max_detour"]      # the search area, as the app sends it (RoutePlanRequest)
     max_extra_m: float = LIMITS["max_extra_m"]
 
@@ -54,7 +55,7 @@ class Built:
     graph: road_graph.Graph
     prep: route_search.Prepared
     X: np.ndarray                         # raw scores of prep.cells, DIMENSION_NAMES order (NaN row: no score)
-    reference: np.ndarray | None          # the area baseline (regions.baseline): what "good" and "poor" are measured against
+    reference: np.ndarray | None          # the baseline (routing.baseline): what "good" and "poor" are measured against
     weights: np.ndarray                   # one per dimension, -1..1
     must_have: list[int] = field(default_factory=list)
 
@@ -65,7 +66,8 @@ def load_cases(region: str | None = None, names=None) -> list[Case]:
     for c in _DATA["cases"]:
         limits = {**LIMITS, **c.get("limits", {})}
         case = Case(c["name"], c["region"], tuple(c["origin"]), tuple(c["destination"]), c["preference"],
-                    tuple(c.get("tags", ())), c.get("expect_status"), c.get("note", ""), limits["max_detour"], limits["max_extra_m"])
+                    tuple(c.get("tags", ())), c.get("expect_status"), c.get("note", ""), expect_code=c.get("expect_code"),
+                    max_detour=limits["max_detour"], max_extra_m=limits["max_extra_m"])
         if (region is None or case.region == region) and (not names or case.name in names):
             out.append(case)
     return out
@@ -81,9 +83,16 @@ def must_have(preference: str) -> list[int]:
 
 
 def scores_for(region: str, cell_ids: list[str]) -> np.ndarray:
-    """The region's precomputed raw scores of these cells (NaN rows for cells without one)."""
-    found = regions.scores(region)
+    """The precomputed raw scores of these cells, from the region's network or the region itself (NaN rows for cells
+    without one)."""
     X = np.full((len(cell_ids), len(DIMENSION_NAMES)), np.nan)
+    net = network.of_region(region)
+    if net is not None:
+        index = {cell: i for i, cell in enumerate(cell_ids)}
+        for score in net.precomputed(regions.MODEL_RUN_ID, cell_ids):
+            X[index[score.h3_index]] = [score.scores[name] for name in DIMENSION_NAMES]
+        return X
+    found = regions.scores(region)
     if found is not None:
         row, S = found
         for i, cell in enumerate(cell_ids):
@@ -98,8 +107,8 @@ def build(case: Case, preference: str | None = None, max_detour: float | None = 
     preference = preference or case.preference
     max_detour = case.max_detour if max_detour is None else max_detour
     max_extra_m = case.max_extra_m if max_extra_m is None else max_extra_m
-    graph = road_graph.load(case.region)
     (o_lat, o_lon), (d_lat, d_lon) = case.origin, case.destination
+    graph = routing.graph_for(case.region, (o_lon, o_lat), (d_lon, d_lat), max_detour, max_extra_m)
     prep = route_search.prepare(graph, (o_lon, o_lat), (d_lon, d_lat), max_detour, max_extra_m)
-    return Built(case, graph, prep, scores_for(case.region, prep.cell_ids(graph)), regions.baseline(case.region),
+    return Built(case, graph, prep, scores_for(case.region, prep.cell_ids(graph)), routing.baseline(case.region),
                  weights(preference), must_have(preference))

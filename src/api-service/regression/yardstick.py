@@ -14,6 +14,7 @@ import numpy as np
 from api import regions, route_search
 from api.road_graph import metres_per_degree
 from regression.cases import PREFERENCES, must_have, scores_for, weights
+from regression.run import route_coords
 
 STEP_M = 20.0
 TIERS = (0.2, 0.5, 1.0)           # detour budgets the runs are compared at: the best route at most this much longer
@@ -32,13 +33,13 @@ def _cells_along(coords) -> list[str]:
 
 def fixed_matches(row: dict) -> list[float] | None:
     """The match of each route of a snapshot row (shortest first) by the fixed yardstick; None without geometry."""
-    if row.get("status") != "ok" or any("coords" not in r for r in row["routes"]) or row["preference"] not in PREFERENCES:
+    if row.get("status") != "ok" or any(route_coords(r) is None for r in row["routes"]) or row["preference"] not in PREFERENCES:
         return None
     direction, intensity = route_search.split_preference(weights(row["preference"]))
     reference = regions.baseline(row["region"])
     out = []
     for route in row["routes"]:
-        cells = _cells_along(route["coords"])
+        cells = _cells_along(route_coords(route))
         unique = sorted(set(cells))
         X = scores_for(row["region"], unique)
         mis = route_search.cell_mismatch(X, direction, must_have(row["preference"]), reference) if intensity > 0 \

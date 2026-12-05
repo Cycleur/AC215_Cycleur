@@ -206,3 +206,29 @@ def test_api_version_mismatch_prevents_deployment(monkeypatch):
         cli.deploy("api")
     client.update_service.assert_not_called()
     client.create_service.assert_not_called()
+
+
+def test_every_road_network_needs_a_baseline_for_the_model(monkeypatch):
+    fs = Mock()
+    fs.glob.return_value = [f"{cli.BUCKET}/networks/us_ma/network.json", f"{cli.BUCKET}/networks/us_ri/network.json"]
+    fs.exists.side_effect = lambda path: "us_ma" in path
+    with pytest.raises(RuntimeError, match=r"\['us_ri'\] have no baseline for model run-1"):
+        cli.check_network_baselines("run-1", fs)
+    fs.exists.side_effect = lambda path: True
+    cli.check_network_baselines("run-1", fs)
+    fs.exists.assert_any_call(f"{cli.BUCKET}/networks/us_ri/baselines/run-1.parquet")
+    fs.glob.return_value = []                                          # no networks yet: nothing to check
+    cli.check_network_baselines("run-1", fs)
+
+
+def test_the_network_check_runs_for_cloud_deploys_only(monkeypatch, tmp_path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"model_run_id": cli.RUN_ID, "training_id": cli.TRAINING_ID}))
+    monkeypatch.setattr(cli, "BASELINE_MANIFEST", manifest)
+    networks = Mock()
+    monkeypatch.setattr(cli, "check_network_baselines", networks)
+    health = {"run_id": cli.RUN_ID, "training_id": cli.TRAINING_ID}
+    cli.check_baseline_model(health, local=True)
+    networks.assert_not_called()
+    cli.check_baseline_model(health)
+    networks.assert_called_once_with(cli.RUN_ID, None)

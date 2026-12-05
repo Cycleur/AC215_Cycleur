@@ -51,6 +51,10 @@ spec:
               valueFrom: { secretKeyRef: { name: sunsethue, key: api-key, optional: true } }
             - name: TOMTOM_API_KEY # deploy-k8s.sh makes the Secret from .env; without it there is no live traffic
               valueFrom: { secretKeyRef: { name: tomtom, key: api-key, optional: true } }
+            # The state network's tiles (about 4.5 MB each in memory) and joined graphs (about 650 bytes a node) kept in
+            # memory, smaller than on Cloud Run (400 tiles, 3 million nodes) to fit the 4 GiB limit below
+            - { name: NETWORK_MAX_TILES, value: "150" }
+            - { name: NETWORK_MAX_NODES, value: "1500000" }
           resources:
             requests: { cpu: 500m, memory: 1Gi } # about what it uses with one region loaded (Cloud Run p99 ~1 GiB)
             # Each region it serves stays in memory (road graph, scores), so switching areas adds up. Cloud Run gives it

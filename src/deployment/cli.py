@@ -54,7 +54,9 @@ BASELINE_MANIFEST = Path(__file__).resolve().parents[1] / "api-service" / "data"
 #          time, so some batches download their tiles while the GPU scores others (16 was tried: an instance is already
 #          full at 8, each batch just took twice as long, and Cloud Run scaled out later)
 #   api: a single instance, so all users share one budget of MODEL_MAX_CONCURRENCY model calls; 20 requests at a time;
-#        8 GiB so several large regions' road graphs fit at once (memory is only billed while a request runs)
+#        8 GiB so the state network's tiles and joined graphs kept in memory (api/network.py: up to 400 tiles, about 1.8 GB,
+#        and 3 million nodes of graphs, about 2 GB) fit next to any region routed on its own graph (memory is only billed
+#        while a request runs)
 SERVICES = {
     "model": dict(name="greenpath-model-service", cpu="8", memory="32Gi", max_instances=6, concurrency=8, timeout=300,
                   region="us-east4", gpu="nvidia-l4", tag="gpu",
@@ -220,8 +222,9 @@ def service_url(service, local):
     return url, ({} if service == "frontend" else {"Authorization": f"Bearer {id_token(url)}"})
 
 
-def check_baseline_model(health=None, local=False):
-    """Deployment validation only; route requests never perform this comparison."""
+def check_baseline_model(health=None, local=False, fs=None):
+    """Deployment validation only; route requests never perform this comparison. Not local: the road networks in the
+    bucket must have a baseline for this model too (check_network_baselines)."""
     try:
         manifest = json.loads(BASELINE_MANIFEST.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -240,6 +243,21 @@ def check_baseline_model(health=None, local=False):
         raise RuntimeError(f"Routing baseline/model version mismatch: expected {expected}; Model Service /health returned {actual}. "
                            "Deployment is not valid; use a matching model and baseline before proceeding.")
     print(f"PASS: routing baselines match model {expected['run_id']} (training set {expected['training_id']})", flush=True)
+    if not local:
+        check_network_baselines(expected["run_id"], fs)
+
+
+def check_network_baselines(run_id, fs=None):
+    """Every road network in the bucket (networks/<network>/, written by region-builder) has this model's scores of its
+    baseline sample. Without them the API would score the sample itself on the first ride (docs/routing/network.md)."""
+    fs = fs or gcsfs.GCSFileSystem(token="google_default")
+    networks = sorted(path.split("/")[-2] for path in fs.glob(f"{BUCKET}/networks/*/network.json"))
+    missing = [n for n in networks if not fs.exists(f"{BUCKET}/networks/{n}/baselines/{run_id}.parquet")]
+    if missing:
+        raise RuntimeError(f"Road network(s) {missing} have no baseline for model {run_id}: score the regions with this model "
+                           "(region-builder score), then run region-builder network-sync. Deployment is not valid.")
+    if networks:
+        print(f"PASS: road networks {networks} have baselines for model {run_id}", flush=True)
 
 
 # --test --service model: feature parity check. The service has to give the same scores as training did for 50 validation cells
@@ -248,7 +266,7 @@ def test_model(fs, local):
     health = requests.get(f"{url}/health", headers=headers, timeout=300)
     health.raise_for_status()
     h = health.json()
-    check_baseline_model(h)
+    check_baseline_model(h, local=local, fs=fs)
     print(f"model {h['run_id']} (training set {h['training_id']}) on {h.get('device', 'cpu')} · {h['cells']:,} cells can be scored")
 
     expected = pd.read_parquet(io.BytesIO(fs.cat(f"{BUCKET}/results/{h['training_id']}/final/{h['run_id']}/predictions.parquet")))
