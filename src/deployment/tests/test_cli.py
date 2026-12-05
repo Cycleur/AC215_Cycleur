@@ -79,7 +79,7 @@ def test_deploy_settings_and_access(monkeypatch, service, new, baseline_check):
     env = {v.name: v.value for v in container.env}
     assert "GOOGLE_APPLICATION_CREDENTIALS" not in env
     if service == "model":
-        assert env == {"GREENPATH_BUCKET": cli.BUCKET, "DATASETS": "1026_Full_data", "TORCH_THREADS": "8"}
+        assert env == {"GREENPATH_BUCKET": cli.BUCKET, "DATASETS": "1026_Full_data", "IMAGE_FORMAT": "webp", "TORCH_THREADS": "8"}
     elif service == "api":
         assert env["MODEL_MAX_CONCURRENCY"] == "48" and env["MODEL_SERVICE_URL"] == "https://model.run.app"
         assert env["FIREBASE_PROJECT_ID"] == cli.GCP_PROJECT

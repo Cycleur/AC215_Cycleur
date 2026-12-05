@@ -11,6 +11,7 @@ metadata:
   name: model-config
 data:
   DATASETS: 1026_Full_data # the areas that can be scored
+  IMAGE_FORMAT: webp # a region's tiles as their WebP copies (region-builder webp): a quarter of the bytes
   TORCH_THREADS: "3" # one thread per CPU the pod asks for
   GREENPATH_BUCKET: "" # deploy-k8s.sh fills it in for your project
 ---

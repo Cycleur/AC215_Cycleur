@@ -15,6 +15,8 @@ export ENV_FILE=$(pwd)/../../.env          # .env in the repo root (not in git),
 
 # Areas that can be scored (datasets the collector collected, comma separated); for the cloud it is set by DATASETS in src/deployment/cli.py
 export DATASETS="${DATASETS:-1026_Full_data}"
+# Which copy of the region tiles to download: webp (as in the cloud, set by IMAGE_FORMAT in src/deployment/cli.py) or png
+export IMAGE_FORMAT="${IMAGE_FORMAT:-webp}"
 
 # Stop if the model isn't prepared
 if [ ! -f artifacts/best_model.pt ]; then
@@ -31,4 +33,5 @@ docker run --rm --name $IMAGE_NAME -ti \
 -v "$HOME/.config/gcloud":/home/app/.config/gcloud:ro \
 --env-file "$ENV_FILE" \
 -e DATASETS="$DATASETS" \
+-e IMAGE_FORMAT="$IMAGE_FORMAT" \
 $IMAGE_NAME "$@"

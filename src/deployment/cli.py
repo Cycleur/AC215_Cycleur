@@ -40,6 +40,7 @@ TRAINING_ID = "full_v2"
 RUN_ID = "dinov2_s-linear-seed42-ebcc811f"     # "latest" = the run recorded in latest.json
 # Areas the model can score: the datasets the collector downloaded tiles for. To add a city, add its dataset and redeploy the model
 DATASETS = ["1026_Full_data"]
+IMAGE_FORMAT = "webp"     # the region tiles the Model Service downloads: their WebP copies (region-builder webp), a quarter of the PNG bytes
 ARTIFACTS = "../model-service/artifacts"                       # --prepare puts the model here, the image build copies it in
 NETWORK_PY = "../model-training/package/trainer/network.py"    # same model code as training, so preprocessing matches
 N_TEST = 50          # --test --service model checks this many validation cells
@@ -105,7 +106,8 @@ def prepare(fs):
 # Environment variables for each service. Upstream URLs are looked up from Cloud Run, never hard-coded
 def env_for(service, client, model_concurrency):
     if service == "model":
-        return {"GREENPATH_BUCKET": BUCKET, "DATASETS": ",".join(DATASETS), "TORCH_THREADS": SERVICES["model"]["cpu"]}
+        return {"GREENPATH_BUCKET": BUCKET, "DATASETS": ",".join(DATASETS), "IMAGE_FORMAT": IMAGE_FORMAT,
+                "TORCH_THREADS": SERVICES["model"]["cpu"]}
     if service == "frontend":
         return {"API_SERVICE_URL": client.get_service(name=full_name("api")).uri}
     model = client.get_service(name=full_name("model"))

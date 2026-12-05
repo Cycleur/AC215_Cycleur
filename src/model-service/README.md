@@ -20,10 +20,22 @@ The caller's service account (e.g. `greenpath-api-service@<project>.iam.gservice
 Every call sends an ID token from `google.oauth2.id_token.fetch_id_token` with audience = the service URL (on Cloud Run this uses the caller's service account, no key file).
 Locally, use an `http://` URL and no token: `gcloud run services proxy greenpath-model-service --region us-east4 --port 8080`, or this service via `sh docker-shell.sh`, then `MODEL_SERVICE_URL=http://host.docker.internal:8080`.
 
+## Which tile it scores
+
+The cell index (`scorer.py`, built at startup) gives each cell one aerial tile in the bucket. It comes from the regions made
+by region-builder (`regions/*/cells.parquet`) and from the training datasets in `DATASETS`. A cell in both keeps the
+region's tile: the newest NAIP, the one the region's precomputed scores are made from.
+
+`IMAGE_FORMAT` says which copy of a region's tiles to download: `webp` (the default of `src/deployment/cli.py` and
+`docker-shell.sh`) takes the WebP copy that `region-builder webp` made (`tile_path_webp`, a quarter of the bytes; a cell
+without one keeps its PNG); `png` (the default in code) takes the PNG. Dataset cells are always PNG. With WebP the scores
+move by about 0.005 on average (0 to 1) and the routes fit the preference as well (Greater Boston, 31 regression cases).
+`/health` and the `model_ready` log line say which format is in use.
+
 ## Speed and batching
 
 - Up to 6 instances (our quota is 6 L4 in us-east4), each 8 vCPU / 32 GiB + 1 L4, 0 when idle. It takes 8 requests at a time, so tiles for some batches download while the GPU scores others. A new GPU instance needs about 40 s to start, so a short ride is mostly scored by the instances that are already warm.
-- Each request logs `download_s`, `decode_s` and `model_s` (bucket, CPU, GPU) next to `seconds`, to see which part is slow.
+- Each request logs `download_ms`, `decode_ms` and `inference_ms` (bucket, CPU, GPU) next to `latency_ms`, to see which part is slow, and `download_mb`, how much it downloaded.
 - api-service still splits a region into up to 30 batches of at least 10 cells, and sends at most 48 at once (`MODEL_MAX_CONCURRENCY`, 6 instances x 8), shared by all users; one request alone sends at most its 30.
 - A GPU instance is billed while it is up (Cloud Run requires instance-based billing for GPUs), and stops about 15 minutes after the last request.
 - Cold start pulls a bigger image (CUDA torch) and starts the GPU. Cloud Run may reject calls to a cold service (500, 429, 503), so `model_client.py` retries 429/5xx after waiting 2, 4, 8, then 15 s, up to 8 retries and about 90 s of waiting per batch. Time spent in Cloud Run's queue does not count, because Cloud Run can hold a request for 2 minutes before rejecting it. Request timeout is 300 s.
