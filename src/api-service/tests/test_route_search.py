@@ -66,6 +66,25 @@ def test_parallel_edges_keep_the_cheapest():
     g = Graph(np.array([0.0, 1.0]), np.array([0.0, 0.0]), np.array([0, 0]), np.array([1, 1]), np.array([5.0, 3.0]),
               [["a"], ["b"]], [[0, 0, 1, 0], [0, 0, 1, 0]])
     assert road_graph.shortest_path(g, g.length, 0, 1) == ([0, 1], [1])
+    tie = np.array([2.0, 2.0])
+    assert road_graph.shortest_path(g, tie, 0, 1) == road_graph.Network(g, [0, 1]).path(tie, 0, 1) == ([0, 1], [0])
+    assert road_graph.Network(g, [1, 0]).path(tie, 0, 1) == ([0, 1], [1])       # a tie: the first edge in edge_ids order
+    assert road_graph.Network(g, [0, 1]).path(g.length, 0, 1) == ([0, 1], [1])
+
+
+def test_network_is_reused_with_other_costs():
+    g = toy_graph()
+    network = road_graph.Network(g, [1, 2, 3, 4, 5])                  # without S-A
+    assert network.path(g.length, 0, 4) == ([0, 2, 1, 4], [1, 2, 3])
+    cheap_detour = g.length.copy()
+    cheap_detour[[4, 5]] = 1.0
+    assert network.path(cheap_detour, 0, 4) == ([0, 2, 3, 4], [1, 4, 5])
+    assert network.path(cheap_detour, 0, 4) == road_graph.shortest_path(g, cheap_detour, 0, 4, [1, 2, 3, 4, 5])
+    assert network.path(g.length, 3, 3) == ([3], [])
+    assert road_graph.Network(g, [4]).path(g.length, 0, 0) == ([0], [])     # a start no usable edge touches
+    assert road_graph.Network(g, [4]).path(g.length, 0, 4) is None
+    assert road_graph.Network(g, []).path(g.length, 2, 2) == ([2], [])
+    assert road_graph.Network(g, []).path(g.length, 0, 4) is None
 
 
 def test_ellipse_follows_the_detour_limit():

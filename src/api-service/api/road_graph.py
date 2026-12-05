@@ -288,6 +288,62 @@ def shortest_path(graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids=None)
     return nodes, kept[np.searchsorted(keys, np.minimum(p, q) * graph.n + np.maximum(p, q))].tolist()
 
 
+class Network:
+    """A fixed set of edges as an undirected graph that is built once and re-weighted for every cost vector. A search runs
+    about 30 shortest paths over the same edges (the ellipse) with different costs; rebuilding the matrix each time took
+    about as long as Dijkstra itself.
+
+    Gives the same routes as shortest_path(graph, cost, s, t, edge_ids): of parallel edges (between the same two nodes) a
+    path uses the cheapest, the first one in edge_ids order on a tie. Nodes are renumbered, in the same order, to those the
+    edges touch, so Dijkstra runs over the search area only, not over every node of the graph."""
+
+    def __init__(self, graph: Graph, edge_ids):
+        self.graph = graph
+        self.ids = np.asarray(edge_ids, dtype=np.int64)
+        u, v = graph.u[self.ids], graph.v[self.ids]
+        self.nodes = np.unique(np.concatenate([u, v]))                   # local node number -> graph node
+        n = self.k = len(self.nodes)
+        key = (np.searchsorted(self.nodes, np.minimum(u, v)).astype(np.int64) * n
+               + np.searchsorted(self.nodes, np.maximum(u, v)))
+        self.order = np.argsort(key, kind="stable")                      # edges grouped by node pair, in input order inside a group
+        key = key[self.order]
+        self.starts = np.flatnonzero(np.r_[len(key) > 0, key[1:] != key[:-1]])     # no edges: no groups
+        self.ends = np.r_[self.starts[1:], len(key)]
+        self.pair = key[self.starts]                                     # node pair of each group, ascending
+        # The CSR layout of the matrix, once: entry i of its data belongs to group perm[i].
+        layout = csr_matrix((np.arange(1, len(self.starts) + 1, dtype=float), (self.pair // n, self.pair % n)), shape=(n, n))
+        self.perm = (layout.data - 1).astype(np.int64)
+        self.indices, self.indptr = layout.indices, layout.indptr
+
+    def _local(self, node: int) -> int | None:
+        i = int(np.searchsorted(self.nodes, node))
+        return i if i < self.k and self.nodes[i] == node else None
+
+    def path(self, cost: np.ndarray, s: int, t: int):
+        """Cheapest route from s to t with the given cost per graph edge. Returns (nodes, edge numbers) or None."""
+        if s == t:
+            return [s], []
+        start, end = self._local(s), self._local(t)
+        if start is None or end is None:                         # no usable edge touches s or t
+            return None
+        c = cost[self.ids][self.order]
+        cheapest = np.minimum.reduceat(c, self.starts)
+        matrix = csr_matrix((np.maximum(cheapest[self.perm], 1e-6), self.indices, self.indptr), shape=(self.k, self.k))
+        dist, pred = dijkstra(matrix, directed=False, indices=start, return_predecessors=True)
+        if not np.isfinite(dist[end]):
+            return None
+        path = [end]
+        while path[-1] != start:
+            path.append(int(pred[path[-1]]))
+        path.reverse()
+        p, q = np.array(path[:-1], dtype=np.int64), np.array(path[1:], dtype=np.int64)
+        edges = []
+        for g in np.searchsorted(self.pair, np.minimum(p, q) * self.k + np.maximum(p, q)):
+            lo = self.starts[g]                                  # the first edge of the group at the group's lowest cost
+            edges.append(int(self.ids[self.order[lo + int(np.argmin(c[lo:self.ends[g]]))]]))
+        return [int(x) for x in self.nodes[path]], edges
+
+
 def ellipse_mask(graph: Graph, dist_s: np.ndarray, dist_t: np.ndarray, base_length: float, detour: float) -> np.ndarray:
     """Edges that can lie on a route at most (1 + detour) x base_length long. Needs no scores."""
     through = np.minimum(dist_s[graph.u] + graph.length + dist_t[graph.v], dist_s[graph.v] + graph.length + dist_t[graph.u])

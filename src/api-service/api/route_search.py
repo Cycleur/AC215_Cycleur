@@ -233,14 +233,16 @@ def _select(graph: Graph, shortest: Candidate, improving: list[Candidate], base_
 
 
 def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: list[Candidate], need: int, min_step: float = 0.0,
-                  max_overlap: float = MAX_OVERLAP) -> list[Candidate]:
+                  max_overlap: float = MAX_OVERLAP, network: road_graph.Network | None = None) -> list[Candidate]:
     """Different routes inside the detour limit (penalty method): the roads of the routes taken so far get more expensive,
     so the next shortest path goes elsewhere. They still lean towards the preference through the edge costs.
 
     For each route the penalty grows until the path is different enough (MAX_OVERLAP); the gentlest penalty that works is
     kept, so the route stays as short and as close to the preference as it can. A route that is too long is dropped.
     min_step: the new route must differ in length from every route taken by this fraction of the shortest route.
-    max_overlap: how far the new route may run along any route taken."""
+    max_overlap: how far the new route may run along any route taken.
+    network: the Network of prep.allowed, when the caller has built it already."""
+    network = network or road_graph.Network(graph, prep.allowed)
     limit = (1 + prep.max_detour) * prep.base_length + 1e-6
     base_cost = graph.length * (1 + ALTERNATIVE_SENSITIVITY * edge_mis)
     used = np.zeros(graph.m)                                     # how many routes taken so far use each edge
@@ -249,7 +251,7 @@ def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: lis
     found: list[Candidate] = []
     while len(found) < need:
         for factor in PENALTIES:
-            path = road_graph.shortest_path(graph, base_cost * factor ** used, prep.s, prep.t, prep.allowed)
+            path = network.path(base_cost * factor ** used, prep.s, prep.t)
             if path is None:
                 return found
             candidate = _candidate(graph, path, edge_mis, ALTERNATIVE_SENSITIVITY)
@@ -306,11 +308,11 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
     if intensity == 0:
         return SearchResult(shortest, {}, "shortest", 0.0, mismatch, [shortest])
 
-    # One search per sensitivity; identical routes are kept once.
+    # One search per sensitivity, all over the same edges (one Network); identical routes are kept once.
+    network = road_graph.Network(graph, prep.allowed)
     found = {tuple(shortest.edges): shortest}
     for s in SENSITIVITIES:
-        cost = graph.length * (1 + s * edge_mis)
-        path = road_graph.shortest_path(graph, cost, prep.s, prep.t, prep.allowed)
+        path = network.path(graph.length * (1 + s * edge_mis), prep.s, prep.t)
         if path is not None and tuple(path[1]) not in found:
             found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
 
@@ -331,11 +333,11 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
                     break
                 chosen.append(max(pool, key=lambda c: (round(c.match, 6), -c.length_m)))
             if len(chosen) < WANTED_OPTIONS:
-                extra = _alternatives(graph, prep, edge_mis, [shortest] + chosen, WANTED_OPTIONS - len(chosen), step)
+                extra = _alternatives(graph, prep, edge_mis, [shortest] + chosen, WANTED_OPTIONS - len(chosen), step, network=network)
                 chosen += extra
                 candidates += extra
         if len(chosen) < WANTED_OPTIONS:             # still short (a short trip in a tight street grid): accept routes that look more alike
-            extra = _alternatives(graph, prep, edge_mis, [shortest] + chosen, WANTED_OPTIONS - len(chosen), 0.0, RELAXED_OVERLAP)
+            extra = _alternatives(graph, prep, edge_mis, [shortest] + chosen, WANTED_OPTIONS - len(chosen), 0.0, RELAXED_OVERLAP, network)
             chosen += extra
             candidates += extra
     options = _name(chosen)
