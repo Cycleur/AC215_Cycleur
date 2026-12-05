@@ -249,11 +249,14 @@ def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: lis
     for c in taken:
         used[c.edges] += 1
     found: list[Candidate] = []
+    seen = [c.edges for c in taken]                              # routes over these edges: bounds for Dijkstra
     while len(found) < need:
         for factor in PENALTIES:
-            path = network.path(base_cost * factor ** used, prep.s, prep.t)
+            cost = base_cost * factor ** used
+            path = network.path(cost, prep.s, prep.t, _bound(cost, seen))
             if path is None:
                 return found
+            seen.append(path[1])
             candidate = _candidate(graph, path, edge_mis, ALTERNATIVE_SENSITIVITY)
             if candidate.length_m <= limit and all(_overlap(graph, candidate, c) < max_overlap
                                                    and abs(candidate.length_m - c.length_m) >= min_step * prep.base_length for c in taken + found):
@@ -263,6 +266,11 @@ def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: lis
         else:
             return found                                          # no penalty gives another route inside the limit
     return found
+
+
+def _bound(cost: np.ndarray, routes) -> float:
+    """The cost of the cheapest of these routes (edge lists from s to t): Dijkstra need not look beyond it."""
+    return min((road_graph.route_cost(cost, edges) for edges in routes), default=np.inf)
 
 
 def _name(options: list[Candidate]) -> dict[str, Candidate]:
@@ -312,7 +320,8 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
     network = road_graph.Network(graph, prep.allowed)
     found = {tuple(shortest.edges): shortest}
     for s in SENSITIVITIES:
-        path = network.path(graph.length * (1 + s * edge_mis), prep.s, prep.t)
+        cost = graph.length * (1 + s * edge_mis)
+        path = network.path(cost, prep.s, prep.t, _bound(cost, [c.edges for c in found.values()]))
         if path is not None and tuple(path[1]) not in found:
             found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
 

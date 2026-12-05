@@ -87,6 +87,19 @@ def test_network_is_reused_with_other_costs():
     assert road_graph.Network(g, []).path(g.length, 0, 4) is None
 
 
+def test_a_bound_gives_the_same_route():
+    g = toy_graph()
+    network = road_graph.Network(g, range(6))
+    cheap_detour = g.length.copy()
+    cheap_detour[[4, 5]] = 1.0
+    for cost in (g.length, cheap_detour):
+        best = network.path(cost, 0, 4)
+        assert network.path(cost, 0, 4, road_graph.route_cost(cost, best[1])) == best
+        assert network.path(cost, 0, 4, road_graph.route_cost(cost, [0, 3])) == best          # another route's cost
+        assert network.path(cost, 0, 4, 0.5) == best                                          # too low: found without it
+    assert road_graph.Network(g, [4]).path(g.length, 0, 4, 100.0) is None
+
+
 def test_ellipse_follows_the_detour_limit():
     g = toy_graph()
     ds, dt = road_graph.distances(g, 0), road_graph.distances(g, 4)

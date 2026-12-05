@@ -319,8 +319,12 @@ class Network:
         i = int(np.searchsorted(self.nodes, node))
         return i if i < self.k and self.nodes[i] == node else None
 
-    def path(self, cost: np.ndarray, s: int, t: int):
-        """Cheapest route from s to t with the given cost per graph edge. Returns (nodes, edge numbers) or None."""
+    def path(self, cost: np.ndarray, s: int, t: int, bound: float = np.inf):
+        """Cheapest route from s to t with the given cost per graph edge. Returns (nodes, edge numbers) or None.
+
+        bound: an upper bound on the cost of that route (route_cost of any route from s to t over these edges). Dijkstra
+        then stops at it: a node farther than the cheapest route cannot be on it, and the nodes nearer than the bound are
+        settled in the same order as without it, so the route is the same."""
         if s == t:
             return [s], []
         start, end = self._local(s), self._local(t)
@@ -329,9 +333,11 @@ class Network:
         c = cost[self.ids][self.order]
         cheapest = np.minimum.reduceat(c, self.starts)
         matrix = csr_matrix((np.maximum(cheapest[self.perm], 1e-6), self.indices, self.indptr), shape=(self.k, self.k))
-        dist, pred = dijkstra(matrix, directed=False, indices=start, return_predecessors=True)
+        dist, pred = dijkstra(matrix, directed=False, indices=start, return_predecessors=True, limit=bound)
         if not np.isfinite(dist[end]):
-            return None
+            # Not reached within the bound: no route at all, or a bound that was too low (a route with edges outside
+            # this Network). Only the second case finds one without it.
+            return self.path(cost, s, t) if np.isfinite(bound) else None
         path = [end]
         while path[-1] != start:
             path.append(int(pred[path[-1]]))
@@ -342,6 +348,13 @@ class Network:
             lo = self.starts[g]                                  # the first edge of the group at the group's lowest cost
             edges.append(int(self.ids[self.order[lo + int(np.argmin(c[lo:self.ends[g]]))]]))
         return [int(x) for x in self.nodes[path]], edges
+
+
+def route_cost(cost: np.ndarray, edges) -> float:
+    """What a route costs Dijkstra (each edge at least 1e-6, as in the matrices), with a margin for rounding: a safe
+    bound for Network.path when the route uses only edges of that Network."""
+    total = float(np.maximum(cost[edges], 1e-6).sum()) if len(edges) else 0.0
+    return total * (1 + 1e-9) + 1e-9
 
 
 def ellipse_mask(graph: Graph, dist_s: np.ndarray, dist_t: np.ndarray, base_length: float, detour: float) -> np.ndarray:
