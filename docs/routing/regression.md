@@ -177,7 +177,7 @@ before. Medians over the 25 routed cases shared with the reference:
 
 ## The deployed app after stage 2
 
-Measured on 5 December 2026 on the deployed stage 2 (`8ab3db1`), with the same steps as before
+Measured on 5 December 2026 on the deployed stage 2 (`09a2a1e`), with the same steps as before
 (`greater-boston-prod-after.json`), and compared with `greater-boston-prod-before.json`. The instance was already warm.
 
 **Outcomes.** All 31 cases behave as expected.
@@ -220,7 +220,7 @@ As noted above, judge two deployed runs by the fit table rather than by "changed
 
 ## Live scores on the ride's own cells
 
-Since `8f174b6`, live scores are measured against the cells of the ride itself instead of the area's fixed sample
+Since `f9358bd`, live scores are measured against the cells of the ride itself instead of the area's fixed sample
 ([network.md](network.md#the-baseline)); precomputed scores keep the sample. Two local runs, on 5 December 2026, show what
 the scale alone does to the routes: the same precomputed scores, with `routing.baseline` returning `None` (what live mode
 does).
