@@ -226,6 +226,17 @@ def test_the_api_plans_the_same_routes_on_tiles(case, no_model, monkeypatch):
     assert (tiled["cells_scored"], tiled["cells_without_score"]) == (whole["cells_scored"], whole["cells_without_score"])
 
 
+def test_the_route_log_line_says_what_was_read_and_how_much_was_scored(tiles, no_model, capsys):
+    routing.clear_prepared()
+    capsys.readouterr()
+    assert client.post("/route", json=ride(CASES[0])).status_code == 200
+    log = json.loads(capsys.readouterr().out.splitlines()[-1])     # what Cloud Logging gets, not just the request's fields
+    assert log["event"] == "route_completed"
+    assert log["graph_tiles_read"] > 0 and log["cell_tiles_read"] > 0 and log["score_tiles_read"] > 0
+    assert all(log[f"{kind}_read_ms"] >= 0 for kind in ("graph", "cell", "score"))
+    assert 0 < log["scored_share"] <= 1 and log["too_few_scores"] is False
+
+
 def test_cells_without_an_aerial_tile_are_never_sent_to_the_model(tiles, no_model):
     case = next(c for c in CASES if c.name == "harvard_south_end")
     answer = client.post("/route", json=ride(case, score_source="live")).json()
