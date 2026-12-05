@@ -338,6 +338,7 @@ class Network:
         key = key[self.order]
         self.starts = np.flatnonzero(np.r_[len(key) > 0, key[1:] != key[:-1]])     # no edges: no groups
         self.ends = np.r_[self.starts[1:], len(key)]
+        self._walks = {}                                                 # merged chain -> its walk (_walk)
         pair = key[self.starts]
         self.ga, self.gb = pair // max(n, 1), pair % max(n, 1)          # the two local nodes of each group, ga <= gb
         self._contract([self._local(x) for x in keep])
@@ -448,17 +449,37 @@ class Network:
         """The route over the full graph, from the kept nodes Dijkstra went through."""
         nodes, groups = [int(self.kept[hops[0]])], []
         p, q = np.array(hops[:-1], dtype=np.int64), np.array(hops[1:], dtype=np.int64)
-        for a, b, h in zip(p, q, np.searchsorted(self.pair2, np.minimum(p, q) * self.m + np.maximum(p, q))):
-            lo = self.starts2[h]                                         # the cheapest merged edge, the first on a tie
-            sup = int(self.order2[lo + int(np.argmin(merged_sorted[lo:self.ends2[h]]))])
+        pairs = np.searchsorted(self.pair2, np.minimum(p, q) * self.m + np.maximum(p, q))
+        lo = self.starts2[pairs]
+        for i in np.flatnonzero(self.ends2[pairs] - lo > 1):            # the cheapest merged edge, the first on a tie
+            lo[i] += int(np.argmin(merged_sorted[lo[i]:self.ends2[pairs[i]]]))
+        for a, b, sup in zip(p.tolist(), q.tolist(), self.order2[lo].tolist()):
             here, there = int(self.kept[a]), int(self.kept[b])
             if sup < self.n_direct:
                 groups.append(int(self.direct_group[sup]))
                 nodes.append(there)
                 continue
-            j = sup - self.n_direct                                     # a merged chain: walk along it from `here`
-            g = int(self.chain_roads[j, 0] if self.chain_ends[j, 0] == here else self.chain_roads[j, 1])
-            node = here
+            j = sup - self.n_direct                                     # a merged chain, walked from its first end
+            walk_groups, walk_nodes = self._walk(j)
+            if self.chain_ends[j, 0] == here:
+                groups += walk_groups
+                nodes += walk_nodes
+            else:                                                       # walked from its other end
+                groups += walk_groups[::-1]
+                nodes += walk_nodes[-2::-1] + [int(self.chain_ends[j, 0])]
+        groups = np.array(groups, dtype=np.int64)
+        pick = self.starts[groups]
+        for i in np.flatnonzero(self.ends[groups] - pick > 1):          # the cheapest edge of each pair, the first on a tie
+            pick[i] += int(np.argmin(c[pick[i]:self.ends[groups[i]]]))
+        return [int(x) for x in self.nodes[nodes]], self.ids[self.order[pick]].tolist()
+
+    def _walk(self, j: int) -> tuple[list, list]:
+        """The node pairs (groups) of merged chain j from its first end to its other end, and the nodes after the first
+        end (the other end last). Computed once per chain."""
+        known = self._walks.get(j)
+        if known is None:
+            node, g = int(self.chain_ends[j, 0]), int(self.chain_roads[j, 0])
+            groups, nodes = [], []
             while True:
                 groups.append(g)
                 node = int(self.gb[g] if self.ga[g] == node else self.ga[g])
@@ -467,11 +488,8 @@ class Network:
                     break
                 r0, r1 = self.roads_of[node]
                 g = int(r1 if r0 == g else r0)
-        edges = []
-        for g in groups:                                                 # the cheapest edge of each pair, the first on a tie
-            lo = self.starts[g]
-            edges.append(int(self.ids[self.order[lo + int(np.argmin(c[lo:self.ends[g]]))]]))
-        return [int(x) for x in self.nodes[nodes]], edges
+            known = self._walks[j] = (groups, nodes)
+        return known
 
 
 def route_cost(cost: np.ndarray, edges) -> float:
