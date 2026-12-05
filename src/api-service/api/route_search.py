@@ -98,14 +98,14 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
             max_extra_m: float | None = None) -> Prepared:
     """start, end: (lon, lat). max_detour, max_extra_m: the two caps of detour_limit (the smaller one wins)."""
     s, s_m, t, t_m = road_graph.snap_points(graph, start, end)          # too_far_from_road beyond MAX_SNAP_M
-    base = road_graph.shortest_path(graph, graph.length, s, t)
+    base, dist_s = road_graph.shortest_tree(graph, s, t)                 # the route and the distances from s: one Dijkstra
     if base is None:
         raise NoRouteError("No road connects the start and the destination.", "not_connected")
     base_length = float(graph.length[base[1]].sum())
     max_detour = detour_limit(base_length, max_detour, max_extra_m)
     reach = (1 + max_detour) * base_length                  # no node farther than this from s or t can be on an allowed route
-    ellipse = road_graph.ellipse_mask(graph, road_graph.distances(graph, s, reach), road_graph.distances(graph, t, reach),
-                                      base_length, max_detour)
+    # dist_s goes beyond reach (it was needed to find t); a node that far is outside the ellipse all the same
+    ellipse = road_graph.ellipse_mask(graph, dist_s, road_graph.distances(graph, t, reach), base_length, max_detour)
     allowed = np.flatnonzero(ellipse)
     cells = _nearest_first(graph, graph.edge_cells(allowed), graph.route_coords(*base))
     return Prepared(s, t, (s_m, t_m), base[0], base[1], base_length, allowed, cells, max_detour)
@@ -118,8 +118,7 @@ def _nearest_first(graph: Graph, cells: np.ndarray, route: list[list[float]]) ->
     centres = np.array([h3.cell_to_latlng(graph.cell_list[i]) for i in cells])          # (lat, lon)
     line = np.array(route) * [graph.kx, graph.ky]                                        # (lon, lat) -> metres
     # Points every 20 m along the route, so a long straight segment is measured along its length, not only at its ends.
-    steps = [np.linspace(a, b, max(2, int(np.hypot(*(b - a)) // 20) + 1)) for a, b in zip(line[:-1], line[1:])]
-    tree = cKDTree(np.vstack(steps) if steps else line)
+    tree = cKDTree(_densify(line, np.arange(len(line) - 1), 20) if len(line) > 1 else line)
     dist, _ = tree.query(np.c_[centres[:, 1] * graph.kx, centres[:, 0] * graph.ky])
     return cells[np.argsort(dist, kind="stable")]
 

@@ -150,9 +150,12 @@ class Graph:
 
     def edge_cells(self, edge_ids) -> np.ndarray:
         """Sorted unique indexes (into cell_list) of the cells under the given edges."""
+        edge_ids = np.asarray(edge_ids, dtype=np.int64)
         if not len(edge_ids):
             return np.empty(0, dtype=np.int64)
-        return np.unique(np.concatenate([self.flat[self.ptr[k]:self.ptr[k + 1]] for k in edge_ids]))
+        size = self.ptr[edge_ids + 1] - self.ptr[edge_ids]
+        flat = np.repeat(self.ptr[edge_ids] - np.r_[0, np.cumsum(size)[:-1]], size) + np.arange(int(size.sum()))
+        return np.unique(self.flat[flat])
 
     def route_coords(self, nodes: list[int], edges: list[int]) -> list[list[float]]:
         """Polyline [[lon, lat], ...] of a route given as nodes and edge numbers."""
@@ -244,15 +247,23 @@ def from_tables(nodes, edges, rules=None, ref_lat=None) -> Graph:
 # ---------- Shortest paths (scipy) ----------
 
 def _matrix(n, u, v, cost, ids):
-    """Undirected sparse matrix keeping only the cheapest of several parallel edges.
+    """Undirected sparse matrix keeping only the cheapest of several parallel edges (the first one on a tie).
 
     Returns (matrix, keys, kept): kept are the ids of the edges that were kept, keys their node pairs as a * n + b (a < b),
     in ascending order, so the edge between two nodes is found with a binary search."""
     a, b = np.minimum(u, v), np.maximum(u, v)
     key = a.astype(np.int64) * n + b
-    order = np.lexsort((cost, key))
-    first = np.r_[True, key[order][1:] != key[order][:-1]]
+    order = np.argsort(key, kind="stable")              # by node pair, in input order inside a pair
+    sorted_key = key[order]
+    first = np.r_[True, sorted_key[1:] != sorted_key[:-1]] if len(key) else np.zeros(0, dtype=bool)
     keep = order[first]
+    if not first.all():                                 # parallel edges: the cheapest, the first one on a tie
+        starts = np.flatnonzero(first)
+        c = cost[order]
+        group = np.cumsum(first) - 1
+        lowest = c == np.minimum.reduceat(c, starts)[group]
+        winners, at = np.unique(group[lowest], return_index=True)
+        keep[winners] = order[np.flatnonzero(lowest)[at]]
     return csr_matrix((np.maximum(cost[keep], 1e-6), (a[keep], b[keep])), shape=(n, n)), key[keep], ids[keep]
 
 
@@ -270,14 +281,15 @@ def distances(graph: Graph, source: int, limit: float = np.inf) -> np.ndarray:
     return dijkstra(matrix, directed=False, indices=source, limit=limit)
 
 
-def shortest_path(graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids=None):
-    """Cheapest route using only edge_ids (default: all). Returns (nodes, edge numbers) or None."""
-    if edge_ids is None and cost is graph.length:
-        matrix, keys, kept = _lengths(graph)
-    else:
-        ids = np.arange(graph.m) if edge_ids is None else np.asarray(edge_ids)
-        matrix, keys, kept = _matrix(graph.n, graph.u[ids], graph.v[ids], cost[ids], ids)
+def shortest_tree(graph: Graph, s: int, t: int):
+    """(route from s to t by length as (nodes, edge numbers) or None, length in metres from s to every node): one
+    Dijkstra for both. The route is the one shortest_path(graph, graph.length, s, t) gives."""
+    matrix, keys, kept = _lengths(graph)
     dist, pred = dijkstra(matrix, directed=False, indices=s, return_predecessors=True)
+    return _trace(graph, dist, pred, keys, kept, s, t), dist
+
+
+def _trace(graph, dist, pred, keys, kept, s, t):
     if not np.isfinite(dist[t]):
         return None
     nodes = [t]
@@ -286,6 +298,17 @@ def shortest_path(graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids=None)
     nodes.reverse()
     p, q = np.array(nodes[:-1], dtype=np.int64), np.array(nodes[1:], dtype=np.int64)
     return nodes, kept[np.searchsorted(keys, np.minimum(p, q) * graph.n + np.maximum(p, q))].tolist()
+
+
+def shortest_path(graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids=None):
+    """Cheapest route using only edge_ids (default: all). Returns (nodes, edge numbers) or None."""
+    if edge_ids is None and cost is graph.length:
+        matrix, keys, kept = _lengths(graph)
+    else:
+        ids = np.arange(graph.m) if edge_ids is None else np.asarray(edge_ids)
+        matrix, keys, kept = _matrix(graph.n, graph.u[ids], graph.v[ids], cost[ids], ids)
+    dist, pred = dijkstra(matrix, directed=False, indices=s, return_predecessors=True)
+    return _trace(graph, dist, pred, keys, kept, s, t)
 
 
 class Network:

@@ -2,6 +2,7 @@
 import h3
 import numpy as np
 import pytest
+from scipy.sparse import csr_matrix
 
 from api import road_graph, route_search
 from api.schemas import DIMENSION_NAMES
@@ -134,6 +135,39 @@ def test_merged_chains_give_the_routes_of_the_full_graph():
             assert road_graph.Network(g, edges).path(cost, s, t) == expected        # s, t inside a chain: kept on demand
             if expected is not None:
                 assert network.path(cost, s, t, road_graph.route_cost(cost, expected[1])) == expected
+
+
+def test_matrix_keeps_what_a_sort_by_pair_and_cost_keeps():
+    rng = np.random.default_rng(5)
+    for _ in range(30):
+        n, m = 12, 60
+        u, v = rng.integers(n, size=m), rng.integers(n, size=m)
+        cost = rng.integers(1, 4, size=m).astype(float)                       # many ties
+        ids = rng.permutation(1000)[:m]
+        matrix, keys, kept = road_graph._matrix(n, u, v, cost, ids)
+        a, b = np.minimum(u, v), np.maximum(u, v)                             # the version with np.lexsort
+        key = a.astype(np.int64) * n + b
+        order = np.lexsort((cost, key))
+        keep = order[np.r_[True, key[order][1:] != key[order][:-1]]]
+        assert keys.tolist() == key[keep].tolist() and kept.tolist() == ids[keep].tolist()
+        assert (matrix != csr_matrix((np.maximum(cost[keep], 1e-6), (a[keep], b[keep])), shape=(n, n))).nnz == 0
+
+
+def test_shortest_tree_gives_the_route_and_the_distances():
+    rng = np.random.default_rng(11)
+    for _ in range(10):
+        g = _random_graph(rng)
+        s, t = (int(x) for x in rng.integers(g.n, size=2))
+        route, dist = road_graph.shortest_tree(g, s, t)
+        assert route == road_graph.shortest_path(g, g.length, s, t)
+        assert np.array_equal(dist, road_graph.distances(g, s))
+
+
+def test_edge_cells_are_the_cells_under_the_edges():
+    g = toy_graph()
+    for edges in ([], [3], [5, 0, 2], range(6)):
+        expected = np.unique(np.concatenate([g.flat[g.ptr[k]:g.ptr[k + 1]] for k in edges])) if len(edges) else []
+        assert g.edge_cells(list(edges)).tolist() == list(expected)
 
 
 def test_a_bound_gives_the_same_route():
