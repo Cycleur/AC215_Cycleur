@@ -218,3 +218,78 @@ The one large drop is `medford_kendall` within +100 % (0.662 → 0.461). It come
 
 As noted above, judge two deployed runs by the fit table rather than by "changed".
 
+## Live scores on the ride's own cells
+
+Since `8f174b6`, live scores are measured against the cells of the ride itself instead of the area's fixed sample
+([network.md](network.md#the-baseline)); precomputed scores keep the sample. Two local runs, on 5 December 2026, show what
+the scale alone does to the routes: the same precomputed scores, with `routing.baseline` returning `None` (what live mode
+does).
+
+### The 31 cases
+
+Compared with `greater-boston-local-stage2.json`:
+- 28 of the 29 routed cases have other routes. No option is over the detour limit.
+- **The options reach further.** The longest option's detour went from a median of +29 % to +47 % (mean +33 % → +51 %).
+  These rides are short, so the +100 % cap is far away. On its own cells, a ride's small differences are stretched over
+  the whole colour range, and the search pays more extra length for them.
+- By the fixed yardstick: within +20 % mean Δ −0.017 (better in 5, worse in 11 of 29); within +50 % ±0.000; within
+  +100 % +0.029 (better in 17, worse in 3).
+
+### Long rides, 30 to 40 km in a straight line
+
+The app is mostly used for rides of this length. 12 rides across Greater Boston (35 to 42 km by road), each with one of
+the five preferences, ran on both scales with the share cap at +100 % and the distance cap at 3, 5, 10, 15 and 20 km
+(the API allows at most 10 km; the experiment lifted that cap).
+
+| Ride | Preference | Shortest | | Ride | Preference | Shortest |
+|---|---|---|---|---|---|---|
+| Bedford → Milton | green | 35.7 km | | Burlington → Braintree | green | 39.6 km |
+| Reading → Westwood | shade | 40.6 km | | Winthrop → Sudbury | shade | 40.7 km |
+| Lynn → Natick | quiet | 42.4 km | | Saugus → Norwood | quiet | 36.4 km |
+| Revere → Framingham | water | 39.7 km | | Wakefield → Natick | water | 38.0 km |
+| Quincy → Concord | historic | 40.9 km | | Lexington → Braintree | historic | 35.4 km |
+| Stoneham → Framingham | green | 39.2 km | | Wayland → Quincy | shade | 36.5 km |
+
+**The two scales.** The recommended route on the sample scale and on the ride's own cells, at the same limit:
+
+| Distance cap | Overlap of the two recommended routes (median) | Rides under 50 % overlap | Best within +10 km, fixed yardstick (mean Δ) |
+|---|---|---|---|
+| 3 km | 91 % | 0 of 12 | −0.005 |
+| 5 km | 77 % | 2 of 12 | +0.006 |
+| 10 km | 75 % | 5 of 12 | +0.008 |
+| 15 km | 59 % | 6 of 12 | −0.012 |
+| 20 km | 55 % | 5 of 12 | +0.005 |
+
+- At 10 km, 7 of the 12 rides keep nearly the same route and 5 take another way, equally good on average.
+- **On long rides the live scale does not lengthen the options.** The distance cap binds first (+100 % of 40 km would be
+  40 km), so both scales use the same room: at 10 km the options are a median 3.6 km longer than the shortest route on
+  both.
+
+**The distance cap.** The best route within each extra distance, by the fixed yardstick, mean over the 12 rides (sample
+scale / ride's own cells):
+
+| Distance cap | Within +2 km | Within +10 km | Any | Time, sample scale (median) | Cells (median / most) |
+|---|---|---|---|---|---|
+| 3 km | 0.506 / 0.504 | 0.513 / 0.507 | 0.513 / 0.507 | 6.7 s | 18,402 / 21,425 |
+| 5 km | 0.500 / 0.505 | 0.527 / 0.533 | 0.527 / 0.533 | 8.6 s | 24,854 / 29,735 |
+| **10 km** | 0.515 / 0.516 | **0.629 / 0.638** | 0.629 / 0.638 | 8.7 s | 38,408 / 44,588 |
+| 15 km | 0.463 / 0.485 | 0.611 / 0.599 | 0.681 / 0.681 | 11.1 s | 51,830 / 59,313 |
+| 20 km | 0.434 / 0.450 | 0.630 / 0.635 | 0.702 / 0.711 | 13.2 s | 65,624 / 74,161 |
+
+**10 km is the best limit for rides of 30 to 40 km** (about +25 % of them):
+- **5 → 10 km is the large step:** +0.10 within +10 km.
+- **Beyond 10 km the farthest option improves a little** (+0.05 at 15 km, +0.07 at 20 km), **but the nearer options get
+  worse.** Only three options are shown, so with more room they move further out: within +10 km 0.629 → 0.611 at
+  15 km, within +2 km 0.515 → 0.463 at 15 km and 0.434 at 20 km.
+- **It costs more:** 35 % and 70 % more cells, 30 % and 50 % more time at 15 and 20 km.
+- **At 20 km live mode would fail.** The largest ride has 74,161 cells, more than the Model Service takes in one request
+  (30 batches of 2,000). 15 km comes close, with 59,313.
+- The share cap plays no part at this length.
+- **Balanced (5 km) is tight for long rides:** its options are a median 1 km longer than the shortest route, and the best
+  fit is 0.10 lower than at 10 km.
+
+Not measured here:
+- These runs used precomputed scores. How long the Model Service takes for the 38,000 cells of a long ride at 10 km (the
+  median) is still to be measured on the deployed app.
+- Times are from a laptop. The 10 km run on the sample scale ran alone, the others three at a time.
+- The search alone takes 5 to 11 s per long ride, the largest share of the time.
