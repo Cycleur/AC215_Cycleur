@@ -258,7 +258,7 @@ def network_build(network, out=None, pbf=None):
         old = {}
     meta = tiles.write_graph(out, network, out_nodes, out_edges, info.pop("restrictions"), regions=old.get("regions", ()),
                              name=NETWORK_OSM[network].replace("-", " ").title(), source=f"{Path(pbf).name} ({osm_date})")
-    meta.update({k: old[k] for k in ("cells", "scores", "synced_at") if k in old})
+    meta.update({k: old[k] for k in ("cells", "scores", "baselines", "cell_tiles", "score_tiles", "synced_at") if k in old})
     tiles._write_json(meta, f"{out}/network.json")
     print(f"{network}: {len(meta['tiles'])} tiles, {meta['graph']['km']:,} km of road, in {time.time() - started:.0f} s -> {out}. "
           f"Next: network-sync (regions now: {meta['regions'] or 'none'})", flush=True)

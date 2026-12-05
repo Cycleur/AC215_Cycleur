@@ -64,6 +64,7 @@ The saved snapshots in [`src/api-service/regression/snapshots/`](../../src/api-s
 | `greater-boston-local.json` | `Cycleur-V1` with the detour fix, run locally: the reference before stage 2 |
 | `greater-boston-local-stage2.json` | After stage 2 (state network, baseline sample), run locally: **the reference for stage 3** ([results below](#stage-2-locally)) |
 | `greater-boston-prod-before.json` | The deployed app before any stage 2 change, measured on 5 December 2026 ([results below](#the-deployed-app-before-stage-2)) |
+| `greater-boston-prod-after.json` | The deployed app after stage 2, measured on 5 December 2026 ([results below](#the-deployed-app-after-stage-2)) |
 | `baseline-experiment.json` | The stage 1 experiment's raw results ([baseline-experiment.md](baseline-experiment.md)) |
 
 Local timings come from a laptop. Compare timings only between snapshots taken on the same machine; the deployed app is measured separately.
@@ -79,7 +80,7 @@ Cloud Run's 2 vCPUs are several times slower than a laptop, so the "before" spee
    indexedDB.open('firebaseLocalStorageDb').onsuccess = e => { e.target.result.transaction('firebaseLocalStorage').objectStore('firebaseLocalStorage').getAll().onsuccess = r => { window.t = r.target.result.find(x => x.value?.stsTokenManager).value.stsTokenManager; console.log('token valid for', Math.round((t.expirationTime - Date.now()) / 60000), 'min'); }; };
    ```
 
-   Then copy the token to the clipboard with a second, separate line (Chrome's `copy` works only in a line typed into the console, not inside a callback). Do not paste the token anywhere else; it expires after one hour. Do not copy anything else before step 3 reads the clipboard.
+   Then copy the token to the clipboard with a second, separate line (Chrome's `copy` works only in a line typed into the console, not inside a callback). Do not paste the token anywhere else; it expires after one hour. Do not copy anything else before step 3 reads the clipboard, not even the commands of step 3: copying one replaces the token (the API then answers 401). Recall them with ↑ in the terminal instead, or paste them before copying the token. Do not paste the token into `read` either: a Mac terminal takes at most 1,024 characters on one line, and the token is longer.
 
    ```js
    copy(t.accessToken)
@@ -99,11 +100,14 @@ Cloud Run's 2 vCPUs are several times slower than a laptop, so the "before" spee
    - The API runs a single instance, so run it when nobody else is using the app.
    - The file is saved after every case. If the token expires partway, sign in again, copy the token again, and run the same command with `--resume`: it keeps the cases already measured and runs only the rest.
 
-4. Compare against a later deploy in the same way. For example, a preview deploy of stage 2:
+4. Measure a later deploy in the same way, with another `--label` and `--out`, and compare the two:
 
    ```bash
-   uv run python -m regression.run compare regression/snapshots/greater-boston-prod-before.json prod-after.json --regions-root ~/greenpath-regions
+   uv run python -m regression.run compare regression/snapshots/greater-boston-prod-before.json regression/snapshots/greater-boston-prod-after.json --regions-root ~/greenpath-regions
    ```
+
+   `--regions-root` is the folder that holds `city_ma_greater_boston/`. If the fit table shows 0.500 everywhere, the
+   scores were not found there.
 
 ## The deployed app before stage 2
 
@@ -170,4 +174,47 @@ before. Medians over the 25 routed cases shared with the reference:
 - **The errors carry their code:** `blue_hills_far_from_road` is `too_far_from_road` (612 m on the state network, 611 m on
   the region graph: another nearest road), `concord_nh_outside_state` is `outside_coverage`.
 - No option of any case is over the detour limit.
+
+## The deployed app after stage 2
+
+Measured on 5 December 2026 on the deployed stage 2 (`8ab3db1`), with the same steps as before
+(`greater-boston-prod-after.json`), and compared with `greater-boston-prod-before.json`. The instance was already warm.
+
+**Outcomes.** All 31 cases behave as expected.
+- The 25 cases routed before are still routed.
+- Worcester to Back Bay (62 km) is now routed.
+- Of the four new cases, three give routes, and `concord_nh_outside_state` answers `outside_coverage`.
+- Blue Hills answers `too_far_from_road`.
+- No option is over the detour limit. The `coolidge_kenmore` option at +105 % is gone (+44 % now), so the detour fix is live.
+
+**Where the time goes.** Medians over the 25 cases routed in both runs:
+
+| | Before stage 2 | After stage 2 |
+|---|---|---|
+| `/route/plan`: the rider places the two points and sees the shortest route | 4.7 s | **1.8 s** |
+| `/route/stream`: the rider describes the ride and gets the routes | 8.9 s | **2.1 s** |
+| … of which `prepare` | 4.6 s | 0 (kept from `/plan`) |
+| … of which `parse_and_predict` | 1.1 s (Gemini) | 1.1 s (Gemini) |
+| … of which `search` | 2.7 s (up to 12.3 s) | 0.9 s (up to 3.8 s) |
+| Both calls together | 14.0 s (up to 23.9 s) | **3.6 s** (up to 9.8 s) |
+
+- **The whole wait is about a quarter of what it was** (each case is 3.4 times faster at the median). After the
+  description, the rider waits 2.1 s instead of 8.9 s, and half of that is Gemini reading the description.
+- **Rides reaching beyond the tiles the instance holds are slow.** Tiles not yet in memory are read from the bucket
+  during the request:
+  - Worcester to Back Bay: `/route/plan` 25.7 s and `/route/stream` 36.2 s (`parse_and_predict` 11.2 s and search
+    24.4 s), with 59,745 cells. Locally `/route/plan` took 3.0 s and search 12.3 s, so most of the extra time is probably
+    reading road, cell and score tiles. It is not the Model Service: cells without an aerial tile are not sent.
+  - `burlington_lynnfield`, just north of the box: 12.1 s for both calls together.
+
+**Routes.** 7 of the 25 routed cases have other routes. By the fixed yardstick the fit is the same on average: the mean
+Δ is +0.003, −0.001 and −0.008 within +20 %, +50 % and +100 %.
+
+The one large drop is `medford_kendall` within +100 % (0.662 → 0.461). It comes from Gemini's weights, not from the code:
+- Before, the deployed app found an option at +98 %.
+- `greater-boston-local-main.json` runs the same code with the fixed weights of `cases.json` and finds nothing beyond
+  +21 %; so do the detour fix and stage 2.
+- After, the deployed app finds that same option at +17 %.
+
+As noted above, judge two deployed runs by the fit table rather than by "changed".
 

@@ -41,7 +41,7 @@ The data layer may change how the graph is stored, loaded and cut, and how the e
 | `X` | Raw predicted scores, one row per `prep.cells`, 15 columns in `DIMENSION_NAMES` order. A NaN row means the cell has no score. |
 | `weights` | 15 weights in −1..1 from the preference parser (0 = does not care) |
 | `must_have` | Dimension indexes the rider insists on |
-| `reference` | The baseline the scores are standardized against (`routing.baseline`), or `None`: on a state network, its fixed sample of 2,000 cells scored by the current model; on a region's own graph, every scored cell of the region ([baseline-experiment.md](baseline-experiment.md), [network.md](network.md#the-baseline)). |
+| `reference` | The baseline the scores are standardized against (`routing.baseline`), or `None`: on a state network, its fixed sample of 2,000 cells scored by the current model; on a region's own graph, every scored cell of the region. `None` (live scores, or an area without a sample) means the scored cells of `X` itself ([baseline-experiment.md](baseline-experiment.md), [network.md](network.md#the-baseline)). |
 | `add_alternatives` | The API always passes `True`: fill up to three options with routes that merely differ |
 
 | `SearchResult` field | Meaning | Used by |

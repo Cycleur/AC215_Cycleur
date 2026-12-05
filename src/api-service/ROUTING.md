@@ -154,12 +154,18 @@ lists the H3 cells of the first detour limit, nearest to the shortest route firs
 |---|---|---|
 | `start` | `cells_total` | Immediately (only when there is a text) |
 | `preference` | `weights`, `must_have`, `intensity`, `used_fallback` | When Gemini has answered |
-| `cells` | `values`: `[[h3_index, match], ...]` | For every batch of cells the Model Service finishes. `match` is 0 (poor) to 1 (good), `null` when the cell has no score. A batch waits for the preference, because colours depend on it |
+| `cells` | `values`: `[[h3_index, match], ...]`, `done` | For every batch of cells the Model Service finishes. `match` is 0 (poor) to 1 (good), `null` when the cell has no score; `done` is the number of cells back so far. A batch waits for the preference, because colours depend on it |
 | `expand` | `max_detour`, `cells_added` | When the search widens the detour limit; the new cells are scored afterwards |
 | `result` | the `/route` response | At the end |
 | `error` | `status`, `detail` | Instead of `result` when something fails after the stream has started |
 
-Without an area baseline file, the `cells` event is sent once, at the end, with values relative to the cells of the request.
+What `values` holds depends on the scale the colours are measured against ([4.5](#45-from-scores-to-mismatch-and-match)):
+
+- Precomputed scores, measured against the area's fixed sample: the cells of that batch only. A cell is coloured once.
+- Live scores (and an area without a sample), measured against the cells of this ride scored so far: every cell scored so
+  far, coloured again, so colours change while batches come back. Nothing is coloured until 300 cells with a score are back
+  (or all cells, in a small area), and a full recolour is sent at most once a second (`routing.LIVE_MIN_CELLS`,
+  `LIVE_RECOLOUR_S`); the last one, with every cell back, always goes out. Events in between carry only `done`.
 
 ### 3.5 Errors
 
@@ -248,11 +254,12 @@ Shape of a `/route` response (abridged):
 ### 4.3 Which cells are scored
 
 - The cells to score are those under the ellipse edges: for a 3 km trip about 450 cells at +50 % and about 1,000 at +100 %.
-- They are **ordered by distance from the cell centre to the shortest route** (nearest first). The Model Service receives them
-  in that order, so the first batches describe the surroundings of the route and the map fills outwards from it.
+- They are **ordered by distance from the cell centre to the shortest route** (nearest first).
 - Cells depend only on geometry, not on the text, so the Model Service is called **at the same time** as Gemini.
-- The API client splits the cells into at most 30 contiguous, equally sized batches (each at most 2,000 cells) and sends them
-  concurrently (`MODEL_MAX_CONCURRENCY`). Each result is either a set of 15 scores or `null` for a cell without usable imagery
+- The API client splits the cells into at most 30 equally sized batches (each at most 2,000 cells) and sends them
+  concurrently (`MODEL_MAX_CONCURRENCY`). Batch i holds every 30th cell from cell i on, so each batch is a sample of the
+  whole area: the batches come back in any order, and contiguous slices (bands at one distance from the route) made the
+  map fill in stripes. A sample fills it evenly and gives live colours a fair scale from the first batch on. Each result is either a set of 15 scores or `null` for a cell without usable imagery
   (`not_downloaded`, `no_naip_coverage`, `mostly_black`). Cells without scores are treated as neutral in the search ([4.5](#45-from-scores-to-mismatch-and-match)).
 
 ### 4.4 Understanding the ride
@@ -276,8 +283,10 @@ Shape of a `/route` response (abridged):
 
 For every cell with scores `x` (15 values):
 
-1. **Standardize against the area baseline.** For each dimension, `z = clip((x − mean) / σ, −3, 3)`, where `mean` and `σ` come from the
-   baseline cells of the region and `σ` has a floor of 0.05 (so that dimensions that barely vary in the area are not blown up).
+1. **Standardize against the baseline.** For each dimension, `z = clip((x − mean) / σ, −3, 3)`, where `mean` and `σ` come from the
+   baseline cells and `σ` has a floor of 0.05 (so that dimensions that barely vary in the area are not blown up). With
+   precomputed scores the baseline is the area's fixed sample (`routing.baseline`). Live scores are the only scores known
+   for the area, so their baseline is the cells of the ride that have a score; while scoring, the cells scored so far.
 2. **Weighted sum.** `t = Σ direction_d × z_d`. A higher `t` means a better fit.
 3. **Stretch to 0–1.** `lo` and `hi` are the 10th and 90th percentile of `t` over the baseline cells. The mismatch is
    `1 − clip((t − lo) / (hi − lo), 0, 1)`: a cell as poor as the worst 10 % of the area has mismatch 1, one as good as the best
@@ -375,8 +384,9 @@ start        preference         cells  cells  cells ...        expand        cel
 ```
 
 - The first event is sent immediately. A `cells` batch is coloured as soon as the preference is known (usually before the
-  first batch is back), using the area baseline.
-- Batches arrive in completion order, so the map fills from the shortest route outwards.
+  first batch is back): on the area's fixed sample, or, for live scores, on the cells scored so far ([3.4](#34-events-of-routestream)).
+- Batches arrive in completion order. Each is a sample of the whole area, so the map fills in evenly; the app reveals the
+  colours from the shortest route outwards as the count of cells back grows.
 - When the detour limit widens, an `expand` event adds the new cells to the progress total, and their batches follow.
 - The `result` event closes the stream. A failure after the stream has started is reported as an `error` event.
 - Responses are not buffered (`Cache-Control: no-store`, `X-Accel-Buffering: no`), and the Next.js proxy passes the stream through.
@@ -445,9 +455,9 @@ takes about 160 MB (600 MB as Python lists before). The API has 8 GiB for up to 
 cells without one to the Model Service; `live` sends every cell, every time (it skips the score cache, and the app does
 not score ahead in live mode), so a live request always shows the GPUs' real speed. Each `route_completed` log line
 has `score_source`, `cells_precomputed`, `cells_cached`, `model_batch_count` and `timings_ms` (prepare, parse_and_predict,
-search, response). The same scores are the area baseline that defines "good" and
-"poor" ([4.5](#45-from-scores-to-mismatch-and-match)). Without them the search still works, with values relative to the cells of
-each request, and colours are sent once at the end instead of per batch.
+search, response). With precomputed scores, the area's fixed sample is the baseline that defines "good" and
+"poor" ([4.5](#45-from-scores-to-mismatch-and-match)). Live scores are measured against the cells of the ride itself, so the
+same cell can get another colour on another ride, and a live ride can choose other routes than a precomputed one.
 
 ### 7.3 Adding another area
 

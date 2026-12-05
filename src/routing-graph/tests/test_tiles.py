@@ -48,11 +48,12 @@ def test_a_network_folder_holds_tiles_cells_scores_and_its_description(tmp_path)
     assert pq.read_table(tmp_path / "restrictions.parquet").num_rows == 1
 
     cells = [h3.latlng_to_cell(42.35, x, 10) for x in LON]
-    assert write_cells(tmp_path, pd.DataFrame({"h3_index": cells, "tile_ok": [True, True, False, True]}), res=7) == 3
+    by_tile = write_cells(tmp_path, pd.DataFrame({"h3_index": cells, "tile_ok": [True, True, False, True]}), res=7)
+    assert sum(by_tile.values()) == 3 and sorted(by_tile) == sorted(f.stem for f in (tmp_path / "cells").glob("*.parquet"))
     written = sorted(h for f in (tmp_path / "cells").glob("*.parquet") for h in pq.read_table(f)["h3_index"].to_pylist())
     assert written == sorted(cells[:2] + cells[3:])
     scores = pd.DataFrame({"h3_index": cells, "tree_canopy": [0.1, 0.2, 0.3, 0.4]})
-    assert write_scores(tmp_path, "run1", scores, res=7) == 4
+    assert sum(write_scores(tmp_path, "run1", scores, res=7).values()) == 4
     for f in (tmp_path / "scores" / "run1").glob("*.parquet"):
         rows = pq.read_table(f).to_pandas()
         assert {h3.cell_to_parent(h, 7) for h in rows.h3_index} == {f.stem}
@@ -81,11 +82,13 @@ def test_sync_writes_the_cells_and_scores_of_every_region_and_replaces_an_earlie
     info = sync(tmp_path / "net", [east, west])
     assert info["regions"] == ["east", "west"] and info["cells"] == 4 and info["scores"] == {"run1": 4, "run2": 2}
     assert info["baselines"] == {"run1": 4}                                    # run2 did not score west's cells
+    tile = lambda lons: sorted({h3.cell_to_parent(h3.latlng_to_cell(42.35, x, 10), 7) for x in lons})
+    assert info["cell_tiles"] == tile(LON[:4]) and info["score_tiles"] == {"run1": tile(LON[:4]), "run2": tile(LON[2:])}
     assert json.loads((tmp_path / "net" / "network.json").read_text())["regions"] == ["east", "west"]
     assert read(tmp_path / "net" / "cells") == sorted(set(east_cells + west_cells))
 
     info = sync(tmp_path / "net", [west])                                      # east no longer served: its files go
-    assert info["regions"] == ["west"] and info["scores"] == {"run1": 3}
+    assert info["regions"] == ["west"] and info["scores"] == {"run1": 3} and info["score_tiles"] == {"run1": tile(LON[:3])}
     assert read(tmp_path / "net" / "cells") == sorted(west_cells)
     assert read(tmp_path / "net" / "scores" / "run1") == sorted(west_cells)
     assert not (tmp_path / "net" / "scores" / "run2").exists()

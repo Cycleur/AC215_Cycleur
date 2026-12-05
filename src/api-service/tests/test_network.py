@@ -2,6 +2,7 @@
 tiles by src/routing-graph/tiles.py (from-region --res 7). A ride planned on the tiles around it must be exactly the ride
 planned on the region's whole graph."""
 import json
+import time
 from pathlib import Path
 
 import h3
@@ -12,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import model_client, network, preference_parser, road_graph, route_search, routing
+from api.logging import request_context
 from api.road_graph import NoRouteError
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore
 from api.service import app
@@ -76,13 +78,52 @@ def test_tiles_and_joined_graphs_are_read_once(tiles, monkeypatch):
     assert tiles.area(start, end) is first and reads == []
 
 
-def test_preload_reads_the_tiles_of_a_box_before_the_first_ride(tiles, monkeypatch):
-    assert tiles.preload([-71.13, 42.32, -71.04, 42.39]) == len(tiles.tiles)
+def test_the_tiles_of_a_ride_are_read_at_the_same_time_and_logged(tiles, monkeypatch):
+    real, running, most = network._read, [0], [0]
+
+    def slow(*a):
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        time.sleep(0.02)                               # a file from the bucket takes a while: the others start meanwhile
+        running[0] -= 1
+        return real(*a)
+
+    monkeypatch.setattr(network, "_read", slow)
+    fields = {}
+    token = request_context.set(fields)
+    try:
+        graph = tiles.area(*points(CASES[0]))
+    finally:
+        request_context.reset(token)
+    assert most[0] > 1
+    assert fields["graph_tiles_read"] == len(graph.tiles) and fields["graph_read_ms"] > 0     # each tile once, logged
+
+
+def test_nothing_is_read_at_start_up(tiles, monkeypatch):
+    reads = []
+    monkeypatch.setattr(network, "_read", lambda *a: reads.append(a))
+    with TestClient(app):                              # starts the app as Cloud Run does
+        pass
+    assert reads == []
+
+
+def test_tiles_without_cells_or_scores_are_not_looked_for(tiles, monkeypatch):
+    cells = route_search.prepare(graph := tiles.area(*points(CASES[0])), *points(CASES[0])).cell_ids(graph)
+    groups = tiles._by_tile(cells)
+    assert set(groups) <= tiles.cell_tiles and set(groups) <= tiles.score_tiles[routing.regions.MODEL_RUN_ID]
     reads = []
     real = network._read
-    monkeypatch.setattr(network, "_read", lambda *a: reads.append(a) or real(*a))
-    tiles.area(*points(CASES[0]))
-    assert not [r for r in reads if r[1].startswith("graph/")]
+    monkeypatch.setattr(network, "_read", lambda *a: reads.append(a[1]) or real(*a))
+    monkeypatch.setattr(tiles, "cell_tiles", frozenset())
+    monkeypatch.setattr(tiles, "score_tiles", {})
+    assert tiles.imagery(cells) == set() and tiles.precomputed(routing.regions.MODEL_RUN_ID, cells) == [] and reads == []
+    network.clear()
+    net = network.of_region(REGION)
+    monkeypatch.setattr(net, "cell_tiles", None)       # a network.json without the lists: every tile is looked for
+    monkeypatch.setattr(net, "score_tiles", None)
+    assert net.imagery(cells) and net.precomputed(routing.regions.MODEL_RUN_ID, cells)
+    assert sorted(r for r in reads if r.startswith(("cells/", "scores/"))) == sorted(
+        [f"cells/{t}.parquet" for t in groups] + [f"scores/{routing.regions.MODEL_RUN_ID}/{t}.parquet" for t in groups])
 
 
 def test_a_ride_without_a_route_says_why(tiles):
@@ -203,14 +244,6 @@ def test_scores_come_from_the_network_tiles(tiles):
     assert {s.h3_index: s.scores for s in scores} == {s.h3_index: s.scores for s in expected}
     assert tiles.precomputed("another-model", cells) == []
     assert set(DIMENSION_NAMES) == set(scores[0].scores) and np.isfinite(list(scores[0].scores.values())).all()
-
-
-def test_the_default_region_is_preloaded_at_start_up(tiles, capsys):
-    network.preload_in_background(REGION).join(timeout=60)
-    log = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert log["event"] == "network_preloaded" and log["tiles"] == len(tiles.tiles)
-    network.preload_in_background("city_without_network").join(timeout=60)       # nothing to read, nothing logged
-    assert capsys.readouterr().out == ""
 
 
 # ---------- the baseline ----------

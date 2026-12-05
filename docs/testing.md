@@ -7,7 +7,7 @@ services (frontend, api-service, model-service, rag-service), the data pipeline 
 
 | Component | Test suite | Tests | Line coverage | CI workflow |
 |---|---|---|---|---|
-| api-service | `src/api-service/tests/` | 417 | 95% | `api-service.yml` |
+| api-service | `src/api-service/tests/` | 421 | 96% | `api-service.yml` |
 | rag-service | `src/rag-service/tests/` | 55 (+1 opt-in) | 87% | `rag-service.yml` |
 | model-service | `src/model-service/tests/` | 14 | 99% | `model-service.yml` |
 | frontend | `src/frontend/tests/` | 48 | not measured | `frontend.yml` |

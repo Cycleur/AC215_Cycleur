@@ -41,6 +41,8 @@ def test_bucket_path_and_errors(monkeypatch, error, expected):
     blob.return_value.download_as_bytes.return_value = b"{}"
     assert regions.read("city_x", "region.json") == b"{}"
     client.return_value.bucket.assert_called_with("bucket")
+    regions.read("city_x", "region.json")
+    client.assert_called_once()                        # one client for every file read
     blob.assert_called_with("regions/city_x/region.json")
     blob.return_value.download_as_bytes.side_effect = error
     with pytest.raises(expected):

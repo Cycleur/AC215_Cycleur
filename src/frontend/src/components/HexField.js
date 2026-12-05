@@ -4,6 +4,8 @@
 //   scan    every cell that will be predicted appears as frosted glass, rippling out from the shortest route, with a band
 //           of light sweeping outward over it. A "front" travels outward from the route as predictions come back; each
 //           predicted cell it passes turns into its colour with a small springy lift, so the colour rolls out like a wave.
+//           Live colours are measured against the cells scored so far, so a coloured cell can change: it blends into its
+//           new colour, in a wave outward from the route.
 //   settle  the routes are in: the front finishes, then the cells fade away from the outside in.
 //   shown / hidden   the heatmap toggle: cells rise in from the route outward, and fade from the outside in.
 import L from 'leaflet';
@@ -22,6 +24,9 @@ const WAVE_SPREAD = 0.32;        // seconds between the nearest and the farthest
 const HOLD_AFTER_SCAN = 0.7;     // seconds the finished heatmap stays before it fades
 const FADE_TIME = WAVE_SPREAD + settleTime(1, 0.45);
 const SHOW_TIME = WAVE_SPREAD + settleTime(0.62, 0.5);
+const RECOLOR_SPREAD = 0.35;     // seconds between the nearest and the farthest cell when colours change
+const RECOLOR_RESPONSE = 0.5;    // the blend from the old colour to the new one (a spring without overshoot)
+const RECOLOR_TIME = RECOLOR_SPREAD + settleTime(1, RECOLOR_RESPONSE);
 
 const KY = 110540;               // metres per degree of latitude
 
@@ -117,7 +122,8 @@ export const HexField = L.Renderer.extend({
     _add(id, appearAt) {
         const [lat, lng] = cellToLatLng(id);
         const d = this._line ? nearest(lng * this._kx, lat * KY, this._line) : 0;
-        const cell = { id, ring: cellToBoundary(id), center: [lat, lng], d, appearAt, arrive: null, reveal: null, value: null, color: null, proj: null, z: null };
+        const cell = { id, ring: cellToBoundary(id), center: [lat, lng], d, appearAt, arrive: null, reveal: null, value: null, color: null,
+            from: null, recolorAt: null, proj: null, z: null };
         this._cells.set(id, cell);
         return cell;
     },
@@ -127,7 +133,8 @@ export const HexField = L.Renderer.extend({
         this._maxD = Math.max(1, this._sorted[this._sorted.length - 1] ?? 1);
     },
 
-    // values: {h3_index: match 0..1 or null}. Only grows during a scan; new cells (a wider search) are added on the fly.
+    // values: {h3_index: match 0..1 or null}. Grows during a scan; new cells (a wider search) are added on the fly. A cell
+    // whose value changes (live colours, measured against the cells scored so far) blends into its new colour.
     setValues(values) {
         const now = performance.now();
         let added = false;
@@ -139,10 +146,25 @@ export const HexField = L.Renderer.extend({
                 cell.value = value;
                 cell.color = this.options.colorFor(value);
                 this._arrived++;
+            } else if (value !== cell.value) {
+                cell.from = this._shownValue(cell, now);
+                cell.value = value;
+                cell.color = this.options.colorFor(value);
+                cell.recolorAt = now + (cell.d / this._maxD) * RECOLOR_SPREAD * 1000;
+                this._recolorUntil = now + RECOLOR_TIME * 1000;
             }
         }
         if (added) this._resort();
         this._kick();
+    },
+
+    // The value a cell shows now: on its way from the old value to the new one while its colour changes
+    _shownValue(cell, now) {
+        if (cell.recolorAt === null) return cell.value;
+        const k = spring((now - cell.recolorAt) / 1000, 1, RECOLOR_RESPONSE);
+        if (k > 0.998) { cell.recolorAt = null; return cell.value; }
+        if (cell.from === null || cell.value === null) return k < 0.5 ? cell.from : cell.value;     // no score: no blend
+        return cell.from + (cell.value - cell.from) * k;
     },
 
     // colorFor(value) -> CSS colour: a new colour scheme recolours every cell at once
@@ -207,7 +229,8 @@ export const HexField = L.Renderer.extend({
             this.options.onSettled?.();
         }
         const settling = this._mode === 'shown' && now - this._showStart < SHOW_TIME * 1000;
-        return this._mode === 'scan' || this._mode === 'settle' || this._mode === 'fade' || settling;
+        const recoloring = now < (this._recolorUntil ?? 0);
+        return this._mode === 'scan' || this._mode === 'settle' || this._mode === 'fade' || settling || recoloring;
     },
 
     _draw(now) {
@@ -281,7 +304,7 @@ export const HexField = L.Renderer.extend({
             if (colour > 0.004) {
                 this._path(ctx, cell, ox, oy, scale);
                 ctx.globalAlpha = (COLOR_ALPHA + ZOOMED_OUT_ALPHA * (1 - edge)) * colour * visible;
-                ctx.fillStyle = cell.color;
+                ctx.fillStyle = cell.recolorAt === null ? cell.color : this.options.colorFor(this._shownValue(cell, now));
                 ctx.fill();
                 if (edge > 0.02) {
                     ctx.globalAlpha = 0.5 * edge * colour * visible;

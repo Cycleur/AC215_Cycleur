@@ -85,3 +85,10 @@ Model `dinov2_s-linear-seed42-ebcc811f`. Raw results: [`regression/snapshots/bas
 4. **Keep `model_mix` as a later option.** It is the only zero-cost baseline that is the same across states. Choose it only if "good compared to anywhere in the country" is what the app should show.
 
 None of this changes code yet. `regions.baseline` stays as it is until stage 2 defines where tiles and baselines are stored.
+
+**Later (2026-12-05): live scores use the ride's own cells.** Other states (California, Texas) will have no cell scored in
+advance, so no sample to measure against: live scores are the only scores known there. Live mode now measures every ride
+against its own scored cells, in Greater Boston too, and recolours the cells scored so far after each batch. Precomputed
+mode keeps the fixed sample. The costs: the first colours move most (they wait for 300 cells with a score, and each batch is
+a sample of the whole area, not a band), and a colour compares a place only with the rest of that ride (`request` above).
+See [network.md](network.md#the-baseline).

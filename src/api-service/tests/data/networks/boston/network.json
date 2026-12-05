@@ -82,5 +82,35 @@
   "baselines": {
     "dinov2_s-linear-seed42-ebcc811f": 2000
   },
-  "synced_at": "2026-12-05T06:37:33+00:00"
+  "synced_at": "2026-12-05T08:20:32+00:00",
+  "cell_tiles": [
+    "872a30640ffffff",
+    "872a30644ffffff",
+    "872a30645ffffff",
+    "872a30660ffffff",
+    "872a30661ffffff",
+    "872a30662ffffff",
+    "872a30663ffffff",
+    "872a30664ffffff",
+    "872a30666ffffff",
+    "872a3066effffff",
+    "872a30671ffffff",
+    "872a30675ffffff"
+  ],
+  "score_tiles": {
+    "dinov2_s-linear-seed42-ebcc811f": [
+      "872a30640ffffff",
+      "872a30644ffffff",
+      "872a30645ffffff",
+      "872a30660ffffff",
+      "872a30661ffffff",
+      "872a30662ffffff",
+      "872a30663ffffff",
+      "872a30664ffffff",
+      "872a30666ffffff",
+      "872a3066effffff",
+      "872a30671ffffff",
+      "872a30675ffffff"
+    ]
+  }
 }

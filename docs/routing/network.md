@@ -17,7 +17,7 @@ Everything is under `gs://<bucket>/networks/<network>/` (written by `src/routing
 
 | File | Contents |
 |---|---|
-| `network.json` | name, OSM file and date, tile resolution, every tile with its node and edge counts, the regions it serves, `ref_lat` |
+| `network.json` | name, OSM file and date, tile resolution, every tile with its node and edge counts, the regions it serves, `ref_lat`, the tiles with cells (`cell_tiles`) and per model with scores (`score_tiles`) |
 | `graph/<tile>/nodes.parquet` | `node` (network-wide number), `lon`, `lat`, `signal` |
 | `graph/<tile>/edges.parquet` | `edge` (network-wide number), `u`, `v`, `length_m`, `cells`, `coords` and the road attributes, as in a region's graph |
 | `restrictions.parquet` | the whole network's turn restrictions (small) |
@@ -67,7 +67,8 @@ graph). For a ride, `Network.area(start, end, max_detour, max_extra_m)` joins th
    points whose straight distances to the two ends add up to at most (1 + detour) × L. A straight line is never longer
    than a road, so no allowed route leaves these tiles. Adding tiles can only shorten L and shrink the ellipse, so one
    step is enough.
-4. The missing tiles are read and joined, and `route_search.prepare` runs on that graph as before.
+4. The missing tiles are read (16 files at the same time) and joined, and `route_search.prepare` runs on that graph as
+   before.
 
 Kept in memory, least recently used first out:
 - up to 400 graph tiles (`NETWORK_MAX_TILES`, about 4.5 MB each in memory);
@@ -77,9 +78,27 @@ Kept in memory, least recently used first out:
 - prepared rides for 15 minutes (16 at most, and their graphs within the same node budget), so `/plan`, `/prescore` and
   `/stream` of one ride prepare it once.
 
-At start-up the API reads the tiles of the default region's box in the background (109 tiles of the state network,
-about 0.5 GB). After all the Greater Boston cases, Worcester included, the process used 3.3 GB. Cloud Run gives the API
-8 GiB; the Kubernetes deployment, with 4 GiB, sets 150 tiles and 1.5 million nodes.
+Nothing is read ahead. There is no default region: the API reads nothing at start-up, and a ride's tiles are read when its
+two points are set, the same for every place. So the first ride in a place reads its tiles, and that has to be fast:
+- Tiles, cells and scores are read 16 files at a time, with one storage client for the whole process.
+- `network.json` lists the tiles that have cells (`cell_tiles`) and, per model, the tiles that have scores
+  (`score_tiles`). `network-sync` writes both lists. The files of the other tiles are not looked for. With a
+  `network.json` written before these lists existed, every tile is looked for.
+- Each request's log says how many tiles it read and how long that took: `graph_tiles_read`, `graph_read_ms`,
+  `cell_tiles_read`, `cell_read_ms`, `score_tiles_read`, `score_read_ms`.
+
+Measured from a laptop, the first ride from Worcester to Back Bay (114 tiles, 59,745 cells), before and after:
+
+| Step | Before | After |
+|---|---|---|
+| Reading and joining the graph | 184.8 s | 5.5 s |
+| Finding which cells have imagery | 33.1 s | 0.4 s |
+| Reading the scores | 33.9 s | 0.6 s |
+
+The routes, cells and scores are the same.
+
+After all the Greater Boston cases, Worcester included, the process used 3.3 GB. Cloud Run gives the API 8 GiB. The
+Kubernetes deployment, with 4 GiB, sets 150 tiles and 1.5 million nodes.
 
 Scores: in precomputed mode, the scores come from `scores/<model_run_id>/`. A cell without an aerial tile is not sent to
 the Model Service: it has no score (neutral, grey). Without this, a ride that leaves Greater Boston would wake the GPU
@@ -88,17 +107,25 @@ service for cells it cannot score.
 ## The baseline
 
 A cell's match (its colour, and what the search optimizes) is its scores standardized against a baseline
-(`route_search.cell_mismatch`). On a network the baseline is a fixed sample of 2,000 cells, scored by each model
-([baseline-experiment.md](baseline-experiment.md): 2,000 cells give the colours of all 135,788 cells of Greater Boston, 1 %
-of cells change third).
+(`route_search.cell_mismatch`). With precomputed scores, on a network, the baseline is a fixed sample of 2,000 cells, scored
+by each model ([baseline-experiment.md](baseline-experiment.md): 2,000 cells give the colours of all 135,788 cells of Greater
+Boston, 1 % of cells change third).
+
+Live scores are measured against the cells of the ride itself, on every network (`routing._run`). Other states will have no
+cell scored in advance, so a ride's live scores are all that is known there. While the batches come back, every cell scored
+so far is coloured again on the cells scored so far: the first colours wait for 300 cells with a score, and each batch is a
+sample of the whole area, so the scale is fair from the start
+([ROUTING.md](../../src/api-service/ROUTING.md#34-events-of-routestream)). A colour then compares a place only with the rest
+of that ride, and a live ride can choose other routes than a precomputed one. A network without a sample (nothing scored in
+advance) is coloured the same way in both modes.
 
 - `network-sync` draws the sample once from the scored cells (fixed seed) and keeps it, so every model is measured on the
   same cells. It writes each model's scores of it to `baselines/<model_run_id>.parquet`.
-- For a model without that file, the API asks the Model Service to score the sample once and keeps the result. If the
-  service cannot score most of it, the request fails with 502. It does not fall back to the cells of the request, which
-  would change the scale without telling the rider.
+- For a model without that file, the API asks the Model Service to score the sample once (on the first precomputed ride)
+  and keeps the result. If the service cannot score most of it, the request fails with 502. It does not fall back to the
+  cells of the request, which would change the scale without telling the rider.
 - The API deploy (`src/deployment/cli.py`, `check_network_baselines`) refuses a model whose baseline file is missing in
-  any network.
+  any network that has a sample. A network without one passes.
 - The sample is drawn only from the cells scored so far, so today it is Greater Boston's. When other parts of the state
   are scored, draw it again (`network-sync --resample`) so it covers them.
 

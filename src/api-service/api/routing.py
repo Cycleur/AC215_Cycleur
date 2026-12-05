@@ -106,7 +106,7 @@ class RouteResponse(BaseModel):
     candidates: list[RouteCandidate]   # every distinct route found, to show the length / match trade-off
     max_detour: float                  # the largest extra length allowed, as a fraction of the shortest route
     improved: bool                     # at least one option fits the preference better than the shortest route
-    area_mean: dict[str, float]        # area-wide mean score of each dimension the user cares about
+    area_mean: dict[str, float]        # mean score of each dimension the user cares about on the colours' scale (sample or ride)
     cells_scored: int
     cells_without_score: int
     timings_ms: dict[str, float]
@@ -207,6 +207,14 @@ def baseline(region_id: str) -> np.ndarray | None:
     return net.baseline(regions.MODEL_RUN_ID) if net is not None else regions.baseline(region_id)
 
 
+# Live scores are the only scores known for an area, so they are measured against the cells of the ride scored so far,
+# and every coloured cell is coloured again as more come back. The first colours wait for LIVE_MIN_CELLS cells with a
+# score (or every cell back, in a small area): fewer give a scale that jumps. A full recolour is sent at most every
+# LIVE_RECOLOUR_S seconds; the last one, with every cell back, always goes out.
+LIVE_MIN_CELLS = 300
+LIVE_RECOLOUR_S = 1.0
+
+
 def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     """Do the whole job, calling emit(event) with progress events (see stream()).
 
@@ -220,33 +228,47 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         timings[name] = round((now - last) * 1000, 1)
         last = now
 
-    reference = baseline(request.region_id)
+    # What "good" is measured against: precomputed scores against the area's fixed sample; live scores (and an area
+    # without a sample) against the cells of this ride scored so far.
+    reference = None if request.score_source == "live" else baseline(request.region_id)
     text = request.text.strip()
     scores: dict[str, np.ndarray] = {}      # raw scores of every cell asked for so far (NaN row = no prediction)
-    parsing, streamed = None, False
+    parsing, streamed, pending = None, False, False
+
+    def colours(ids, mismatch):
+        return [[c, None if np.isnan(m) else round(1 - float(m), 3)] for c, m in zip(ids, mismatch)]
 
     def predict(cell_ids):
         """Predict the cells that have no scores yet; a finished batch is stored and coloured as soon as it is back."""
         new = [c for c in cell_ids if c not in scores]
         if not new:
             return
+        done, with_score, sent_at = 0, 0, -np.inf
 
         def on_batch(rows):
-            nonlocal streamed
+            nonlocal streamed, pending, done, with_score, sent_at
             matrix = _scores_matrix(rows)
             for row, vector in zip(rows, matrix):
                 scores[row.h3_index] = vector
-            if reference is None:
-                return
+            done += len(rows)
+            with_score += int((~np.isnan(matrix).any(axis=1)).sum())
             preference = parsing.result().preference         # colours need the preference (usually ready before the first batch)
             direction, intensity = route_search.split_preference(_vector(preference))
-            if intensity == 0:
-                return
             must_have = [DIMENSION_NAMES.index(name) for name in preference.must_have]
-            mismatch = route_search.cell_mismatch(matrix, direction, must_have, reference)
-            emit({"type": "cells", "values": [[row.h3_index, None if np.isnan(m) else round(1 - float(m), 3)]
-                                              for row, m in zip(rows, mismatch)]})
-            streamed = True
+            values = []
+            if intensity > 0 and reference is not None:
+                # A fixed scale: each cell is coloured once, as its batch comes back
+                values = colours([row.h3_index for row in rows], route_search.cell_mismatch(matrix, direction, must_have, reference))
+            elif intensity > 0 and (with_score >= LIVE_MIN_CELLS or done >= len(new)):
+                # The scale is the cells scored so far, so every cell scored so far is coloured again
+                if done >= len(new) or time.perf_counter() - sent_at >= LIVE_RECOLOUR_S:
+                    ids = list(scores)
+                    values = colours(ids, route_search.cell_mismatch(np.array([scores[c] for c in ids]), direction, must_have))
+                    sent_at, pending = time.perf_counter(), False
+                else:
+                    pending = True
+            streamed = streamed or bool(values)
+            emit({"type": "cells", "values": values, "done": done})
 
         rows = score_cache.predict(new, on_batch, _precomputed(request, new), cache=request.score_source != "live")
         for row, vector in zip(rows, _scores_matrix(rows)):      # the same rows again, in case the client does not report batches
@@ -282,10 +304,9 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
 
     X = matrix_for(prep)
     result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True)
-    if scored and not streamed and result.intensity > 0:
-        # Without an area baseline the colours are relative to this request, so they are sent once, at the end.
-        emit({"type": "cells", "values": [[graph.cell_list[i], None if np.isnan(m) else round(1 - float(m), 3)]
-                                          for i, m in zip(prep.cells, result.mismatch)]})
+    if scored and (not streamed or pending) and result.intensity > 0:
+        # Colours that were not sent while scoring (or not in their last state): every cell, on the final scale
+        emit({"type": "cells", "values": colours([graph.cell_list[i] for i in prep.cells], result.mismatch), "done": len(scores)})
     lap("search")
 
     cared = [i for i in range(len(DIMENSION_NAMES)) if weights[i] != 0]
@@ -305,7 +326,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     kind_of = {id(c): kind for kind, c in result.options.items()} | {id(result.shortest): "shortest"}
     candidates = [RouteCandidate(detour=round(c.length_m / prep.base_length - 1, 4), match=round(c.match, 4), kind=kind_of.get(id(c)))
                   for c in result.candidates]
-    area_mean = {DIMENSION_NAMES[i]: round(float(reference[:, i].mean()), 4) for i in cared} if reference is not None else {}
+    base = reference if reference is not None else X[~np.isnan(X).any(axis=1)]          # the scale the colours used
+    area_mean = {DIMENSION_NAMES[i]: round(float(base[:, i].mean()), 4) for i in cared} if len(base) else {}
     lap("response")
 
     # one log line per request with where the time went: prepare, parse_and_predict, search, response (ms)
@@ -336,7 +358,9 @@ def stream(request: RouteRequest, graph, prep):
     """Yield newline-delimited JSON events while the route is being planned.
 
     Events: start {cells_total}, preference {weights, must_have, intensity, used_fallback},
-    cells {values: [[h3_index, match or null], ...]} (match 0 = poor, 1 = good; sent per finished batch),
+    cells {values: [[h3_index, match or null], ...], done} (match 0 = poor, 1 = good; one per finished batch, done = cells
+    back so far; with a fixed scale the batch's own cells, with a live scale every cell scored so far, coloured again,
+    or none while too few are back),
     then result {...RouteResponse} or error {status, detail}."""
     events: queue.Queue = queue.Queue()
 

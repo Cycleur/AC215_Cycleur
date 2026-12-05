@@ -33,12 +33,16 @@ class RegionLoadError(RuntimeError):
     pass
 
 
-def _bucket():
-    project = os.getenv("GCP_PROJECT") or None
-    credentials = os.getenv("GREENPATH_STORAGE_CREDENTIALS")
+@lru_cache(maxsize=4)
+def _client(factory, project, credentials):
+    """One storage client per process (and per settings): a new client would look up its credentials and open its
+    connections again for every file. Shared by the threads that read tiles at the same time."""
     # Local storage access can use a different account; cloud deployments retain ADC.
-    client = (storage.Client.from_service_account_json(credentials, project=project) if credentials
-              else storage.Client(project=project))
+    return factory.from_service_account_json(credentials, project=project) if credentials else factory(project=project)
+
+
+def _bucket():
+    client = _client(storage.Client, os.getenv("GCP_PROJECT") or None, os.getenv("GREENPATH_STORAGE_CREDENTIALS"))
     return client.bucket(os.getenv("GREENPATH_BUCKET", "ac215-notebook"))
 
 

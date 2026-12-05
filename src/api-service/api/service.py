@@ -1,26 +1,17 @@
 """FastAPI application: health check, browser access, and API routers."""
-from contextlib import asynccontextmanager
-
 from fastapi import Depends, FastAPI
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 
-from api import network
 from api.auth import require_user
 from api.routers import advisor, geocode, gpu, memories, rag, regions, rides, route
 from api.logging import RequestLoggingMiddleware, record_fields
-from api.schemas import DEFAULT_REGION
 
-
-@asynccontextmanager
-async def lifespan(_):
-    network.preload_in_background(DEFAULT_REGION)       # the default region's road tiles, before the first ride needs them
-    yield
-
-
-app = FastAPI(title="SmartPath API", description="Scenery preference parsing + tile scoring", version="v1", lifespan=lifespan)
+# Nothing is read at start-up: the road tiles, cells and scores of a ride are read when its two points are set
+# (api/network.py), the same for every place.
+app = FastAPI(title="SmartPath API", description="Scenery preference parsing + tile scoring", version="v1")
 # Firebase protects application routes; Cloud Run additionally enforces service IAM.
 app.add_middleware(CORSMiddleware, allow_credentials=False, allow_origins=["*"],
                    allow_methods=["*"], allow_headers=["*"])

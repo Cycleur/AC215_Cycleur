@@ -248,16 +248,21 @@ def check_baseline_model(health=None, local=False, fs=None):
 
 
 def check_network_baselines(run_id, fs=None):
-    """Every road network in the bucket (networks/<network>/, written by region-builder) has this model's scores of its
-    baseline sample. Without them the API would score the sample itself on the first ride (docs/routing/network.md)."""
+    """Every road network in the bucket (networks/<network>/, written by region-builder) that has a baseline sample has
+    this model's scores of it. Without them the API would score the sample itself on the first precomputed ride
+    (docs/routing/network.md). A network without a sample (no cell scored in advance) needs none: its rides are coloured
+    against their own scored cells."""
     fs = fs or gcsfs.GCSFileSystem(token="google_default")
     networks = sorted(path.split("/")[-2] for path in fs.glob(f"{BUCKET}/networks/*/network.json"))
-    missing = [n for n in networks if not fs.exists(f"{BUCKET}/networks/{n}/baselines/{run_id}.parquet")]
+    sampled = [n for n in networks if fs.exists(f"{BUCKET}/networks/{n}/baselines/sample.parquet")]
+    missing = [n for n in sampled if not fs.exists(f"{BUCKET}/networks/{n}/baselines/{run_id}.parquet")]
     if missing:
         raise RuntimeError(f"Road network(s) {missing} have no baseline for model {run_id}: score the regions with this model "
                            "(region-builder score), then run region-builder network-sync. Deployment is not valid.")
-    if networks:
-        print(f"PASS: road networks {networks} have baselines for model {run_id}", flush=True)
+    if sampled:
+        print(f"PASS: road networks {sampled} have baselines for model {run_id}", flush=True)
+    if unsampled := sorted(set(networks) - set(sampled)):
+        print(f"PASS: road networks {unsampled} have no cells scored in advance (no baseline needed)", flush=True)
 
 
 # --test --service model: feature parity check. The service has to give the same scores as training did for 50 validation cells

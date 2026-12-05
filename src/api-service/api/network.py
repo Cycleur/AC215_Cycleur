@@ -10,7 +10,10 @@ For a ride, area() joins the tiles around the two points into one Graph, the sam
   3. every tile that touches the ellipse in which a route of the allowed length can lie (sum of the straight distances to
      the two points at most (1 + detour) x L), and one ring around them. A straight line is never longer than a road, so
      no allowed route leaves these tiles. Adding tiles can only shorten L, and so shrink the ellipse: one step is enough.
-Tiles and joined graphs are kept in memory (least recently used first out; NETWORK_MAX_TILES tiles, NETWORK_MAX_NODES nodes).
+Nothing is read ahead: the tiles of a ride are read when the ride is planned, READ_THREADS files at a time. Tiles and joined
+graphs are kept in memory (least recently used first out; NETWORK_MAX_TILES tiles, NETWORK_MAX_NODES nodes). network.json
+lists the tiles that have cells and, per model, scores (cell_tiles, score_tiles): the files of other tiles are not looked
+for. Each request's log says how many tiles it read and how long that took (graph_tiles_read, graph_read_ms, ...).
 
 Colours and matches are measured against the network's baseline: a fixed sample of 2,000 scored cells
 (baselines/sample.parquet) with each model's scores of it (baselines/<model_run_id>.parquet). For a model without that
@@ -26,6 +29,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 
@@ -37,7 +41,7 @@ from google.api_core.exceptions import GoogleAPIError, NotFound
 from google.auth.exceptions import GoogleAuthError
 
 from api import model_client, regions, road_graph, route_search
-from api.logging import log_event
+from api.logging import log_event, record_fields, request_context
 from api.road_graph import Graph, NoRouteError
 from api.schemas import DIMENSION_NAMES, Tile, TileScore
 
@@ -50,6 +54,7 @@ MAX_NODES = int(os.getenv("NETWORK_MAX_NODES", "3000000"))
 MAX_CELL_TILES = 400            # tiles of cells with imagery, and of scores, kept
 EXTRA_RINGS = 3                 # rings of tiles added when the two points are not yet joined, before giving up
 SAMPLE_M = 1000.0               # spacing of the points that find the tiles under the ellipse (a tile is about 3.5 km across)
+READ_THREADS = 16               # files read at the same time (reading waits on the network, not on the CPU)
 NODE_COLUMNS = ["node", "lon", "lat", "signal"]
 EDGE_COLUMNS = ["edge", "u", "v", "length_m", "cells", "coords", *road_graph.ATTRIBUTES]
 
@@ -72,6 +77,23 @@ def _table(network_id: str, rel: str, columns=None) -> pa.Table | None:
         return None
     file = pq.ParquetFile(BytesIO(data))
     return file.read(columns=None if columns is None else [c for c in columns if c in file.schema_arrow.names])
+
+
+def _parallel(fn, items) -> list:
+    """fn(item) for every item, READ_THREADS at a time, in the order of items."""
+    items = list(items)
+    if len(items) <= 1:
+        return [fn(item) for item in items]
+    with ThreadPoolExecutor(min(READ_THREADS, len(items)), thread_name_prefix="network-read") as pool:
+        return list(pool.map(fn, items))
+
+
+def _note_read(kind: str, count: int, started: float) -> None:
+    """Add to the request's log how many tiles of a kind (graph, cell, score) were read and how long it took."""
+    if count:
+        context = request_context.get() or {}
+        record_fields(**{f"{kind}_tiles_read": context.get(f"{kind}_tiles_read", 0) + count,
+                         f"{kind}_read_ms": round(context.get(f"{kind}_read_ms", 0) + (time.perf_counter() - started) * 1000)})
 
 
 def _names() -> list[str]:
@@ -127,6 +149,10 @@ class Network:
         self.id, self.info = network_id, json.loads(data)
         self.res = int(self.info["tile_res"])
         self.tiles = frozenset(self.info["tiles"])
+        # The tiles with cells, and per model with scores; None (look for every tile) in a network.json written before
+        self.cell_tiles = frozenset(self.info["cell_tiles"]) if "cell_tiles" in self.info else None
+        self.score_tiles = ({run: frozenset(t) for run, t in self.info["score_tiles"].items()}
+                            if "score_tiles" in self.info else None)
         self._tiles: OrderedDict = OrderedDict()        # tile -> (nodes, edges) as pyarrow Tables
         self._graphs: OrderedDict = OrderedDict()       # frozenset of tiles -> Graph
         self._imagery: OrderedDict = OrderedDict()      # tile -> set of cells with an aerial tile
@@ -138,18 +164,29 @@ class Network:
 
     # ---------- the graph ----------
 
-    def _tile(self, tile: str):
-        with self._lock:
-            if tile in self._tiles:
-                self._tiles.move_to_end(tile)
-                return self._tiles[tile]
+    def _read_tile(self, tile: str):
         nodes = _table(self.id, f"graph/{tile}/nodes.parquet", NODE_COLUMNS)
         edges = _table(self.id, f"graph/{tile}/edges.parquet", EDGE_COLUMNS)
         if nodes is None or edges is None:
             raise regions.RegionLoadError(f"Tile {tile} of network {self.id} is missing")
-        with self._lock:
-            _cache_put(self._tiles, tile, (nodes, edges), MAX_TILES)
         return nodes, edges
+
+    def _tiles_of(self, tiles) -> list:
+        """(nodes, edges) of every tile, in the order given: those not in memory are read at the same time."""
+        with self._lock:
+            kept = {}
+            for tile in tiles:
+                if tile in self._tiles:
+                    self._tiles.move_to_end(tile)
+                    kept[tile] = self._tiles[tile]
+        missing = [tile for tile in tiles if tile not in kept]
+        started = time.perf_counter()
+        read = dict(zip(missing, _parallel(self._read_tile, missing)))
+        _note_read("graph", len(missing), started)
+        with self._lock:
+            for tile, part in read.items():
+                _cache_put(self._tiles, tile, part, MAX_TILES)
+        return [kept.get(tile) or read[tile] for tile in tiles]
 
     def _restrictions(self) -> pa.Table:
         if self._rules is None:
@@ -167,7 +204,7 @@ class Network:
             if key in self._graphs:
                 self._graphs.move_to_end(key)
                 return self._graphs[key]
-        parts = [self._tile(t) for t in sorted(key)]
+        parts = self._tiles_of(sorted(key))
         nodes = pa.concat_tables([n for n, _ in parts], promote_options="permissive")
         edges = pa.concat_tables([e for _, e in parts], promote_options="permissive")
         ids, first = np.unique(nodes["node"].to_numpy(), return_index=True)      # a tile repeats the far ends of its edges
@@ -253,21 +290,6 @@ class Network:
         need = self.ellipse_tiles((graph.lon[s], graph.lat[s]), (graph.lon[t], graph.lat[t]), reach) & self.tiles
         return graph if need <= wanted else self.graph(wanted | need)
 
-    def box_tiles(self, bbox) -> set:
-        """The tiles of the network that touch a box [west, south, east, north]."""
-        w, s, e, n = bbox
-        kx, ky = road_graph.metres_per_degree((s + n) / 2)
-        lon = np.linspace(w, e, max(2, int((e - w) * kx // SAMPLE_M) + 2))
-        lat = np.linspace(s, n, max(2, int((n - s) * ky // SAMPLE_M) + 2))
-        return self._ring({self.tile_of(x, y) for x in lon for y in lat}) & self.tiles
-
-    def preload(self, bbox) -> int:
-        """Read the graph tiles of a box [west, south, east, north] ahead of the first ride there. Returns how many."""
-        tiles = sorted(self.box_tiles(bbox))[:MAX_TILES]
-        for tile in tiles:
-            self._tile(tile)
-        return len(tiles)
-
     # ---------- cells and scores ----------
 
     def _by_tile(self, cells) -> dict:
@@ -276,40 +298,45 @@ class Network:
             groups.setdefault(h3.cell_to_parent(cell, self.res), []).append(cell)
         return groups
 
+    def _cell_tables(self, kind: str, cache: OrderedDict, key, tiles, listed, read_one, convert) -> dict:
+        """{tile: convert(its table), or None without one} for these tiles: from memory, else read at the same time.
+        key(tile): the cache key. listed: the tiles that have a file (None: unknown, look for all)."""
+        with self._lock:
+            known = {tile: cache[key(tile)] for tile in tiles if key(tile) in cache}
+        missing = [tile for tile in tiles if tile not in known]
+        read = [tile for tile in missing if listed is None or tile in listed]
+        started = time.perf_counter()
+        tables = _parallel(read_one, read)
+        _note_read(kind, len(read), started)
+        fresh = {tile: None for tile in missing} | {tile: None if t is None else convert(t) for tile, t in zip(read, tables)}
+        with self._lock:
+            for tile, value in fresh.items():
+                _cache_put(cache, key(tile), value, MAX_CELL_TILES)
+        return known | fresh
+
     def imagery(self, cells) -> set:
         """Those of the cells that have an aerial tile: the only ones the Model Service can score."""
-        found = set()
-        for tile, group in self._by_tile(cells).items():
-            with self._lock:
-                have = self._imagery.get(tile)
-            if have is None:
-                table = _table(self.id, f"cells/{tile}.parquet", ["h3_index"])
-                have = set(table["h3_index"].to_pylist()) if table is not None else set()
-                with self._lock:
-                    _cache_put(self._imagery, tile, have, MAX_CELL_TILES)
-            found.update(c for c in group if c in have)
-        return found
+        groups = self._by_tile(cells)
+        have = self._cell_tables("cell", self._imagery, lambda tile: tile, list(groups), self.cell_tiles,
+                                 lambda tile: _table(self.id, f"cells/{tile}.parquet", ["h3_index"]),
+                                 lambda t: set(t["h3_index"].to_pylist()))
+        return {c for tile, group in groups.items() if have[tile] for c in group if c in have[tile]}
 
     def precomputed(self, model_run_id: str, cells) -> list[TileScore]:
         """The scores computed in advance by this model for those of the cells that have one."""
+        groups = self._by_tile(cells)
+        listed = None if self.score_tiles is None else self.score_tiles.get(model_run_id, frozenset())
+        found = self._cell_tables("score", self._scores, lambda tile: (model_run_id, tile), list(groups), listed,
+                                  lambda tile: _table(self.id, f"scores/{model_run_id}/{tile}.parquet"),
+                                  lambda t: ({h: i for i, h in enumerate(t["h3_index"].to_pylist())},
+                                             np.array([t[name].to_numpy() for name in DIMENSION_NAMES], float).T))
         out = []
-        for tile, group in self._by_tile(cells).items():
-            key = (model_run_id, tile)
-            with self._lock:
-                known = key in self._scores
-                found = self._scores.get(key)
-            if not known:
-                table = _table(self.id, f"scores/{model_run_id}/{tile}.parquet")
-                found = None if table is None else ({h: i for i, h in enumerate(table["h3_index"].to_pylist())},
-                                                    np.array([table[name].to_numpy() for name in DIMENSION_NAMES], float).T)
-                with self._lock:
-                    _cache_put(self._scores, key, found, MAX_CELL_TILES)
-            if found is None:
+        for tile, group in groups.items():
+            if found[tile] is None:
                 continue
-            row, X = found
+            row, X = found[tile]
             out += [TileScore(h3_index=c, scores=dict(zip(DIMENSION_NAMES, X[row[c]].tolist()))) for c in group if c in row]
         return out
-
 
     def baseline(self, model_run_id: str) -> np.ndarray | None:
         """The yardstick for colours and matches: (cells, 15) scores of the baseline sample by this model, in
@@ -337,27 +364,6 @@ class Network:
             X = X[~np.isnan(X).any(axis=1)]
             self._baselines[model_run_id] = X
             return X
-
-
-def preload_in_background(region_id: str) -> threading.Thread:
-    """Read the tiles of a region's box in the background, so the first ride there does not wait for them (the API calls it
-    at start-up for the default region). Does nothing for a region without a network."""
-    def work():
-        try:
-            net = of_region(region_id)
-            bbox = regions.info(region_id).get("bbox") if net is not None else None
-            if bbox:
-                started = time.perf_counter()
-                count = net.preload(bbox)
-                log_event("network_preloaded", f"Read {count} tiles of {net.id} for {region_id}", network=net.id, region=region_id,
-                          tiles=count, latency_ms=round((time.perf_counter() - started) * 1000))
-        except Exception as exc:                          # the first ride reads them instead
-            log_event("network_preload_failed", f"Could not read the tiles for {region_id}: {exc}", severity="WARNING",
-                      region=region_id, error_type=type(exc).__name__)
-
-    thread = threading.Thread(target=work, name="network-preload", daemon=True)
-    thread.start()
-    return thread
 
 
 def _metres(a, b) -> float:

@@ -2,7 +2,9 @@
 # it). Tiles are H3 cells of resolution 6 (about 36 km2). Everything is written under one folder, local or gs://:
 #
 #   network.json                          name, tile resolution, the tiles with their counts, the regions it serves, source,
-#                                         ref_lat (the latitude every part of the network converts degrees to metres at)
+#                                         ref_lat (the latitude every part of the network converts degrees to metres at),
+#                                         cell_tiles (the tiles with cells) and score_tiles (per model, the tiles with
+#                                         scores): the API does not look for the files of the other tiles
 #   graph/<tile>/nodes.parquet            node (network-wide number), lon, lat, signal
 #   graph/<tile>/edges.parquet            edge (network-wide number), u, v (node numbers), length_m, highway, cells, coords,
 #                                         way_id, maxspeed_mph, lit, surface, bike, oneway: the columns of build_graph.py
@@ -133,26 +135,26 @@ def write_graph(out, network: str, nodes: pd.DataFrame, edges: pd.DataFrame, res
     return info
 
 
-def write_cells(out, cells: pd.DataFrame, res=TILE_RES) -> int:
+def write_cells(out, cells: pd.DataFrame, res=TILE_RES) -> dict:
     """cells: h3_index and tile_ok (region-builder's cells.parquet). Writes the cells with an aerial tile, per tile, in place
-    of the ones written before."""
+    of the ones written before. Returns {tile: cells}."""
     ok = cells.loc[cells["tile_ok"].astype(bool), ["h3_index"]].drop_duplicates("h3_index").reset_index(drop=True)
     groups = pd.DataFrame({"tile": cell_tiles(ok["h3_index"], res)}).groupby("tile").indices
     for tile, rows in groups.items():
         _write_parquet(ok.iloc[np.sort(rows)].reset_index(drop=True), _path(out, "cells", f"{tile}.parquet"))
     _remove_others(_path(out, "cells"), {f"{tile}.parquet" for tile in groups})
-    return len(ok)
+    return {tile: len(rows) for tile, rows in sorted(groups.items())}
 
 
-def write_scores(out, model_run_id: str, scores: pd.DataFrame, res=TILE_RES) -> int:
+def write_scores(out, model_run_id: str, scores: pd.DataFrame, res=TILE_RES) -> dict:
     """scores: h3_index + the scores (region-builder's scores/<model_run_id>.parquet). Writes them per tile, in place of the
-    ones written before for this model."""
+    ones written before for this model. Returns {tile: cells}."""
     scores = scores.drop_duplicates("h3_index").reset_index(drop=True)
     groups = pd.DataFrame({"tile": cell_tiles(scores["h3_index"], res)}).groupby("tile").indices
     for tile, rows in groups.items():
         _write_parquet(scores.iloc[np.sort(rows)].reset_index(drop=True), _path(out, "scores", model_run_id, f"{tile}.parquet"))
     _remove_others(_path(out, "scores", model_run_id), {f"{tile}.parquet" for tile in groups})
-    return len(scores)
+    return {tile: len(rows) for tile, rows in sorted(groups.items())}
 
 
 def write_baselines(out, scores: dict, n=SAMPLE_SIZE, seed=0, resample=False) -> dict:
@@ -192,12 +194,14 @@ def sync(out, region_dirs, resample=False) -> dict:
         for f in sorted(fs.glob(p + "/*.parquet")):
             with fs.open(f, "rb") as data:
                 scores.setdefault(Path(f).stem, []).append(pd.read_parquet(data))
-    n = write_cells(out, pd.concat(cells, ignore_index=True), info["tile_res"])
+    cells_by_tile = write_cells(out, pd.concat(cells, ignore_index=True), info["tile_res"])
     scores = {run: pd.concat(parts, ignore_index=True) for run, parts in scores.items()}
-    counts = {run: write_scores(out, run, table, info["tile_res"]) for run, table in sorted(scores.items())}
-    _remove_others(_path(out, "scores"), set(counts))
+    scores_by_tile = {run: write_scores(out, run, table, info["tile_res"]) for run, table in sorted(scores.items())}
+    _remove_others(_path(out, "scores"), set(scores_by_tile))
     baselines = write_baselines(out, scores, resample=resample)
-    info.update(regions=sorted(set(names)), cells=n, scores=counts, baselines=baselines,
+    info.update(regions=sorted(set(names)), cells=sum(cells_by_tile.values()),
+                scores={run: sum(tiles.values()) for run, tiles in scores_by_tile.items()}, baselines=baselines,
+                cell_tiles=sorted(cells_by_tile), score_tiles={run: sorted(tiles) for run, tiles in scores_by_tile.items()},
                 synced_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     _write_json(info, _path(out, "network.json"))
     return info

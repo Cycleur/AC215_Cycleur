@@ -208,15 +208,19 @@ def test_api_version_mismatch_prevents_deployment(monkeypatch):
     client.create_service.assert_not_called()
 
 
-def test_every_road_network_needs_a_baseline_for_the_model(monkeypatch):
+def test_every_road_network_with_a_sample_needs_a_baseline_for_the_model(monkeypatch, capsys):
     fs = Mock()
     fs.glob.return_value = [f"{cli.BUCKET}/networks/us_ma/network.json", f"{cli.BUCKET}/networks/us_ri/network.json"]
-    fs.exists.side_effect = lambda path: "us_ma" in path
+    fs.exists.side_effect = lambda path: "us_ma" in path or path.endswith("sample.parquet")
     with pytest.raises(RuntimeError, match=r"\['us_ri'\] have no baseline for model run-1"):
         cli.check_network_baselines("run-1", fs)
     fs.exists.side_effect = lambda path: True
     cli.check_network_baselines("run-1", fs)
     fs.exists.assert_any_call(f"{cli.BUCKET}/networks/us_ri/baselines/run-1.parquet")
+    fs.exists.side_effect = lambda path: "us_ma" in path                # us_ri: no cell scored in advance, so no sample
+    capsys.readouterr()
+    cli.check_network_baselines("run-1", fs)
+    assert "['us_ri'] have no cells scored in advance" in capsys.readouterr().out
     fs.glob.return_value = []                                          # no networks yet: nothing to check
     cli.check_network_baselines("run-1", fs)
 

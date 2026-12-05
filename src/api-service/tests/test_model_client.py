@@ -32,8 +32,9 @@ def test_balanced_batches(size, count):
     # At most 30 batches, at least 10 cells each: 300+ cells always get 30 batches, a tiny area is not cut into 1-cell batches.
     tiles = [Tile(h3_index=str(i)) for i in range(size)]
     parts = model_client.split_batches(tiles)
-    assert [tile for part in parts for tile in part] == tiles
+    assert sorted((int(t.h3_index) for part in parts for t in part)) == list(range(size))     # every tile exactly once
     assert len(parts) == count
+    assert all(part == tiles[i::count] for i, part in enumerate(parts))     # each batch spreads over all the tiles
     if parts:
         lengths = [len(part) for part in parts]
         assert max(lengths) <= 2000 and max(lengths) - min(lengths) <= 1

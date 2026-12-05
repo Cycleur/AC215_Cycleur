@@ -607,9 +607,12 @@ export default function Home() {
                     setExpand(e);
                     setProgress(p => ({ ...p, total: p.total + e.cells_added }));
                 } else if (e.type === 'cells') {
-                    collected.current = { ...collected.current, ...Object.fromEntries(e.values) };
-                    setValues(collected.current);
-                    setProgress(p => ({ ...p, done: p.done + e.values.length }));
+                    // Live colours: each event colours every cell scored so far again, or none while too few are back
+                    if (e.values.length) {
+                        collected.current = { ...collected.current, ...Object.fromEntries(e.values) };
+                        setValues(collected.current);
+                    }
+                    setProgress(p => ({ ...p, done: e.done ?? p.done + e.values.length }));
                 } else if (e.type === 'result') {
                     const recommended = e.routes.find(r => r.kind === e.recommended) || e.routes[0];
                     setVersionId(uid());

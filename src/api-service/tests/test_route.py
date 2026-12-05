@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from api import model_client, preference_parser, regions, road_graph, route_search
+from api import model_client, preference_parser, regions, road_graph, route_search, routing
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore
 from api.service import app
 from tests.test_route_search import FAN_CELLS, FAN_D, FAN_S, fan_canopy, fan_graph
@@ -238,6 +238,7 @@ def test_stream_colours_cells_batch_by_batch_then_sends_the_result(toy, monkeypa
     assert events[types.index("preference")]["intensity"] == 1.0
     batches = [e["values"] for e in events if e["type"] == "cells"]
     assert len(batches) == 4 and all(len(b) == 2 for b in batches)
+    assert [e["done"] for e in events if e["type"] == "cells"] == [2, 4, 6, 8]
     match = {cell: value for batch in batches for cell, value in batch}
     assert len(match) == 8                                                       # every cell is coloured exactly once
     by_path = [match[FAN_CELLS[2 * k]] for k in range(4)]
@@ -246,11 +247,61 @@ def test_stream_colours_cells_batch_by_batch_then_sends_the_result(toy, monkeypa
     assert [r["kind"] for r in events[-1]["routes"]] == KINDS
 
 
-def test_stream_without_an_area_baseline_sends_all_colours_once_at_the_end(toy, monkeypatch):
+def test_stream_without_an_area_baseline_colours_every_scored_cell_again_as_batches_come_back(toy, monkeypatch):
     allow(monkeypatch, 0.75)
+    monkeypatch.setattr(routing, "LIVE_MIN_CELLS", 2)
+    monkeypatch.setattr(routing, "LIVE_RECOLOUR_S", 0)
     events = stream_events(BODY)
-    batches = [e["values"] for e in events if e["type"] == "cells"]
-    assert len(batches) == 1 and len(batches[0]) == 8 and events[-1]["type"] == "result" and events[-1]["area_mean"] == {}
+    cells = [e for e in events if e["type"] == "cells"]
+    assert [e["done"] for e in cells] == [2, 4, 6, 8]
+    assert [len(e["values"]) for e in cells] == [2, 4, 6, 8]                   # every cell scored so far, coloured again
+    first, last = dict(cells[0]["values"]), dict(cells[-1]["values"])
+    assert any(first[c] != last[c] for c in first)                             # the scale moved as more cells came back
+    by_canopy = [last[c] for c in sorted(last, key=fan_canopy)]
+    assert by_canopy == sorted(by_canopy) and by_canopy[0] == 0.0 and by_canopy[-1] == 1.0   # the ride's cells span the scale
+    assert events[-1]["type"] == "result" and events[-1]["area_mean"] == {"tree_canopy": 0.575}
+
+
+def test_live_colours_wait_for_enough_cells_and_a_full_recolour_is_sent_at_most_once_a_second(toy, monkeypatch):
+    allow(monkeypatch, 0.75)
+    monkeypatch.setattr(routing, "LIVE_RECOLOUR_S", 3600)
+    live = {**BODY, "score_source": "live"}
+    sizes = lambda events: [len(e["values"]) for e in events if e["type"] == "cells"]
+    assert sizes(stream_events(live)) == [0, 0, 0, 8]             # fewer than LIVE_MIN_CELLS in all: colours once all are back
+    monkeypatch.setattr(routing, "LIVE_MIN_CELLS", 4)
+    assert sizes(stream_events(live)) == [0, 4, 0, 8]             # the third batch is within the second: only its progress
+
+
+def test_live_colours_count_only_cells_with_a_score_toward_the_first_colours(toy, monkeypatch):
+    allow(monkeypatch, 0.75)
+    monkeypatch.setattr(routing, "LIVE_MIN_CELLS", 4)
+    monkeypatch.setattr(routing, "LIVE_RECOLOUR_S", 0)
+    real = model_client.predict
+
+    def without_imagery_first(tiles, on_batch=None):      # the first two cells come back without a score
+        def report(rows):
+            on_batch([TileScore(h3_index=r.h3_index, scores=None, status="not_downloaded") if r.h3_index in first else r for r in rows])
+        first = {t.h3_index for t in tiles[:2]}
+        return real(tiles, report)
+
+    monkeypatch.setattr(model_client, "predict", without_imagery_first)
+    events = stream_events({**BODY, "score_source": "live"})
+    assert [len(e["values"]) for e in events if e["type"] == "cells"] == [0, 0, 6, 8]    # 2 then 4 cells with a score
+
+
+def test_live_scores_are_measured_against_the_cells_of_the_ride_not_the_area_sample(toy, monkeypatch):
+    allow(monkeypatch, 0.75)
+    reference = np.full((20, len(DIMENSION_NAMES)), 0.5)
+    reference[:, DIMENSION_NAMES.index("tree_canopy")] = np.linspace(0.0, 1.0, 20)
+    monkeypatch.setattr(regions, "baseline", lambda region_id: reference)
+    monkeypatch.setattr(routing, "LIVE_MIN_CELLS", 2)
+    monkeypatch.setattr(routing, "LIVE_RECOLOUR_S", 0)
+    events = stream_events({**BODY, "score_source": "live"})
+    cells = [e for e in events if e["type"] == "cells"]
+    assert [len(e["values"]) for e in cells] == [2, 4, 6, 8]                   # recoloured, not one batch at a time
+    values = dict(cells[-1]["values"])
+    assert {values[c] for c in values if fan_canopy(c) == 0.6} == {0.667}      # 0.6 of the ride's 0..0.9 (the sample's 0.1..0.9: 0.625)
+    assert events[-1]["area_mean"] == {"tree_canopy": 0.575}
 
 
 def test_stream_reports_a_model_failure_as_an_event_and_input_errors_as_http_errors(toy, monkeypatch, capsys):
