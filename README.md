@@ -332,7 +332,7 @@ GitHub Actions checks every push and pull request:
 
 | Component | Tests | Line coverage |
 |---|---|---|
-| api-service | 421 | 96% |
+| api-service | 423 | 96% |
 | rag-service | 55 | 87% |
 | model-service | 14 | 99% |
 | frontend | 48 (plus ESLint and `next build`) | not measured |

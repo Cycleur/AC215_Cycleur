@@ -19,7 +19,7 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from api import model_client, network, preference_parser, regions, road_graph, route_search, score_cache
-from api.schemas import DEFAULT_REGION, DIMENSION_NAMES, DimensionWeight, TileScore
+from api.schemas import DIMENSION_NAMES, DimensionWeight, TileScore
 from api.logging import record_fields
 
 RouteKind = Literal["shortest", "efficient", "balanced", "preferred"]
@@ -33,7 +33,7 @@ class Coordinate(BaseModel):
 class RoutePlanRequest(BaseModel):
     origin: Coordinate
     destination: Coordinate
-    region_id: str = DEFAULT_REGION
+    region_id: str = Field(max_length=100)   # the region the two points are in: no region is the default
     # precomputed: the region's scores computed in advance (instant); live: the Model Service scores the cells now
     score_source: Literal["precomputed", "live"] = "precomputed"
     # How much longer than the shortest route the options may be: a share of it and metres, the smaller one wins
@@ -106,6 +106,8 @@ class RouteResponse(BaseModel):
     candidates: list[RouteCandidate]   # every distinct route found, to show the length / match trade-off
     max_detour: float                  # the largest extra length allowed, as a fraction of the shortest route
     improved: bool                     # at least one option fits the preference better than the shortest route
+    # Fewer than MIN_SCORED_SHARE of the cells have a score (a place not scored yet): only the shortest route, by distance
+    too_few_scores: bool = False
     area_mean: dict[str, float]        # mean score of each dimension the user cares about on the colours' scale (sample or ride)
     cells_scored: int
     cells_without_score: int
@@ -213,6 +215,9 @@ def baseline(region_id: str) -> np.ndarray | None:
 # LIVE_RECOLOUR_S seconds; the last one, with every cell back, always goes out.
 LIVE_MIN_CELLS = 300
 LIVE_RECOLOUR_S = 1.0
+# Below this share of cells with a score, the preference cannot tell routes apart (a cell without a score counts as neutral):
+# the search is skipped and the shortest route is given. Every routed regression case has at least 63 % (Worcester).
+MIN_SCORED_SHARE = 0.2
 
 
 def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
@@ -303,7 +308,12 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         return np.array([scores[c] for c in ids]).reshape(-1, len(DIMENSION_NAMES)) if scored else np.full((len(ids), len(DIMENSION_NAMES)), np.nan)
 
     X = matrix_for(prep)
-    result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True)
+    scored_share = float((~np.isnan(X).any(axis=1)).mean()) if scored and len(X) else 0.0
+    too_few_scores = scored and scored_share < MIN_SCORED_SHARE
+    if too_few_scores:          # nothing to tell routes apart: the shortest route, measured, and no search
+        result = route_search.shortest_only(graph, prep, X, weights, must_have, reference)
+    else:
+        result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True)
     if scored and (not streamed or pending) and result.intensity > 0:
         # Colours that were not sent while scoring (or not in their last state): every cell, on the final scale
         emit({"type": "cells", "values": colours([graph.cell_list[i] for i in prep.cells], result.mismatch), "done": len(scores)})
@@ -332,13 +342,13 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
 
     # one log line per request with where the time went: prepare, parse_and_predict, search, response (ms)
     record_fields(cell_count=len(scores), route_count=len(routes), used_fallback=parsed.used_fallback if parsed else False,
-                  timings_ms=timings)
+                  scored_share=round(scored_share, 3), too_few_scores=too_few_scores, timings_ms=timings)
     return RouteResponse(
         region_id=request.region_id, geometry=chosen.geometry, distance_m=chosen.distance_m, routes=routes,
         recommended=result.recommended, weights=[w for w in (preference.weights if preference else []) if w.weight != 0],
         must_have=list(preference.must_have) if preference else [], intensity=round(result.intensity, 3),
         used_fallback=parsed.used_fallback if parsed else False, candidates=candidates, max_detour=prep.max_detour,
-        improved=result.improved, area_mean=area_mean,
+        improved=result.improved, too_few_scores=too_few_scores, area_mean=area_mean,
         cells_scored=len(prep.cells) if scored else 0,
         cells_without_score=int(np.isnan(X).any(axis=1).sum()) if scored else 0, timings_ms=timings)
 

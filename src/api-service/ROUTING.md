@@ -109,7 +109,7 @@ FastAPI also publishes the schemas at `/docs` (OpenAPI).
 |---|---|
 | `origin`, `destination` | Latitude −90…90, longitude −180…180 |
 | `text` | Up to 2,000 characters. Optional for `/route` and `/route/stream`: without text only the shortest route is returned, and neither Gemini nor the Model Service is called. Not used by `/route/plan` |
-| `region_id` | A region of `GET /regions` (default `DEFAULT_REGION`, `city_ma_greater_boston`). Selects the road graph, the precomputed scores and the baseline |
+| `region_id` | A region of `GET /regions`, required: no region is the default. Selects the road graph, the precomputed scores and the baseline |
 | `score_source` | `precomputed` (default) or `live`, see [7.2](#72-precomputed-and-live-scores) |
 | `max_detour`, `max_extra_m` | How much longer than the shortest route the options may be: a share of it (0–1, default 0.5) and metres (up to 10,000, default 2,000); the smaller one wins. The app's settings offer +50/75/100 % and +2/5/10 km. A wider limit searches and scores more cells. Send the same values to `/route/plan`, `/route/prescore` and `/route/stream`, since they decide the cells |
 
@@ -129,6 +129,7 @@ FastAPI also publishes the schemas at `/docs` (OpenAPI).
 | `improved` | `true` when at least one option fits the ride better than the shortest route |
 | `area_mean` | Area-wide mean score of each dimension the rider cares about, for comparison |
 | `cells_scored`, `cells_without_score` | Cells examined, and how many of them have no prediction (no usable imagery) |
+| `too_few_scores` | `true` when fewer than 20 % of the cells have a score (`routing.MIN_SCORED_SHARE`, a place not scored yet): the preference cannot tell routes apart, so there is no search and only the shortest route is returned, its match measured as usual |
 | `timings_ms` | Time spent in `prepare`, `parse_and_predict`, `search`, `response` |
 
 Each entry of `routes`:

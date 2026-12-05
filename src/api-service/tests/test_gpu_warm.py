@@ -10,7 +10,8 @@ from tests.test_route_search import FAN_D, FAN_S, fan_graph
 
 client = TestClient(app)
 PASSWORD = {"password": "test-pass"}
-POINTS = {"origin": {"lon": FAN_S[0], "lat": FAN_S[1]}, "destination": {"lon": FAN_D[0], "lat": FAN_D[1]}}
+POINTS = {"origin": {"lon": FAN_S[0], "lat": FAN_S[1]}, "destination": {"lon": FAN_D[0], "lat": FAN_D[1]},
+          "region_id": "city_ma_boston_big"}
 
 
 @pytest.fixture

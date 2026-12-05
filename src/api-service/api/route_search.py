@@ -270,6 +270,24 @@ def _name(options: list[Candidate]) -> dict[str, Candidate]:
     return {name: named[name] for name in OPTION_NAMES if name in named}
 
 
+def _measure(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, must_have, reference):
+    """(intensity, mismatch of prep.cells, mismatch of every edge, the shortest route as a Candidate)."""
+    direction, intensity = split_preference(weights)
+    cell_mis = np.full(len(graph.cell_list), np.nan)
+    mismatch = cell_mismatch(X, direction, list(must_have), reference) if intensity > 0 else np.full(len(X), 0.0)
+    cell_mis[prep.cells] = mismatch
+    edge_mis = edge_mismatch(graph, cell_mis)
+    return intensity, mismatch, edge_mis, _candidate(graph, (prep.base_nodes, prep.base_edges), edge_mis)
+
+
+def shortest_only(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, must_have: list[int] = (),
+                  reference: np.ndarray | None = None) -> SearchResult:
+    """The shortest route alone, its match measured as in search(), without searching: for a place where too few cells
+    have a score to tell routes apart."""
+    intensity, mismatch, _, shortest = _measure(graph, prep, X, weights, must_have, reference)
+    return SearchResult(shortest, {}, "shortest", intensity, mismatch, [shortest])
+
+
 def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, must_have: list[int] = (),
            reference: np.ndarray | None = None, add_alternatives: bool = False) -> SearchResult:
     """X: raw predicted scores for prep.cells (NaN rows = no prediction); weights: one per dimension, in -1..1.
@@ -277,12 +295,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
     reference: raw scores of the area baseline used to standardize cells (default: the scored cells of X).
     add_alternatives: when fewer than WANTED_OPTIONS different routes fit the preference, add routes that merely differ
     (see _alternatives)."""
-    direction, intensity = split_preference(weights)
-    cell_mis = np.full(len(graph.cell_list), np.nan)
-    mismatch = cell_mismatch(X, direction, list(must_have), reference) if intensity > 0 else np.full(len(X), 0.0)
-    cell_mis[prep.cells] = mismatch
-    edge_mis = edge_mismatch(graph, cell_mis)
-    shortest = _candidate(graph, (prep.base_nodes, prep.base_edges), edge_mis)
+    intensity, mismatch, edge_mis, shortest = _measure(graph, prep, X, weights, must_have, reference)
     if intensity == 0:
         return SearchResult(shortest, {}, "shortest", 0.0, mismatch, [shortest])
 

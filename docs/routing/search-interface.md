@@ -56,6 +56,9 @@ The data layer may change how the graph is stored, loaded and cut, and how the e
 
 A `Candidate` is `nodes`, `edges`, `length_m`, `match` (1 − the length-weighted mean mismatch of its roads) and `sensitivity` (free for the algorithm to use).
 
+Where fewer than 20 % of the cells have a score (`routing.MIN_SCORED_SHARE`: a place not scored yet), the API does not call
+`search` but `route_search.shortest_only` with the same inputs: the shortest route alone, measured the same way.
+
 ## What the search algorithm may change
 
 Everything about **how** the routes are found:
