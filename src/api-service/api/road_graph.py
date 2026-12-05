@@ -16,7 +16,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import dijkstra
+from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
 
 
@@ -294,10 +294,16 @@ class Network:
     about as long as Dijkstra itself.
 
     Gives the same routes as shortest_path(graph, cost, s, t, edge_ids): of parallel edges (between the same two nodes) a
-    path uses the cheapest, the first one in edge_ids order on a tie. Nodes are renumbered, in the same order, to those the
-    edges touch, so Dijkstra runs over the search area only, not over every node of the graph."""
+    path uses the cheapest, the first one in edge_ids order on a tie.
 
-    def __init__(self, graph: Graph, edge_ids):
+    Dijkstra runs on a smaller graph. Most nodes join exactly two roads (a bend, or where a street changes name); a route
+    that enters such a node leaves it by the other road. So every chain of them becomes one edge between the nodes at its
+    ends, costing the sum of its roads, and only those end nodes (and the kept ones, the start and the end of the ride)
+    are left to Dijkstra. A route over a chain is the same route, road for road, as over the full graph."""
+
+    def __init__(self, graph: Graph, edge_ids, keep=()):
+        """keep: graph nodes that must stay (the start and the end of the routes asked for). path() with another start
+        or end inside a chain builds a Network that keeps it."""
         self.graph = graph
         self.ids = np.asarray(edge_ids, dtype=np.int64)
         u, v = graph.u[self.ids], graph.v[self.ids]
@@ -309,18 +315,82 @@ class Network:
         key = key[self.order]
         self.starts = np.flatnonzero(np.r_[len(key) > 0, key[1:] != key[:-1]])     # no edges: no groups
         self.ends = np.r_[self.starts[1:], len(key)]
-        self.pair = key[self.starts]                                     # node pair of each group, ascending
-        # The CSR layout of the matrix, once: entry i of its data belongs to group perm[i].
-        layout = csr_matrix((np.arange(1, len(self.starts) + 1, dtype=float), (self.pair // n, self.pair % n)), shape=(n, n))
+        pair = key[self.starts]
+        self.ga, self.gb = pair // max(n, 1), pair % max(n, 1)          # the two local nodes of each group, ga <= gb
+        self._contract([self._local(x) for x in keep])
+
+    def _contract(self, keep) -> None:
+        """Merge the chains of nodes with two roads into one edge each (see the class), and lay out the matrix of the
+        nodes that are left."""
+        n, ga, gb = self.k, self.ga, self.gb
+        if n == 0:                                                       # no edges: path() finds nothing
+            self.inner = np.zeros(0, dtype=bool)
+            return
+        loop = ga == gb                                                  # a road from a node back to it: never on a route
+        degree = np.bincount(ga[~loop], minlength=n) + np.bincount(gb[~loop], minlength=n)
+        inner = degree == 2                                              # nodes inside a chain
+        inner[[x for x in keep if x is not None]] = False
+        a_in, b_in = inner[ga], inner[gb]
+        direct = ~loop & ~a_in & ~b_in                                   # a road between two nodes that stay
+        link = ~loop & a_in & b_in                                       # a road inside a chain
+        edge = ~loop & (a_in ^ b_in)                                     # the first or last road of a chain
+        # The chains: connected parts of the inner nodes. Each is a path with exactly two end roads, or a closed loop
+        # without any (dropped: no route uses it).
+        links = csr_matrix((np.ones(int(link.sum())), (ga[link], gb[link])), shape=(n, n))
+        _, chain = connected_components(links, directed=False)
+        end_groups = np.flatnonzero(edge)
+        end_chain = chain[np.where(a_in[end_groups], ga[end_groups], gb[end_groups])]
+        end_outer = np.where(a_in[end_groups], gb[end_groups], ga[end_groups])   # the node that stays
+        by_chain = np.argsort(end_chain, kind="stable")
+        first, second = by_chain[0::2], by_chain[1::2]                   # every chain has two end roads
+        x, y = end_outer[first], end_outer[second]
+        open_ = x != y                                                   # a chain from a node back to it: dropped
+        n_direct = int(direct.sum())
+        chain_id = np.full(int(chain.max()) + 1 if n else 0, -1)
+        chain_id[end_chain[first][open_]] = n_direct + np.arange(int(open_.sum()))
+        # super[g]: the merged edge group g belongs to (-1: none)
+        self.super = np.full(len(ga), -1)
+        self.super[direct] = np.arange(n_direct)
+        self.super[link] = chain_id[chain[ga[link]]]
+        self.super[end_groups] = chain_id[end_chain]
+        sx = np.r_[ga[direct], x[open_]]
+        sy = np.r_[gb[direct], y[open_]]
+        self.chain_ends = np.c_[x[open_], y[open_]]                      # per merged chain: its two end nodes (local)
+        self.chain_roads = np.c_[end_groups[first][open_], end_groups[second][open_]]   # and its end roads there
+        self.n_direct = n_direct
+        self.direct_group = np.flatnonzero(direct)
+        self.inner = inner
+        # Merged edges between the same two nodes form one group again; a path uses the cheapest, the first on a tie.
+        self.kept = np.unique(np.r_[sx, sy]).astype(np.int64)            # local nodes left for Dijkstra, in their order
+        m = self.m = len(self.kept)
+        a2, b2 = np.searchsorted(self.kept, np.minimum(sx, sy)), np.searchsorted(self.kept, np.maximum(sx, sy))
+        key2 = a2.astype(np.int64) * m + b2
+        self.order2 = np.argsort(key2, kind="stable")
+        key2 = key2[self.order2]
+        self.starts2 = np.flatnonzero(np.r_[len(key2) > 0, key2[1:] != key2[:-1]])
+        self.ends2 = np.r_[self.starts2[1:], len(key2)]
+        self.pair2 = key2[self.starts2]
+        layout = csr_matrix((np.arange(1, len(self.starts2) + 1, dtype=float), (self.pair2 // max(m, 1), self.pair2 % max(m, 1))),
+                            shape=(m, m))
         self.perm = (layout.data - 1).astype(np.int64)
         self.indices, self.indptr = layout.indices, layout.indptr
+        self.n_super = len(sx)
+        # The two roads of every inner node, to walk along a chain when a route uses it
+        g_all = np.flatnonzero(~loop)
+        ends_ = np.r_[ga[g_all], gb[g_all]]
+        roads = np.r_[g_all, g_all]
+        at_inner = inner[ends_]
+        order = np.argsort(ends_[at_inner], kind="stable")
+        self.roads_of = np.full((n, 2), -1, dtype=np.int64)
+        self.roads_of[np.unique(ends_[at_inner])] = roads[at_inner][order].reshape(-1, 2)
 
     def _local(self, node: int) -> int | None:
         i = int(np.searchsorted(self.nodes, node))
         return i if i < self.k and self.nodes[i] == node else None
 
     def path(self, cost: np.ndarray, s: int, t: int, bound: float = np.inf):
-        """Cheapest route from s to t with the given cost per graph edge. Returns (nodes, edge numbers) or None.
+        """Cheapest route from s to t (kept nodes of this Network: the start and the end of the ride) with the given cost
+        per graph edge. Returns (nodes, edge numbers) or None.
 
         bound: an upper bound on the cost of that route (route_cost of any route from s to t over these edges). Dijkstra
         then stops at it: a node farther than the cheapest route cannot be on it, and the nodes nearer than the bound are
@@ -330,24 +400,55 @@ class Network:
         start, end = self._local(s), self._local(t)
         if start is None or end is None:                         # no usable edge touches s or t
             return None
+        if self.inner[start] or self.inner[end]:                 # inside a chain: build one that keeps them
+            return Network(self.graph, self.ids, keep=(s, t)).path(cost, s, t, bound)
+        start2, end2 = np.searchsorted(self.kept, start), np.searchsorted(self.kept, end)
+        if start2 >= self.m or self.kept[start2] != start or end2 >= self.m or self.kept[end2] != end:
+            return None                                                  # no road leaves s or t
         c = cost[self.ids][self.order]
-        cheapest = np.minimum.reduceat(c, self.starts)
-        matrix = csr_matrix((np.maximum(cheapest[self.perm], 1e-6), self.indices, self.indptr), shape=(self.k, self.k))
-        dist, pred = dijkstra(matrix, directed=False, indices=start, return_predecessors=True, limit=bound)
-        if not np.isfinite(dist[end]):
-            # Not reached within the bound: no route at all, or a bound that was too low (a route with edges outside
-            # this Network). Only the second case finds one without it.
+        group_cost = np.maximum(np.minimum.reduceat(c, self.starts), 1e-6) if len(c) else np.empty(0)
+        on = self.super >= 0
+        merged = np.bincount(self.super[on], weights=group_cost[on], minlength=self.n_super)
+        merged_sorted = merged[self.order2]
+        cheapest = np.minimum.reduceat(merged_sorted, self.starts2) if len(merged_sorted) else merged_sorted
+        matrix = csr_matrix((cheapest[self.perm], self.indices, self.indptr), shape=(self.m, self.m))
+        dist, pred = dijkstra(matrix, directed=False, indices=start2, return_predecessors=True, limit=bound)
+        if not np.isfinite(dist[end2]):
             return self.path(cost, s, t) if np.isfinite(bound) else None
-        path = [end]
-        while path[-1] != start:
-            path.append(int(pred[path[-1]]))
-        path.reverse()
-        p, q = np.array(path[:-1], dtype=np.int64), np.array(path[1:], dtype=np.int64)
+        hops = [end2]
+        while hops[-1] != start2:
+            hops.append(int(pred[hops[-1]]))
+        hops.reverse()
+        return self._expand(hops, c, merged_sorted)
+
+    def _expand(self, hops, c, merged_sorted):
+        """The route over the full graph, from the kept nodes Dijkstra went through."""
+        nodes, groups = [int(self.kept[hops[0]])], []
+        p, q = np.array(hops[:-1], dtype=np.int64), np.array(hops[1:], dtype=np.int64)
+        for a, b, h in zip(p, q, np.searchsorted(self.pair2, np.minimum(p, q) * self.m + np.maximum(p, q))):
+            lo = self.starts2[h]                                         # the cheapest merged edge, the first on a tie
+            sup = int(self.order2[lo + int(np.argmin(merged_sorted[lo:self.ends2[h]]))])
+            here, there = int(self.kept[a]), int(self.kept[b])
+            if sup < self.n_direct:
+                groups.append(int(self.direct_group[sup]))
+                nodes.append(there)
+                continue
+            j = sup - self.n_direct                                     # a merged chain: walk along it from `here`
+            g = int(self.chain_roads[j, 0] if self.chain_ends[j, 0] == here else self.chain_roads[j, 1])
+            node = here
+            while True:
+                groups.append(g)
+                node = int(self.gb[g] if self.ga[g] == node else self.ga[g])
+                nodes.append(node)
+                if not self.inner[node]:
+                    break
+                r0, r1 = self.roads_of[node]
+                g = int(r1 if r0 == g else r0)
         edges = []
-        for g in np.searchsorted(self.pair, np.minimum(p, q) * self.k + np.maximum(p, q)):
-            lo = self.starts[g]                                  # the first edge of the group at the group's lowest cost
+        for g in groups:                                                 # the cheapest edge of each pair, the first on a tie
+            lo = self.starts[g]
             edges.append(int(self.ids[self.order[lo + int(np.argmin(c[lo:self.ends[g]]))]]))
-        return [int(x) for x in self.nodes[path]], edges
+        return [int(x) for x in self.nodes[nodes]], edges
 
 
 def route_cost(cost: np.ndarray, edges) -> float:

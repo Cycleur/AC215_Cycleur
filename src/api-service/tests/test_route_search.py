@@ -87,6 +87,55 @@ def test_network_is_reused_with_other_costs():
     assert road_graph.Network(g, []).path(g.length, 0, 4) is None
 
 
+def _random_graph(rng, size=6, split=3, parallel=8, loops=3):
+    """A grid whose roads are cut into chains of up to `split` pieces, with parallel roads and loops."""
+    u, v, xy = [], [], {}
+    node = lambda i, j: i * size + j
+    for i in range(size):
+        for j in range(size):
+            xy[node(i, j)] = (i, j)
+    nxt = size * size
+    for i in range(size):
+        for j in range(size):
+            for di, dj in ((0, 1), (1, 0)):
+                if i + di >= size or j + dj >= size or rng.random() < 0.15:
+                    continue
+                a, pieces = node(i, j), int(rng.integers(1, split + 1))
+                for k in range(1, pieces):                       # nodes with two roads
+                    xy[nxt] = (i + di * k / pieces, j + dj * k / pieces)
+                    u.append(a), v.append(nxt)
+                    a, nxt = nxt, nxt + 1
+                u.append(a), v.append(node(i + di, j + dj))
+    for _ in range(parallel):
+        k = int(rng.integers(len(u)))
+        u.append(v[k]), v.append(u[k])
+    for _ in range(loops):
+        k = int(rng.integers(nxt))
+        u.append(k), v.append(k)
+    lon = np.array([xy[k][0] for k in range(nxt)]) * 0.001
+    lat = 42 + np.array([xy[k][1] for k in range(nxt)]) * 0.001
+    m = len(u)
+    return Graph(lon, lat, np.array(u), np.array(v), rng.uniform(1, 10, m), [["c"]] * m, [[0, 0, 0, 0]] * m)
+
+
+def test_merged_chains_give_the_routes_of_the_full_graph():
+    rng = np.random.default_rng(7)
+    for _ in range(20):
+        g = _random_graph(rng)
+        edges = np.flatnonzero(rng.random(g.m) < 0.9)
+        for _ in range(10):
+            s, t = (int(x) for x in rng.integers(g.n, size=2))
+            cost = g.length * rng.uniform(1, 5, g.m)
+            if rng.random() < 0.3:
+                cost[rng.integers(g.m, size=5)] = 0.0           # clamped to 1e-6, as in the matrices
+            network = road_graph.Network(g, edges, keep=(s, t))
+            expected = road_graph.shortest_path(g, cost, s, t, edges)
+            assert network.path(cost, s, t) == expected
+            assert road_graph.Network(g, edges).path(cost, s, t) == expected        # s, t inside a chain: kept on demand
+            if expected is not None:
+                assert network.path(cost, s, t, road_graph.route_cost(cost, expected[1])) == expected
+
+
 def test_a_bound_gives_the_same_route():
     g = toy_graph()
     network = road_graph.Network(g, range(6))

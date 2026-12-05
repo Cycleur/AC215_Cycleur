@@ -242,7 +242,7 @@ def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: lis
     min_step: the new route must differ in length from every route taken by this fraction of the shortest route.
     max_overlap: how far the new route may run along any route taken.
     network: the Network of prep.allowed, when the caller has built it already."""
-    network = network or road_graph.Network(graph, prep.allowed)
+    network = network or road_graph.Network(graph, prep.allowed, keep=(prep.s, prep.t))
     limit = (1 + prep.max_detour) * prep.base_length + 1e-6
     base_cost = graph.length * (1 + ALTERNATIVE_SENSITIVITY * edge_mis)
     used = np.zeros(graph.m)                                     # how many routes taken so far use each edge
@@ -317,7 +317,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
         return SearchResult(shortest, {}, "shortest", 0.0, mismatch, [shortest])
 
     # One search per sensitivity, all over the same edges (one Network); identical routes are kept once.
-    network = road_graph.Network(graph, prep.allowed)
+    network = road_graph.Network(graph, prep.allowed, keep=(prep.s, prep.t))
     found = {tuple(shortest.edges): shortest}
     for s in SENSITIVITIES:
         cost = graph.length * (1 + s * edge_mis)
