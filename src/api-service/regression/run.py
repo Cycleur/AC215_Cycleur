@@ -146,7 +146,9 @@ def run_http(cases, url: str, prefix: str, token: str | None, add) -> None:
             r = client.post(f"{url}{prefix}/route/plan", json={k: v for k, v in body.items() if k != "text"})
             row["plan_ms"] = round((time.perf_counter() - started) * 1000, 1)
             if r.status_code in (401, 403):
-                raise SignInExpired(f"{r.status_code} from {url}: sign in again and refresh the ID token (it lasts one hour)")
+                detail = r.json().get("detail", "") if r.headers.get("content-type", "").startswith("application/json") else ""
+                raise SignInExpired(f"{r.status_code} from {url} ({detail or 'no detail'}): reload the site, copy the ID token again "
+                                    "(it lasts one hour)")
             if r.status_code != 200:
                 row.update(status="error", error_status=r.status_code, detail=r.json().get("detail", r.text)[:300])
                 add(row)
@@ -306,8 +308,10 @@ def main(argv=None) -> None:
     def add(row):               # the file is rewritten after every case, so an interrupted run keeps what it measured
         results.append(row)
         _print_line(row)
-        Path(args.out).write_text(json.dumps({**header, "unexpected": unexpected(), "results": results}, indent=1))
+        Path(args.out).write_text(json.dumps({**header, "unexpected": unexpected(), "results": results}, separators=(",", ":")))  # compact: snapshots stay under the 1 MB limit for git
 
+    if args.command == "http" and not os.getenv(args.token_env):
+        sys.exit(f"{args.token_env} is empty: copy the ID token from the signed-in site and export it first")
     try:
         if args.command == "local":
             run_local(cases, add)

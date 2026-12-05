@@ -66,12 +66,16 @@ Local timings come from a laptop. Compare timings only between snapshots taken o
 Cloud Run's 2 vCPUs are several times slower than a laptop, so the "before" speed has to be measured on the deployed app itself. Measure it any time before the first stage 2 deploy: until then, the deployed app is still the old code.
 
 1. Open the site in Chrome and sign in.
-2. Open the developer console on the site (⌥⌘J) and run the following. It copies your Firebase ID token to the clipboard. Do not paste the token anywhere else; it expires after one hour.
+2. Reload the page, so the site refreshes your sign-in token. Then open the developer console on the site (⌥⌘J; if Chrome refuses the paste, type `allow pasting` first) and run the following. It reads your Firebase ID token and says how many minutes it is still valid; if that number is not positive, reload the page and run it again.
 
    ```js
-   const db = await new Promise(r => { const q = indexedDB.open('firebaseLocalStorageDb'); q.onsuccess = () => r(q.result); });
-   const rows = await new Promise(r => { const q = db.transaction('firebaseLocalStorage').objectStore('firebaseLocalStorage').getAll(); q.onsuccess = () => r(q.result); });
-   copy(rows.find(x => x.value?.stsTokenManager).value.stsTokenManager.accessToken);
+   indexedDB.open('firebaseLocalStorageDb').onsuccess = e => { e.target.result.transaction('firebaseLocalStorage').objectStore('firebaseLocalStorage').getAll().onsuccess = r => { window.t = r.target.result.find(x => x.value?.stsTokenManager).value.stsTokenManager; console.log('token valid for', Math.round((t.expirationTime - Date.now()) / 60000), 'min'); }; };
+   ```
+
+   Then copy the token to the clipboard with a second, separate line (Chrome's `copy` works only in a line typed into the console, not inside a callback). Do not paste the token anywhere else; it expires after one hour. Do not copy anything else before step 3 reads the clipboard.
+
+   ```js
+   copy(t.accessToken)
    ```
 
 3. In a terminal, from `src/api-service`, put the token in a variable (the script reads it from there and never prints it), then run the cases one at a time against the site:
