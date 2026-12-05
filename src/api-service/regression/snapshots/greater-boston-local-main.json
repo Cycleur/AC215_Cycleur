@@ -1,0 +1,1455 @@
+{
+ "label": "main a6442c5 (before fix)",
+ "mode": "local",
+ "git": "a6442c5 (main, before the detour fix)",
+ "created": "2026-12-05T04:46:00+00:00",
+ "machine": "macOS-26.4-arm64-arm-64bit-Mach-O",
+ "regions_root": "a local copy of gs://ac215-notebook/regions",
+ "unexpected": [],
+ "results": [
+  {
+   "key": "city_ma_greater_boston/back_bay_short",
+   "name": "back_bay_short",
+   "region": "city_ma_greater_boston",
+   "preference": "shade",
+   "plan_ms": 1805.3,
+   "status": "ok",
+   "stream_ms": 1956.9,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 1231.1,
+     "detour": 0.0,
+     "match": 0.4269,
+     "alternative": false,
+     "geometry": "04d05070338c"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 1632.9,
+     "detour": 0.3264,
+     "match": 0.5735,
+     "alternative": true,
+     "geometry": "bb8b532e6bfc"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 1697.7,
+     "detour": 0.379,
+     "match": 0.4873,
+     "alternative": true,
+     "geometry": "f273361f5803"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 1600.1,
+     "detour": 0.2997,
+     "match": 0.606,
+     "alternative": false,
+     "geometry": "b36aefb102d5"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 6,
+   "cells_scored": 157,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1396.6,
+    "parse_and_predict": 88.7,
+    "search": 462.6,
+    "response": 8.2
+   },
+   "over_limit": [],
+   "total_ms": 3762.2,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/davis_porter",
+   "name": "davis_porter",
+   "region": "city_ma_greater_boston",
+   "preference": "green",
+   "plan_ms": 1467.4,
+   "status": "ok",
+   "stream_ms": 1791.1,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 1117.9,
+     "detour": 0.0,
+     "match": 0.1869,
+     "alternative": false,
+     "geometry": "4f646b8d1286"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 1348.2,
+     "detour": 0.2061,
+     "match": 0.2024,
+     "alternative": true,
+     "geometry": "c06bdc144780"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 1400.7,
+     "detour": 0.253,
+     "match": 0.1642,
+     "alternative": true,
+     "geometry": "34ca2d7adbbe"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 1218.3,
+     "detour": 0.0898,
+     "match": 0.2688,
+     "alternative": false,
+     "geometry": "eecc25a3431a"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 5,
+   "cells_scored": 171,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1465.1,
+    "parse_and_predict": 24.4,
+    "search": 293.2,
+    "response": 7.7
+   },
+   "over_limit": [],
+   "total_ms": 3258.5,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/harvard_central",
+   "name": "harvard_central",
+   "region": "city_ma_greater_boston",
+   "preference": "quiet",
+   "plan_ms": 1378.0,
+   "status": "ok",
+   "stream_ms": 1928.0,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 1557.9,
+     "detour": 0.0,
+     "match": 0.0044,
+     "alternative": false,
+     "geometry": "ea38156bd831"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 1717.5,
+     "detour": 0.1025,
+     "match": 0.0102,
+     "alternative": false,
+     "geometry": "bfab73387d22"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 1970.3,
+     "detour": 0.2648,
+     "match": 0.0457,
+     "alternative": true,
+     "geometry": "f88be34e6e8f"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 1901.0,
+     "detour": 0.2203,
+     "match": 0.0575,
+     "alternative": false,
+     "geometry": "ad3d63c7e647"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 4,
+   "cells_scored": 312,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1501.1,
+    "parse_and_predict": 25.4,
+    "search": 389.3,
+    "response": 11.1
+   },
+   "over_limit": [],
+   "total_ms": 3306.0,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/jamaica_pond_arboretum",
+   "name": "jamaica_pond_arboretum",
+   "region": "city_ma_greater_boston",
+   "preference": "green",
+   "plan_ms": 1529.5,
+   "status": "ok",
+   "stream_ms": 2224.4,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 1931.6,
+     "detour": 0.0,
+     "match": 0.7612,
+     "alternative": false,
+     "geometry": "43fc323a906c"
+    }
+   ],
+   "recommended": "shortest",
+   "improved": false,
+   "max_detour": 1.0,
+   "candidates": 2,
+   "cells_scored": 315,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1589.3,
+    "parse_and_predict": 29.2,
+    "search": 599.3,
+    "response": 5.1
+   },
+   "over_limit": [],
+   "total_ms": 3753.9,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/fenway_south_end",
+   "name": "fenway_south_end",
+   "region": "city_ma_greater_boston",
+   "preference": "historic",
+   "plan_ms": 1596.8,
+   "status": "ok",
+   "stream_ms": 2574.2,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 2231.4,
+     "detour": 0.0,
+     "match": 0.7623,
+     "alternative": false,
+     "geometry": "2b06fc8f2198"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 2587.5,
+     "detour": 0.1596,
+     "match": 0.8553,
+     "alternative": false,
+     "geometry": "b3a1770984a6"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 2707.7,
+     "detour": 0.2134,
+     "match": 0.8511,
+     "alternative": true,
+     "geometry": "1acd6cd7610e"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 2874.5,
+     "detour": 0.2882,
+     "match": 0.8759,
+     "alternative": false,
+     "geometry": "8a187a9b4959"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 7,
+   "cells_scored": 554,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 2127.0,
+    "parse_and_predict": 26.8,
+    "search": 396.8,
+    "response": 22.6
+   },
+   "over_limit": [],
+   "total_ms": 4171.0,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/coolidge_kenmore",
+   "name": "coolidge_kenmore",
+   "region": "city_ma_greater_boston",
+   "preference": "shade",
+   "plan_ms": 1467.2,
+   "status": "ok",
+   "stream_ms": 2115.5,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 2276.2,
+     "detour": 0.0,
+     "match": 0.3575,
+     "alternative": false,
+     "geometry": "7dba3039cdad"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 2683.4,
+     "detour": 0.1789,
+     "match": 0.4728,
+     "alternative": false,
+     "geometry": "fe5b4b4d93b6"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 2758.1,
+     "detour": 0.2117,
+     "match": 0.4336,
+     "alternative": true,
+     "geometry": "992fe58a1a92"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 3037.0,
+     "detour": 0.3342,
+     "match": 0.5143,
+     "alternative": false,
+     "geometry": "34422adefa37"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 4,
+   "cells_scored": 568,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1607.6,
+    "parse_and_predict": 29.4,
+    "search": 464.8,
+    "response": 12.3
+   },
+   "over_limit": [],
+   "total_ms": 3582.7,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/bunker_hill_assembly",
+   "name": "bunker_hill_assembly",
+   "region": "city_ma_greater_boston",
+   "preference": "water",
+   "plan_ms": 1725.9,
+   "status": "ok",
+   "stream_ms": 1865.2,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 2702.3,
+     "detour": 0.0,
+     "match": 0.1168,
+     "alternative": false,
+     "geometry": "c73f7d3e93e8"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 3069.9,
+     "detour": 0.136,
+     "match": 0.1205,
+     "alternative": true,
+     "geometry": "ef6d2478eb83"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 3924.7,
+     "detour": 0.4524,
+     "match": 0.1289,
+     "alternative": true,
+     "geometry": "0cdd92f6cf15"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 3323.6,
+     "detour": 0.2299,
+     "match": 0.2283,
+     "alternative": false,
+     "geometry": "1362f40b5074"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 5,
+   "cells_scored": 512,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1402.9,
+    "parse_and_predict": 24.8,
+    "search": 425.9,
+    "response": 10.9
+   },
+   "over_limit": [],
+   "total_ms": 3591.1,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/kendall_common",
+   "name": "kendall_common",
+   "region": "city_ma_greater_boston",
+   "preference": "water",
+   "plan_ms": 1524.1,
+   "status": "ok",
+   "stream_ms": 2069.4,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 2763.1,
+     "detour": 0.0,
+     "match": 0.312,
+     "alternative": false,
+     "geometry": "791ccfb78b9b"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 3226.2,
+     "detour": 0.1676,
+     "match": 0.3359,
+     "alternative": false,
+     "geometry": "dfaedc54d31b"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 3310.9,
+     "detour": 0.1983,
+     "match": 0.4395,
+     "alternative": false,
+     "geometry": "02aa2d25ecfe"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 4674.8,
+     "detour": 0.6919,
+     "match": 0.5825,
+     "alternative": false,
+     "geometry": "6fb0cf0a37fb"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 5,
+   "cells_scored": 809,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1420.8,
+    "parse_and_predict": 26.0,
+    "search": 605.7,
+    "response": 15.3
+   },
+   "over_limit": [],
+   "total_ms": 3593.5,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/maverick_constitution_beach",
+   "name": "maverick_constitution_beach",
+   "region": "city_ma_greater_boston",
+   "preference": "water",
+   "plan_ms": 1428.5,
+   "status": "ok",
+   "stream_ms": 1968.3,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 3047.4,
+     "detour": 0.0,
+     "match": 0.099,
+     "alternative": false,
+     "geometry": "3898d96b2c5a"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 3133.8,
+     "detour": 0.0283,
+     "match": 0.099,
+     "alternative": true,
+     "geometry": "6901024deca5"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 3196.4,
+     "detour": 0.0489,
+     "match": 0.107,
+     "alternative": false,
+     "geometry": "af30219cfc09"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 3432.6,
+     "detour": 0.1264,
+     "match": 0.1771,
+     "alternative": false,
+     "geometry": "e912507467b4"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 4,
+   "cells_scored": 499,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1427.3,
+    "parse_and_predict": 31.9,
+    "search": 497.3,
+    "response": 10.9
+   },
+   "over_limit": [],
+   "total_ms": 3396.8,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/stadium_brighton",
+   "name": "stadium_brighton",
+   "region": "city_ma_greater_boston",
+   "preference": "quiet",
+   "plan_ms": 1985.7,
+   "status": "ok",
+   "stream_ms": 2290.0,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 3488.1,
+     "detour": 0.0,
+     "match": 0.0231,
+     "alternative": false,
+     "geometry": "dd87b94cf33b"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 3597.4,
+     "detour": 0.0313,
+     "match": 0.0518,
+     "alternative": false,
+     "geometry": "ef31472cdeac"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 3742.3,
+     "detour": 0.0729,
+     "match": 0.0736,
+     "alternative": false,
+     "geometry": "e6503a42d96a"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 4004.6,
+     "detour": 0.1481,
+     "match": 0.0912,
+     "alternative": false,
+     "geometry": "542691904db2"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 4,
+   "cells_scored": 1316,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1626.2,
+    "parse_and_predict": 31.2,
+    "search": 615.7,
+    "response": 15.6
+   },
+   "over_limit": [],
+   "total_ms": 4275.7,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/coolidge_reservoir",
+   "name": "coolidge_reservoir",
+   "region": "city_ma_greater_boston",
+   "preference": "green",
+   "plan_ms": 1499.0,
+   "status": "ok",
+   "stream_ms": 2113.3,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 3612.7,
+     "detour": 0.0,
+     "match": 0.3568,
+     "alternative": false,
+     "geometry": "92b3549a0e5c"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 4528.9,
+     "detour": 0.2536,
+     "match": 0.5629,
+     "alternative": false,
+     "geometry": "d04c3b0900a1"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 5307.2,
+     "detour": 0.4691,
+     "match": 0.6076,
+     "alternative": true,
+     "geometry": "9f447f085033"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 4883.5,
+     "detour": 0.3518,
+     "match": 0.6272,
+     "alternative": false,
+     "geometry": "b0e829d3c3c3"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 7,
+   "cells_scored": 1333,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1507.4,
+    "parse_and_predict": 30.0,
+    "search": 554.1,
+    "response": 20.8
+   },
+   "over_limit": [],
+   "total_ms": 3612.3,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/mit_north_end",
+   "name": "mit_north_end",
+   "region": "city_ma_greater_boston",
+   "preference": "water",
+   "plan_ms": 1468.1,
+   "status": "ok",
+   "stream_ms": 2374.0,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 3881.1,
+     "detour": 0.0,
+     "match": 0.2296,
+     "alternative": false,
+     "geometry": "acccf7c1325b"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 4338.5,
+     "detour": 0.1178,
+     "match": 0.4783,
+     "alternative": false,
+     "geometry": "9cdf101807e8"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 5791.3,
+     "detour": 0.4922,
+     "match": 0.6138,
+     "alternative": true,
+     "geometry": "ad28ec110196"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 4841.7,
+     "detour": 0.2475,
+     "match": 0.6371,
+     "alternative": false,
+     "geometry": "41b302d97b01"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 7,
+   "cells_scored": 1627,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1502.3,
+    "parse_and_predict": 30.2,
+    "search": 819.2,
+    "response": 20.8
+   },
+   "over_limit": [],
+   "total_ms": 3842.1,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/charlestown_back_bay",
+   "name": "charlestown_back_bay",
+   "region": "city_ma_greater_boston",
+   "preference": "historic",
+   "plan_ms": 1580.3,
+   "status": "ok",
+   "stream_ms": 2345.4,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 4463.9,
+     "detour": 0.0,
+     "match": 0.8415,
+     "alternative": false,
+     "geometry": "ea837effa57c"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 4676.9,
+     "detour": 0.0477,
+     "match": 0.8982,
+     "alternative": false,
+     "geometry": "93eea31ec934"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 4951.5,
+     "detour": 0.1092,
+     "match": 0.9196,
+     "alternative": false,
+     "geometry": "4ba135bd41ef"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 5849.7,
+     "detour": 0.3104,
+     "match": 0.9335,
+     "alternative": false,
+     "geometry": "77deca17e33e"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 9,
+   "cells_scored": 1827,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1605.8,
+    "parse_and_predict": 35.1,
+    "search": 685.8,
+    "response": 17.4
+   },
+   "over_limit": [],
+   "total_ms": 3925.7,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/waltham_watertown",
+   "name": "waltham_watertown",
+   "region": "city_ma_greater_boston",
+   "preference": "shade",
+   "plan_ms": 1460.8,
+   "status": "ok",
+   "stream_ms": 2319.5,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 4686.3,
+     "detour": 0.0,
+     "match": 0.4656,
+     "alternative": false,
+     "geometry": "92a9fee32f10"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 4973.2,
+     "detour": 0.0612,
+     "match": 0.5382,
+     "alternative": false,
+     "geometry": "d4217e987621"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 5485.6,
+     "detour": 0.1706,
+     "match": 0.6579,
+     "alternative": false,
+     "geometry": "d1ac8591567b"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 6000.9,
+     "detour": 0.2805,
+     "match": 0.6849,
+     "alternative": false,
+     "geometry": "51cb8467ac35"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 6,
+   "cells_scored": 2709,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1449.9,
+    "parse_and_predict": 36.3,
+    "search": 807.8,
+    "response": 23.8
+   },
+   "over_limit": [],
+   "total_ms": 3780.3,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/south_station_castle_island",
+   "name": "south_station_castle_island",
+   "region": "city_ma_greater_boston",
+   "preference": "water",
+   "plan_ms": 1481.7,
+   "status": "ok",
+   "stream_ms": 2398.4,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 4712.2,
+     "detour": 0.0,
+     "match": 0.437,
+     "alternative": false,
+     "geometry": "3b6804c926a9"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 5858.8,
+     "detour": 0.2433,
+     "match": 0.5063,
+     "alternative": false,
+     "geometry": "cecd76046384"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 6540.1,
+     "detour": 0.3879,
+     "match": 0.4013,
+     "alternative": true,
+     "geometry": "2795d72e8f37"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 6790.4,
+     "detour": 0.441,
+     "match": 0.5082,
+     "alternative": true,
+     "geometry": "ccb62bb0b2a5"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 7,
+   "cells_scored": 1138,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1485.6,
+    "parse_and_predict": 28.8,
+    "search": 865.0,
+    "response": 17.9
+   },
+   "over_limit": [],
+   "total_ms": 3880.1,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/harvard_copley",
+   "name": "harvard_copley",
+   "region": "city_ma_greater_boston",
+   "preference": "quiet",
+   "plan_ms": 1628.7,
+   "status": "ok",
+   "stream_ms": 2654.6,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 4945.3,
+     "detour": 0.0,
+     "match": 0.0324,
+     "alternative": false,
+     "geometry": "12d2a372442d"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 5146.5,
+     "detour": 0.0407,
+     "match": 0.0523,
+     "alternative": false,
+     "geometry": "7a1978f53687"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 5868.3,
+     "detour": 0.1866,
+     "match": 0.0334,
+     "alternative": true,
+     "geometry": "6a39b1682e45"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 5378.0,
+     "detour": 0.0875,
+     "match": 0.0808,
+     "alternative": false,
+     "geometry": "ded66a18e32f"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 7,
+   "cells_scored": 2997,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1501.7,
+    "parse_and_predict": 40.4,
+    "search": 1091.5,
+    "response": 19.1
+   },
+   "over_limit": [],
+   "total_ms": 4283.3,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/fenway_franklin_park",
+   "name": "fenway_franklin_park",
+   "region": "city_ma_greater_boston",
+   "preference": "green",
+   "plan_ms": 1590.1,
+   "status": "ok",
+   "stream_ms": 2793.8,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 6236.3,
+     "detour": 0.0,
+     "match": 0.3325,
+     "alternative": false,
+     "geometry": "1f4a63947d6a"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 7095.2,
+     "detour": 0.1377,
+     "match": 0.5567,
+     "alternative": false,
+     "geometry": "9ed5078d4d28"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 7834.7,
+     "detour": 0.2563,
+     "match": 0.646,
+     "alternative": false,
+     "geometry": "99def3f582fb"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 8293.1,
+     "detour": 0.3298,
+     "match": 0.6725,
+     "alternative": false,
+     "geometry": "e8ada5aeaaeb"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 11,
+   "cells_scored": 4837,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1472.7,
+    "parse_and_predict": 81.1,
+    "search": 1202.2,
+    "response": 34.3
+   },
+   "over_limit": [],
+   "total_ms": 4383.9,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/fields_corner_seaport",
+   "name": "fields_corner_seaport",
+   "region": "city_ma_greater_boston",
+   "preference": "quiet",
+   "plan_ms": 1536.6,
+   "status": "ok",
+   "stream_ms": 2657.9,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 6508.7,
+     "detour": 0.0,
+     "match": 0.0001,
+     "alternative": false,
+     "geometry": "d1e40690a7d2"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 7022.9,
+     "detour": 0.079,
+     "match": 0.0266,
+     "alternative": false,
+     "geometry": "41ea20bab8bb"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 8066.3,
+     "detour": 0.2393,
+     "match": 0.0332,
+     "alternative": true,
+     "geometry": "b390b136333c"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 7509.2,
+     "detour": 0.1537,
+     "match": 0.0535,
+     "alternative": false,
+     "geometry": "26fad7245072"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 4,
+   "cells_scored": 3418,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1478.2,
+    "parse_and_predict": 39.9,
+    "search": 1116.2,
+    "response": 21.9
+   },
+   "over_limit": [],
+   "total_ms": 4194.5,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/medford_kendall",
+   "name": "medford_kendall",
+   "region": "city_ma_greater_boston",
+   "preference": "shade",
+   "plan_ms": 1467.7,
+   "status": "ok",
+   "stream_ms": 3201.0,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 7306.0,
+     "detour": 0.0,
+     "match": 0.3368,
+     "alternative": false,
+     "geometry": "c7e50b006d49"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 7440.2,
+     "detour": 0.0184,
+     "match": 0.383,
+     "alternative": false,
+     "geometry": "670e882ebe27"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 8819.0,
+     "detour": 0.2071,
+     "match": 0.454,
+     "alternative": true,
+     "geometry": "937fc0a8b216"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 8517.4,
+     "detour": 0.1658,
+     "match": 0.4745,
+     "alternative": false,
+     "geometry": "5cafa02132e4"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 7,
+   "cells_scored": 6213,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1454.3,
+    "parse_and_predict": 53.3,
+    "search": 1667.5,
+    "response": 23.9
+   },
+   "over_limit": [],
+   "total_ms": 4668.7,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/malden_revere_beach",
+   "name": "malden_revere_beach",
+   "region": "city_ma_greater_boston",
+   "preference": "water",
+   "plan_ms": 1745.0,
+   "status": "ok",
+   "stream_ms": 3169.2,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 7767.5,
+     "detour": 0.0,
+     "match": 0.1095,
+     "alternative": false,
+     "geometry": "d017ebe32f80"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 8135.9,
+     "detour": 0.0474,
+     "match": 0.1283,
+     "alternative": false,
+     "geometry": "c61d0fc94052"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 8634.3,
+     "detour": 0.1116,
+     "match": 0.1512,
+     "alternative": false,
+     "geometry": "376cd99638c6"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 8912.5,
+     "detour": 0.1474,
+     "match": 0.1524,
+     "alternative": true,
+     "geometry": "fe84c2ca9284"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 4,
+   "cells_scored": 5278,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1704.2,
+    "parse_and_predict": 69.3,
+    "search": 1361.0,
+    "response": 31.7
+   },
+   "over_limit": [],
+   "total_ms": 4914.2,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/newton_kenmore",
+   "name": "newton_kenmore",
+   "region": "city_ma_greater_boston",
+   "preference": "shade",
+   "plan_ms": 1570.7,
+   "status": "ok",
+   "stream_ms": 4906.5,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 8682.3,
+     "detour": 0.0,
+     "match": 0.5086,
+     "alternative": false,
+     "geometry": "97b55a36b8a3"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 11189.0,
+     "detour": 0.2887,
+     "match": 0.7202,
+     "alternative": false,
+     "geometry": "2727a1dedc8d"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 13318.8,
+     "detour": 0.534,
+     "match": 0.7279,
+     "alternative": true,
+     "geometry": "167011956c7b"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 12735.7,
+     "detour": 0.4669,
+     "match": 0.814,
+     "alternative": false,
+     "geometry": "35f22ca65eb1"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 13,
+   "cells_scored": 9245,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1590.9,
+    "parse_and_predict": 109.4,
+    "search": 3162.1,
+    "response": 41.4
+   },
+   "over_limit": [],
+   "total_ms": 6477.2,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/dedham_jamaica_plain",
+   "name": "dedham_jamaica_plain",
+   "region": "city_ma_greater_boston",
+   "preference": "green",
+   "plan_ms": 1691.0,
+   "status": "ok",
+   "stream_ms": 3615.8,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 8776.3,
+     "detour": 0.0,
+     "match": 0.3516,
+     "alternative": false,
+     "geometry": "fb347179c330"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 9130.6,
+     "detour": 0.0404,
+     "match": 0.5165,
+     "alternative": false,
+     "geometry": "7e0bfc6694bc"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 11607.5,
+     "detour": 0.3226,
+     "match": 0.7521,
+     "alternative": false,
+     "geometry": "5862d64b4a4a"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 16081.4,
+     "detour": 0.8324,
+     "match": 0.8484,
+     "alternative": false,
+     "geometry": "0c508f469402"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 1.0,
+   "candidates": 14,
+   "cells_scored": 8251,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1820.8,
+    "parse_and_predict": 66.2,
+    "search": 1689.2,
+    "response": 37.3
+   },
+   "over_limit": [],
+   "total_ms": 5306.8,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/arlington_downtown",
+   "name": "arlington_downtown",
+   "region": "city_ma_greater_boston",
+   "preference": "quiet",
+   "plan_ms": 1611.7,
+   "status": "ok",
+   "stream_ms": 4755.3,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 11191.0,
+     "detour": 0.0,
+     "match": 0.007,
+     "alternative": false,
+     "geometry": "46a861b2be51"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 11222.8,
+     "detour": 0.0028,
+     "match": 0.0498,
+     "alternative": false,
+     "geometry": "f2fdf12736e1"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 11867.8,
+     "detour": 0.0605,
+     "match": 0.0805,
+     "alternative": false,
+     "geometry": "8fbeaa8809fa"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 12375.8,
+     "detour": 0.1059,
+     "match": 0.0847,
+     "alternative": true,
+     "geometry": "cf23a3bb6778"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 0.8935790045667785,
+   "candidates": 6,
+   "cells_scored": 12360,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1494.6,
+    "parse_and_predict": 104.3,
+    "search": 3108.6,
+    "response": 43.9
+   },
+   "over_limit": [],
+   "total_ms": 6367.0,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/quincy_south_end",
+   "name": "quincy_south_end",
+   "region": "city_ma_greater_boston",
+   "preference": "historic",
+   "plan_ms": 1733.6,
+   "status": "ok",
+   "stream_ms": 3863.4,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 12442.2,
+     "detour": 0.0,
+     "match": 0.4904,
+     "alternative": false,
+     "geometry": "14d11b699db9"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 12679.1,
+     "detour": 0.019,
+     "match": 0.7784,
+     "alternative": false,
+     "geometry": "1cb8a51505e7"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 14381.7,
+     "detour": 0.1559,
+     "match": 0.8733,
+     "alternative": false,
+     "geometry": "f587b3fb1a3c"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 19762.6,
+     "detour": 0.5883,
+     "match": 0.9323,
+     "alternative": false,
+     "geometry": "4883891d14b4"
+    }
+   ],
+   "recommended": "preferred",
+   "improved": true,
+   "max_detour": 0.803713533966833,
+   "candidates": 15,
+   "cells_scored": 10010,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1651.2,
+    "parse_and_predict": 103.6,
+    "search": 2069.5,
+    "response": 36.5
+   },
+   "over_limit": [],
+   "total_ms": 5597.0,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/lexington_harvard",
+   "name": "lexington_harvard",
+   "region": "city_ma_greater_boston",
+   "preference": "green",
+   "plan_ms": 1767.7,
+   "status": "ok",
+   "stream_ms": 5359.5,
+   "routes": [
+    {
+     "kind": "shortest",
+     "distance_m": 13191.6,
+     "detour": 0.0,
+     "match": 0.5811,
+     "alternative": false,
+     "geometry": "f519b6df1d6b"
+    },
+    {
+     "kind": "efficient",
+     "distance_m": 13631.8,
+     "detour": 0.0334,
+     "match": 0.6589,
+     "alternative": false,
+     "geometry": "c0f545bfcfd2"
+    },
+    {
+     "kind": "balanced",
+     "distance_m": 15125.5,
+     "detour": 0.1466,
+     "match": 0.7564,
+     "alternative": false,
+     "geometry": "06b15fb9f6b5"
+    },
+    {
+     "kind": "preferred",
+     "distance_m": 17204.6,
+     "detour": 0.3042,
+     "match": 0.7963,
+     "alternative": false,
+     "geometry": "167e2d7e5169"
+    }
+   ],
+   "recommended": "balanced",
+   "improved": true,
+   "max_detour": 0.7580560239359835,
+   "candidates": 13,
+   "cells_scored": 15074,
+   "cells_without_score": 0,
+   "timings_ms": {
+    "prepare": 1786.7,
+    "parse_and_predict": 130.4,
+    "search": 3394.5,
+    "response": 44.4
+   },
+   "over_limit": [],
+   "total_ms": 7127.2,
+   "model_cells": 0
+  },
+  {
+   "key": "city_ma_greater_boston/blue_hills_far_from_road",
+   "name": "blue_hills_far_from_road",
+   "region": "city_ma_greater_boston",
+   "preference": "green",
+   "status": "error",
+   "error_status": 422,
+   "detail": "NoRouteError: Start or end is outside the area covered by the road graph"
+  },
+  {
+   "key": "city_ma_greater_boston/outside_region",
+   "name": "outside_region",
+   "region": "city_ma_greater_boston",
+   "preference": "green",
+   "status": "error",
+   "error_status": 422,
+   "detail": "NoRouteError: Start or end is outside the area covered by the road graph"
+  }
+ ]
+}

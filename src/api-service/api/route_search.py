@@ -295,7 +295,10 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
         if path is not None and tuple(path[1]) not in found:
             found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
 
-    improving = [c for c in found.values() if c.match > shortest.match + MIN_GAIN]
+    # The ellipse keeps every road within reach of a route inside the limit, not every way of joining them: at a high s a
+    # route can wander from road to road and end up longer than the limit. Such routes are never offered.
+    limit = (1 + prep.max_detour) * prep.base_length + 1e-6
+    improving = [c for c in found.values() if c.match > shortest.match + MIN_GAIN and c.length_m <= limit]
     chosen = _select(graph, shortest, improving, prep.base_length, prep.max_detour)
     candidates = list(found.values())
     if add_alternatives:

@@ -74,6 +74,7 @@ CPU build of PyTorch for tests and copies the training network into the build co
 |---|---|---|
 | Unit | a single function or class, no I/O | `api-service/tests/test_route_search.py`, `test_road_graph.py`, `test_score_math.py`; `rag-service/tests/test_indexing.py`; `model-service/tests/test_scorer.py`; `data-processor/tests/`; `routing-graph/tests/` |
 | Integration | several modules through the HTTP API (FastAPI `TestClient`), external services replaced | `api-service/tests/test_route.py` (route planning, road graph, scoring and the NDJSON stream), `test_advisor*.py` (agent loop, tools, persistence), `test_rides.py`; `rag-service/tests/test_service.py`; `model-service/tests/test_main.py` |
+| Invariants | the rules every route search keeps, on the fixed regression cases of the Boston test region with every preference ([docs/routing/search-interface.md](routing/search-interface.md)) | `api-service/tests/test_route_invariants.py` |
 | System | the deployed containers, through the frontend | `tests/system/test_app.py` |
 
 ### 4.2 Test doubles
