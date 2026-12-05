@@ -404,6 +404,36 @@ def test_overlap_measures_how_far_the_shorter_route_runs_along_the_other():
     assert route_search._overlap(g, p0, p4) == route_search._overlap(g, p4, p0)
 
 
+def test_route_points_are_those_of_linspace():
+    rng = np.random.default_rng(3)
+    xy = rng.uniform(-200, 200, (60, 2)).round(rng.integers(0, 3))
+    xy[10:13, 0] = xy[9, 0]                                     # pieces with dx = 0, dy = 0 and no length at all
+    xy[20:22, 1] = xy[19, 1]
+    xy[30] = xy[29]
+    first = np.array([i for i in range(59) if i % 7 != 6])
+    for spacing in (20, 25):
+        expected = np.vstack([np.linspace(xy[i], xy[i + 1], max(2, int(np.hypot(*(xy[i + 1] - xy[i])) // spacing) + 1))
+                              for i in first])
+        assert np.array_equal(route_search._densify(xy, first, spacing), expected)        # the same numbers, bit for bit
+    g = fan_graph()
+    route = fan_route(0, 1, match=0)
+    expected = np.vstack([np.linspace(a, b, max(2, int(np.hypot(*(b - a)) // 25) + 1))
+                          for k in route.edges
+                          for xy_k in [np.array(g.coords[k], dtype=float).reshape(-1, 2) * [g.kx, g.ky]]
+                          for a, b in zip(xy_k[:-1], xy_k[1:])])
+    assert np.array_equal(route_search._points(g, route), expected)
+
+
+def test_overlap_is_kept_per_pair_of_routes():
+    g = fan_graph()
+    a, b = fan_route(0, match=0), fan_route(4, match=0)
+    first = route_search._overlap(g, a, b)
+    assert route_search._overlap(g, b, a) == first and a.overlaps[id(b)] == (b, first)
+    c = fan_route(0, 1, match=0)
+    c_overlap = route_search._overlap(g, a, c)
+    assert c_overlap == 1.0 and route_search._overlap(g, a, b) == first
+
+
 def test_streets_one_block_apart_count_as_the_same_route():
     # Path 1 is redrawn to run 40 m from path 0: no shared road, yet on the map it is nearly the same route
     g = fan_graph()

@@ -39,6 +39,7 @@ ALTERNATIVE_SENSITIVITY = 8             # the s used to look for different route
 MAX_OVERLAP = 0.7                       # two offered routes (or an option and the shortest route) may run along each other for at most this part of the shorter one
 RELAXED_OVERLAP = 0.85                  # last resort, when the road network holds no three routes that differ by MAX_OVERLAP
 NEAR_M = 60.0                           # streets closer than this count as the same street: parallel streets one block apart look alike on the map
+NEAR_BOUND = float(np.nextafter(NEAR_M, np.inf))    # KD-tree queries stop beyond NEAR_M (only "within NEAR_M" matters)
 MIN_LENGTH_STEP = 0.03                  # two options should differ in length by at least this fraction of the shortest route
 PENALTIES = (1.1, 1.2, 1.35, 1.5, 2.0, 3.0, 5.0, 10.0)   # cost factor per route already using a road, tried from gentle to strong
 MISSING_MISMATCH = 0.5      # cells without a prediction count as neither good nor bad
@@ -70,6 +71,8 @@ class Candidate:
     match: float             # 1 - length-weighted mean mismatch (1 = every metre fits the preference)
     sensitivity: float = 0.0  # the s that produced this route (0 for the shortest route)
     points: np.ndarray | None = field(default=None, repr=False, compare=False)   # the route as points 25 m apart, in metres (cached)
+    tree: cKDTree | None = field(default=None, repr=False, compare=False)        # a KD-tree of those points (cached)
+    overlaps: dict = field(default_factory=dict, repr=False, compare=False)      # id(other route) -> (other route, overlap)
 
 
 @dataclass
@@ -184,22 +187,55 @@ def recommend(intensity: float, available: list[str]) -> str:
     return min(available, key=lambda name: (abs(OPTION_NAMES.index(name) - wanted), OPTION_NAMES.index(name)))
 
 
+def _densify(xy: np.ndarray, first: np.ndarray, spacing: float) -> np.ndarray:
+    """Points along the pieces xy[i] -> xy[i + 1] (i in first), at most `spacing` apart, piece by piece: the same numbers
+    as np.vstack([np.linspace(a, b, max(2, int(np.hypot(*(b - a)) // spacing) + 1)) for each piece]), computed the way
+    np.linspace computes them, without a Python loop."""
+    a, b = xy[first], xy[first + 1]
+    d = b - a
+    n = np.maximum(2, (np.hypot(d[:, 0], d[:, 1]) // spacing).astype(np.int64) + 1)
+    div = n - 1
+    piece = np.repeat(np.arange(len(first)), n)
+    ends = np.cumsum(n)
+    i = (np.arange(ends[-1] if len(ends) else 0) - np.repeat(ends - n, n)).astype(float)
+    step = d / div[:, None]
+    zero = (step == 0).any(axis=1)                       # np.linspace divides first when a step is 0 (denormals)
+    y = np.where(zero[piece][:, None], (i / div[piece])[:, None] * d[piece], i[:, None] * step[piece])
+    y += a[piece]
+    y[ends - 1] = b                                      # np.linspace sets the end point exactly
+    return y
+
+
 def _points(graph: Graph, route: Candidate) -> np.ndarray:
     """The route as points at most 25 m apart, in metres (computed once per route)."""
     if route.points is None:
-        parts = []
-        for k in route.edges:
-            xy = np.array(graph.coords[k], dtype=float).reshape(-1, 2) * [graph.kx, graph.ky]
-            parts += [np.linspace(a, b, max(2, int(np.hypot(*(b - a)) // 25) + 1)) for a, b in zip(xy[:-1], xy[1:])]
-        route.points = np.vstack(parts)
+        edges = np.asarray(route.edges, dtype=np.int64)
+        ptr = graph.coords.ptr
+        size = ptr[edges + 1] - ptr[edges]                       # numbers per edge: 2 per point
+        flat = np.repeat(ptr[edges] - np.r_[0, np.cumsum(size)[:-1]], size) + np.arange(int(size.sum()))
+        xy = graph.coords.values[flat].reshape(-1, 2) * [graph.kx, graph.ky]
+        last = np.cumsum(size // 2) - 1                          # the last point of each edge: no piece starts there
+        first = np.setdiff1d(np.arange(len(xy) - 1), last, assume_unique=True)
+        route.points = _densify(xy, first, 25)
     return route.points
+
+
+def _tree(graph: Graph, route: Candidate) -> cKDTree:
+    if route.tree is None:
+        route.tree = cKDTree(_points(graph, route))
+    return route.tree
 
 
 def _overlap(graph: Graph, a: Candidate, b: Candidate) -> float:
     """Share of the shorter route that runs within NEAR_M of the other one (1 = it lies along the other route)."""
+    known = a.overlaps.get(id(b))           # (the other route, its overlap): holding the route keeps its id unique
+    if known is not None and known[0] is b:
+        return known[1]
     short, long_ = (a, b) if a.length_m <= b.length_m else (b, a)
-    distance, _ = cKDTree(_points(graph, long_)).query(_points(graph, short))
-    return float((distance <= NEAR_M).mean())
+    distance, _ = _tree(graph, long_).query(_points(graph, short), distance_upper_bound=NEAR_BOUND)
+    value = float((distance <= NEAR_M).mean())
+    a.overlaps[id(b)], b.overlaps[id(a)] = (b, value), (a, value)
+    return value
 
 
 def _distinct(graph: Graph, candidate: Candidate, others: list[Candidate], max_overlap: float = MAX_OVERLAP) -> bool:
