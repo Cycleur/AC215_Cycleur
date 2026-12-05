@@ -6,6 +6,8 @@
 #   sh cloud-run.sh crop REGION [TASKS]                         after a failure: only the chunks still missing
 #   sh cloud-run.sh finish REGION                               join the chunks, then score
 #   sh cloud-run.sh score REGION                                only the scores again (e.g. after a new model)
+#   sh cloud-run.sh webp REGION [TASKS]                         WebP copies of the tiles on TASKS tasks (default 10), then
+#                                                               one task lists them in cells.parquet (again after finish)
 # Two jobs, because memory is set per job: prepare reads a whole state's roads (16 GiB); a crop task needs 4 GiB.
 # Each step waits until it has ended; if one fails the script stops, and the same command can be run again.
 
@@ -56,8 +58,13 @@ crop)
 finish|score)
     run $BIG_JOB 1 cli.py "$1" --region "$2"
     ;;
+webp)
+    [ -n "$2" ] || { echo "Usage: sh cloud-run.sh webp REGION [TASKS]"; exit 1; }
+    run $CROP_JOB "${3:-10}" cli.py webp --region "$2"
+    run $BIG_JOB 1 cli.py webp --region "$2"
+    ;;
 *)
-    sed -n '2,10p' "$0"
+    sed -n '2,12p' "$0"
     exit 1
     ;;
 esac

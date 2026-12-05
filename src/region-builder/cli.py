@@ -5,6 +5,8 @@ GreenPath region builder: prepares one area for the app from a box of coordinate
            skipped next time, so after an interruption just run crop again. On Cloud Run each task takes its own chunks.
   finish   joins the chunks into cells.parquet, completes region.json, then scores every cell with the Model Service
   all      the three in a row;   score: only the scores again (e.g. after a new model)
+  webp     a WebP copy of every usable tile (a quarter of the bytes, for the Model Service), beside the PNG; a run over the
+           whole region then lists them in cells.parquet (tile_path_webp). Again after finish, which writes cells.parquet anew
 Everything goes to gs://<bucket>/regions/<region>/: region.json, plan.parquet, graph/, chunks/, cells.parquet,
 scores/<model_run_id>.parquet
 
@@ -15,6 +17,7 @@ gs://<bucket>/networks/<network>/:
 
   python cli.py all --region city_ma_cambridge --bbox -71.16 42.35 -71.06 42.40
   python cli.py crop --region city_ma_cambridge
+  python cli.py webp --region city_ma_cambridge
   python cli.py network-build --network us_ma
   python cli.py network-sync --network us_ma --regions city_ma_greater_boston
 On Cloud Run (large regions) the same steps run as jobs: see cloud-run.sh.
@@ -36,6 +39,7 @@ c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)
 sys.path.insert(0, str(SRC / "routing-graph"))
 import build_graph, tiles  # noqa: E402
+import webp  # noqa: E402
 
 load_dotenv(find_dotenv(usecwd=True))                     # locally from .env; in the container from --env-file
 BUCKET = os.environ["GREENPATH_BUCKET"]
@@ -277,7 +281,7 @@ def network_sync(network, regions=None, out=None, regions_root=None, resample=Fa
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("step", choices=["prepare", "crop", "finish", "all", "score", "network-build", "network-sync"])
+    p.add_argument("step", choices=["prepare", "crop", "finish", "all", "score", "webp", "network-build", "network-sync"])
     p.add_argument("--region", help="area name: lowercase letters, digits and _, e.g. city_ma_cambridge")
     p.add_argument("--bbox", nargs=4, type=float, metavar=("WEST", "SOUTH", "EAST", "NORTH"), help="for prepare and all")
     p.add_argument("--network", choices=sorted(NETWORK_OSM), help="for network-build and network-sync")
@@ -309,6 +313,9 @@ def main():
         finish(a.region)
     if a.step == "score":
         score(a.region)
+    if a.step == "webp":         # on Cloud Run each task converts its own share; one task also writes tile_path_webp
+        webp.convert(f"gs://{BUCKET}", a.region, int(os.getenv("CLOUD_RUN_TASK_INDEX", 0)), int(os.getenv("CLOUD_RUN_TASK_COUNT", 1)),
+                     log=lambda line: print(line, flush=True))
 
 
 if __name__ == "__main__":

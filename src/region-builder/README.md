@@ -57,6 +57,32 @@ Each step waits for its job and prints a link to its logs (Cloud Console, Cloud 
 with its speed. To stop a run: `gcloud run jobs executions list --region us-central1`, then
 `gcloud run jobs executions cancel <execution> --region us-central1`; `crop` again picks up where it stopped.
 
+## WebP copies of the tiles (`webp`)
+
+In a Live ride the Model Service downloads the tile of every cell, and the download is what limits it (about 60 MB/s per
+instance). A WebP at quality 95 is about a quarter of the PNG (Greater Boston: 18 GB of PNG, about 4.3 GB of WebP), with
+the same 256 x 256 pixels. It is lossy: on Greater Boston the scores moved about a tenth of the model's own error.
+
+`webp` ([`webp.py`](webp.py)) writes the WebP of every usable tile of a region into a tree beside the PNG tiles, which stay
+(training reads them, and they are the way back):
+
+```
+cache/naip_tiles/154m_256px/<naip item>/<h3>.png  ->  cache/naip_tiles_webp95/154m_256px/<naip item>/<h3>.webp
+```
+
+Only the missing ones are made, so it can be run again at any time. A run over the whole region (one task) then writes their
+paths into `cells.parquet`, column `tile_path_webp` (empty where a tile has none, e.g. a damaged PNG: there the PNG is
+used). `finish` writes `cells.parquet` anew without the column: run `webp` again after it.
+
+```sh
+python cli.py webp --region city_ma_cambridge                  # locally (the Mac: about 25 MB/s down, 1,000 tiles/s to convert)
+sh cloud-run.sh webp city_ma_greater_boston 10                  # on Cloud Run: 10 crop-job tasks, then one task lists them
+```
+
+On Cloud Run each task takes one block of the region's sorted tiles (`CLOUD_RUN_TASK_INDEX` / `CLOUD_RUN_TASK_COUNT`).
+After a code change: `sh docker-build-push.sh`, then `sh cloud-run.sh setup`. The Model Service downloads the WebP when
+its `IMAGE_FORMAT` is `webp` (see src/model-service/README.md); it reads `cells.parquet` when it starts.
+
 ## A state's road network (`network-build`, `network-sync`)
 
 The API routes a region on its state's road network when the network lists the region: one connected graph for the whole
@@ -99,10 +125,10 @@ python cli.py network-sync --network us_ma                                   # a
 | `plan.parquet` | every cell to crop and its chunk |
 | `graph/nodes.parquet`, `edges.parquet`, `restrictions.parquet` | the road graph, in the format api-service reads |
 | `chunks/<chunk>.parquet` | the result of one chunk (also the resume point) |
-| `cells.parquet` | one row per cell: `h3_index, lat, lon, tile_path, tile_ok, tile_reason, naip_item, naip_date, naip_year, nodata_frac` |
+| `cells.parquet` | one row per cell: `h3_index, lat, lon, tile_path, tile_ok, tile_reason, naip_item, naip_date, naip_year, nodata_frac`; after `webp` also `tile_path_webp` |
 | `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores (0-1); the app uses them directly (and as the baseline when the region is not on a network) |
 
-Tiles stay in `cache/naip_tiles/154m_256px/` (shared with training); state OSM files in `cache/osm/` (the `-latest` file is
+Tiles stay in `cache/naip_tiles/154m_256px/` (shared with training), their WebP copies in `cache/naip_tiles_webp95/154m_256px/`; state OSM files in `cache/osm/` (the `-latest` file is
 downloaded once: delete it there and in `persistent-folder/osm/` to get newer roads). The newest NAIP imagery is used (2025
 for Massachusetts), so tiles can differ from the training ones.
 
