@@ -303,6 +303,41 @@ def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: lis
     return found
 
 
+def _sweep(graph: Graph, network: road_graph.Network, prep: Prepared, edge_mis: np.ndarray, known) -> list:
+    """The cheapest route (nodes, edges) or None for every sensitivity, in SENSITIVITIES order, with fewer Dijkstras than
+    sensitivities.
+
+    A route costs length + s x (length x mismatch): a straight line in s. The cheapest cost over all routes, the lowest
+    of these lines, is therefore concave in s, and a route that is the cheapest at two sensitivities is the cheapest at
+    every one between them. So the routes of the first and the last sensitivity are found first, an interval whose two
+    ends have different routes is halved, and the sensitivities inside an interval whose ends have the same route get
+    that route without a search. known: routes (edge lists) from s to t, for the bounds of Dijkstra."""
+    n = len(SENSITIVITIES)
+    paths, routes = [None] * n, list(known)
+
+    def at(i):
+        cost = graph.length * (1 + SENSITIVITIES[i] * edge_mis)
+        paths[i] = network.path(cost, prep.s, prep.t, _bound(cost, routes))
+        if paths[i] is not None:
+            routes.append(paths[i][1])
+
+    at(0)
+    at(n - 1)
+    todo = [(0, n - 1)]
+    while todo:
+        i, j = todo.pop()
+        if j - i < 2:
+            continue
+        a, b = paths[i], paths[j]
+        if (a is None and b is None) or (a is not None and b is not None and a[1] == b[1]):
+            paths[i + 1:j] = [a] * (j - i - 1)
+            continue
+        mid = (i + j) // 2
+        at(mid)
+        todo += [(mid, j), (i, mid)]
+    return paths
+
+
 def _bound(cost: np.ndarray, routes) -> float:
     """The cost of the cheapest of these routes (edge lists from s to t): Dijkstra need not look beyond it."""
     return min((road_graph.route_cost(cost, edges) for edges in routes), default=np.inf)
@@ -351,12 +386,10 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
     if intensity == 0:
         return SearchResult(shortest, {}, "shortest", 0.0, mismatch, [shortest])
 
-    # One search per sensitivity, all over the same edges (one Network); identical routes are kept once.
+    # The cheapest route for every sensitivity, all over the same edges (one Network); identical routes are kept once.
     network = road_graph.Network(graph, prep.allowed, keep=(prep.s, prep.t))
     found = {tuple(shortest.edges): shortest}
-    for s in SENSITIVITIES:
-        cost = graph.length * (1 + s * edge_mis)
-        path = network.path(cost, prep.s, prep.t, _bound(cost, [c.edges for c in found.values()]))
+    for s, path in zip(SENSITIVITIES, _sweep(graph, network, prep, edge_mis, [shortest.edges])):
         if path is not None and tuple(path[1]) not in found:
             found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
 

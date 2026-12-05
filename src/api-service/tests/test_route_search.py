@@ -486,3 +486,27 @@ def test_the_extra_length_is_half_the_shortest_route_but_at_most_two_kilometres(
     assert route_search.detour_limit(5000) == 0.4 and route_search.detour_limit(8000) == 0.25
     assert route_search.detour_limit(0) == 0.5
     assert route_search.detour_limit(4000, 1.0, 3000) == 0.75 and route_search.detour_limit(4000, 0.25, 3000) == 0.25
+
+
+def test_the_sweep_finds_the_route_of_every_sensitivity():
+    from types import SimpleNamespace
+    rng = np.random.default_rng(13)
+    runs = []
+    for _ in range(30):
+        g = _random_graph(rng, size=8)
+        s, t = (int(x) for x in rng.integers(g.n, size=2))
+        edges = np.arange(g.m)
+        mis = rng.random(g.m) * (rng.random(g.m) < 0.6)
+        network = road_graph.Network(g, edges, keep=(s, t))
+        runs.append(0)
+        counted = network.path
+
+        def path(*args):
+            runs[-1] += 1
+            return counted(*args)
+
+        network.path = path
+        swept = route_search._sweep(g, network, SimpleNamespace(s=s, t=t), mis, [])
+        expected = [road_graph.shortest_path(g, g.length * (1 + x * mis), s, t, edges) for x in route_search.SENSITIVITIES]
+        assert swept == expected
+    assert sum(runs) < 25 * len(runs)                                    # fewer Dijkstras than sensitivities
