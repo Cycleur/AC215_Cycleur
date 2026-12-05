@@ -9,7 +9,7 @@ services (frontend, api-service, model-service, rag-service), the data pipeline 
 |---|---|---|---|---|
 | api-service | `src/api-service/tests/` | 424 | 96% | `api-service.yml` |
 | rag-service | `src/rag-service/tests/` | 55 (+1 opt-in) | 87% | `rag-service.yml` |
-| model-service | `src/model-service/tests/` | 17 | 99% | `model-service.yml` |
+| model-service | `src/model-service/tests/` | 19 | 99% | `model-service.yml` |
 | frontend | `src/frontend/tests/` | 48 | not measured | `frontend.yml` |
 | data-processor, deployment, region-builder, routing-graph | `tests/` in each folder | 11, 16, 4, 16 | not measured | `data-pipeline.yml` |
 | whole application | `tests/system/` | 5 | n/a | `system-test.yml` |

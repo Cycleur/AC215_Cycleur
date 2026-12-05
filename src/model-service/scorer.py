@@ -10,9 +10,11 @@ import io
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 import gcsfs
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import torch
@@ -44,6 +46,24 @@ MODEL = N.build_model(len(TARGETS))
 N.load_weights(MODEL, "artifacts/best_model.pt")
 MODEL.to(DEVICE).eval()
 TRANSFORM = N.eval_transform()                    # preprocessing: resize to 224x224, normalize
+
+
+def split_transform(transform):
+    # The training preprocessing is: steps on the image (resize to 224), then ToTensor (0-255 -> 0-1) and Normalize. The
+    # image steps run on the CPU, one image at a time; ToTensor and Normalize run on the device, on a whole batch at once,
+    # with the same arithmetic as torchvision's (to float32, / 255, - mean, / std), so the scores do not change
+    steps = list(getattr(transform, "transforms", [transform]))
+    last = [type(step).__name__ for step in steps[-2:]]
+    assert last[:1] in (["ToTensor"], ["MaybeToTensor"]) and last[1:] == ["Normalize"], f"unexpected preprocessing: {transform}"
+    *image_steps, _, normalize = steps
+    as_tensor = lambda v: torch.as_tensor(v, dtype=torch.float32, device=DEVICE).view(1, -1, 1, 1)
+    return image_steps, as_tensor(normalize.mean), as_tensor(normalize.std)
+
+
+IMAGE_STEPS, MEAN, STD = split_transform(TRANSFORM)
+# One pool for every request, a thread per CPU: decoding and resizing (Pillow lets go of the GIL) use all CPUs, and
+# concurrent requests take turns instead of each starting its own threads
+DECODE_POOL = ThreadPoolExecutor(int(os.environ.get("TORCH_THREADS") or os.cpu_count()), thread_name_prefix="decode")
 
 # Tool to read/write the bucket. Identity: locally = the mounted gcloud login; Cloud Run = the service account attached to the service
 FS = gcsfs.GCSFileSystem(token="google_default")
@@ -111,18 +131,35 @@ print(json.dumps({"severity": "INFO", "message": "Model ready", "service": "mode
                   "webp_cell_count": int(INDEX.tile_path.str.endswith(".webp").sum()), "device": DEVICE}), flush=True)
 
 
+def decode(data):
+    # image bytes -> 3 x 224 x 224, 0-255 (uint8): open, convert to RGB and resize as in training, on the CPU
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    for step in IMAGE_STEPS:
+        img = step(img)
+    return torch.from_numpy(np.array(img, dtype=np.uint8)).permute(2, 0, 1)
+
+
+def model_input(batch):
+    # decoded images (N x 3 x 224 x 224, uint8) -> the model's input on the device: ToTensor and Normalize of the whole batch
+    return batch.to(DEVICE).float().div_(255).sub_(MEAN).div_(STD)  # 4 times fewer bytes to the GPU than float32
+
+
 # A batch of images (raw bytes of PNG or WebP files), one set of scores per image {score name: 0-1}
-# Same as in training: open image, convert to RGB, preprocess (on the CPU), model (on the GPU if there is one); BATCH_SIZE images at a time
-# timings: when given, the seconds spent decoding images (CPU) and running the model (GPU) are added to it, for the log line in main.py
+# BATCH_SIZE images at a time: the decode pool decodes them, then the device turns them into the model's input (ToTensor,
+# Normalize) and runs the model; while it does, the pool already decodes the next BATCH_SIZE
+# timings: when given, the seconds spent waiting for decoded images (CPU) and running the model (GPU) are added to it, for the log line in main.py
 @torch.inference_mode()                           # scoring only: no gradients, faster and less memory
 def score_images(images, timings=None):
     timings = {} if timings is None else timings
-    rows = []
-    for i in range(0, len(images), BATCH_SIZE):
+    parts = [images[i:i + BATCH_SIZE] for i in range(0, len(images), BATCH_SIZE)]
+    start = lambda k: [DECODE_POOL.submit(decode, b) for b in parts[k]] if k < len(parts) else []
+    rows, pending = [], start(0)
+    for k in range(len(parts)):
         t0 = time.perf_counter()
-        x = torch.stack([TRANSFORM(Image.open(io.BytesIO(b)).convert("RGB")) for b in images[i:i + BATCH_SIZE]])
+        x = torch.stack([f.result() for f in pending])
+        pending = start(k + 1)
         t1 = time.perf_counter()
-        rows += MODEL(x.to(DEVICE)).cpu().tolist()    # .cpu() waits for the GPU to finish, so the timing is right
+        rows += MODEL(model_input(x)).cpu().tolist()  # .cpu() waits for the GPU to finish, so the timing is right
         timings["decode"] = timings.get("decode", 0) + t1 - t0
         timings["model"] = timings.get("model", 0) + time.perf_counter() - t1
     return [dict(zip(TARGETS, (round(v, 4) for v in row))) for row in rows]

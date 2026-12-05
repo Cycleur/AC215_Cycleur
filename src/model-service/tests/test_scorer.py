@@ -4,7 +4,9 @@ import time
 
 import pandas as pd
 import pytest
+import torch
 from PIL import Image
+from torchvision.transforms import Compose, Normalize, Resize, ToTensor
 
 import scorer
 from conftest import Bucket, cells, png
@@ -70,6 +72,23 @@ def test_images_are_scored_in_batches(monkeypatch):
     rows = scorer.score_images([png(0), png(255), png(0), png(255), png(0)], timings)
     assert [row["score_0"] for row in rows] == [0.0, 1.0, 0.0, 1.0, 0.0]
     assert timings["decode"] >= 0 and timings["model"] >= 0
+
+
+def test_the_model_gets_exactly_the_input_of_the_training_preprocessing(monkeypatch):
+    # resize on the CPU, ToTensor and Normalize on the device for the whole batch: the same numbers, bit for bit
+    training = Compose([Resize(3), ToTensor(), Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])])
+    for name, value in zip(("IMAGE_STEPS", "MEAN", "STD"), scorer.split_transform(training)):
+        monkeypatch.setattr(scorer, name, value)
+    tiles = [webp(30), png(200), webp(255)]
+    decoded = torch.stack([scorer.decode(b) for b in tiles])
+    assert decoded.dtype == torch.uint8 and decoded.shape == (3, 3, 3, 3)
+    expected = torch.stack([training(Image.open(io.BytesIO(b)).convert("RGB")) for b in tiles])
+    assert torch.equal(scorer.model_input(decoded), expected)
+
+
+def test_a_preprocessing_of_another_shape_is_refused_at_startup():
+    with pytest.raises(AssertionError, match="unexpected preprocessing"):
+        scorer.split_transform(Compose([ToTensor()]))
 
 
 def test_nothing_is_downloaded_when_no_cell_is_usable(bucket, monkeypatch):
