@@ -88,8 +88,9 @@ def test_network_is_reused_with_other_costs():
     assert road_graph.Network(g, []).path(g.length, 0, 4) is None
 
 
-def _random_graph(rng, size=6, split=3, parallel=8, loops=3):
-    """A grid whose roads are cut into chains of up to `split` pieces, with parallel roads and loops."""
+def _random_graph(rng, size=6, split=3, parallel=8, loops=3, one_way=0.0):
+    """A grid whose roads are cut into chains of up to `split` pieces, with parallel roads and loops. one_way: the share of
+    roads that are one-way streets (half of them the other way round)."""
     u, v, xy = [], [], {}
     node = lambda i, j: i * size + j
     for i in range(size):
@@ -116,7 +117,10 @@ def _random_graph(rng, size=6, split=3, parallel=8, loops=3):
     lon = np.array([xy[k][0] for k in range(nxt)]) * 0.001
     lat = 42 + np.array([xy[k][1] for k in range(nxt)]) * 0.001
     m = len(u)
-    return Graph(lon, lat, np.array(u), np.array(v), rng.uniform(1, 10, m), [["c"]] * m, [[0, 0, 0, 0]] * m)
+    attributes = None
+    if one_way:
+        attributes = {"oneway": rng.choice([0, 1, -1], size=m, p=[1 - one_way, one_way / 2, one_way / 2]).astype(np.int8)}
+    return Graph(lon, lat, np.array(u), np.array(v), rng.uniform(1, 10, m), [["c"]] * m, [[0, 0, 0, 0]] * m, attributes=attributes)
 
 
 def test_merged_chains_give_the_routes_of_the_full_graph():
@@ -510,3 +514,111 @@ def test_the_sweep_finds_the_route_of_every_sensitivity():
         expected = [road_graph.shortest_path(g, g.length * (1 + x * mis), s, t, edges) for x in route_search.SENSITIVITIES]
         assert swept == expected
     assert sum(runs) < 25 * len(runs)                                    # fewer Dijkstras than sensitivities
+
+
+# ---------- One-way streets ----------
+
+def _ridden_against(g, route) -> int:
+    """Roads of a route (nodes, edges) ridden against their one-way direction."""
+    direction = road_graph.one_way(g)
+    if direction is None:
+        return 0
+    nodes, edges = route
+    return sum(1 for node, k in zip(nodes, edges) if direction[k] == (-1 if g.u[k] == node else 1))
+
+
+def _one_way_toy(direction):
+    """The toy graph with a one-way direction per edge (0, 1 = as drawn, -1 = the other way)."""
+    g = toy_graph()
+    return Graph(g.lon, g.lat, g.u, g.v, g.length, [[cell] for cell in CELLS], [[*NODES[a], *NODES[b]] for a, b, _ in EDGES],
+                 attributes={"oneway": np.array(direction, dtype=np.int8)})
+
+
+def test_a_one_way_street_is_not_ridden_against():
+    # S-B (edge 1) only from B to S: the way S -> D must leave S by S-A, 11 instead of 8
+    g = _one_way_toy([0, -1, 0, 0, 0, 0])
+    assert road_graph.shortest_path(g, g.length, 0, 4) == ([0, 1, 4], [0, 3])
+    assert road_graph.shortest_path(g, g.length, 2, 0) == ([2, 0], [1])                  # the allowed way is still open
+    # nothing may leave D: D cannot reach anything, S reaches D
+    sealed = _one_way_toy([0, 0, 0, 1, 0, 1])                                           # A->D, C->D
+    assert road_graph.shortest_path(sealed, sealed.length, 4, 0) is None
+    assert road_graph.shortest_path(sealed, sealed.length, 0, 4) is not None
+
+
+def test_one_way_streets_can_be_switched_off(monkeypatch):
+    g = _one_way_toy([0, -1, 0, 0, 0, 0])
+    monkeypatch.setattr(road_graph, "OBEY_ONE_WAY", False)
+    assert road_graph.shortest_path(g, g.length, 0, 4) == ([0, 2, 1, 4], [1, 2, 3])
+
+
+def test_distances_follow_the_direction_of_travel():
+    g = _one_way_toy([0, -1, 0, 0, 0, 0])
+    from_s, to_s = road_graph.distances(g, 0), road_graph.distances(g, 0, reverse=True)
+    assert from_s[2] == 7 and to_s[2] == 2                    # B -> S is allowed, S -> B goes round by A
+
+
+def test_the_ellipse_keeps_the_roads_of_allowed_routes_only():
+    g = _one_way_toy([0, -1, 0, 0, 0, 0])
+    dist_s, dist_t = road_graph.distances(g, 0), road_graph.distances(g, 4, reverse=True)
+    base = road_graph.shortest_path(g, g.length, 0, 4)
+    mask = road_graph.ellipse_mask(g, dist_s, dist_t, float(g.length[base[1]].sum()), 0.5)
+    # base S-A-D = 11, limit 16.5. S-A-B-C-D = 15 is allowed; S-B (only B -> S) is on no route from S to D that short
+    assert mask.tolist() == [True, False, True, True, True, True]
+
+
+def test_merged_chains_give_the_routes_of_the_full_graph_with_one_way_streets():
+    rng = np.random.default_rng(17)
+    found = 0
+    for share in (0.1, 0.3, 0.6):
+        for _ in range(15):
+            g = _random_graph(rng, one_way=share)
+            edges = np.flatnonzero(rng.random(g.m) < 0.9)
+            for _ in range(10):
+                s, t = (int(x) for x in rng.integers(g.n, size=2))
+                cost = g.length * rng.uniform(1, 5, g.m)
+                if rng.random() < 0.3:
+                    cost[rng.integers(g.m, size=5)] = 0.0
+                expected = road_graph.shortest_path(g, cost, s, t, edges)
+                assert road_graph.Network(g, edges, keep=(s, t)).path(cost, s, t) == expected
+                assert road_graph.Network(g, edges).path(cost, s, t) == expected
+                if expected is not None:
+                    found += 1
+                    assert _ridden_against(g, expected) == 0
+                    bound = road_graph.route_cost(cost, expected[1])
+                    assert road_graph.Network(g, edges, keep=(s, t)).path(cost, s, t, bound) == expected
+    assert found > 100
+
+
+def test_one_way_matrix_keeps_the_cheapest_edge_of_each_direction():
+    rng = np.random.default_rng(23)
+    for _ in range(30):
+        n, m = 10, 50
+        u, v = rng.integers(n, size=m), rng.integers(n, size=m)
+        direction = rng.choice([0, 1, -1], size=m).astype(np.int8)
+        cost = rng.integers(1, 4, size=m).astype(float)                       # many ties
+        ids = rng.permutation(1000)[:m]
+        matrix, keys, kept = road_graph._matrix(n, u, v, cost, ids, direction)
+        best = {}
+        for k in range(m):                                                    # the first cheapest edge of each arc
+            arcs = ([(u[k], v[k])] if direction[k] >= 0 else []) + ([(v[k], u[k])] if direction[k] <= 0 else [])
+            for arc in arcs:
+                if arc not in best or cost[k] < cost[best[arc]]:
+                    best[arc] = k
+        rows = np.repeat(np.arange(n), np.diff(matrix.indptr))
+        assert keys is None and (rows != matrix.indices).all()                # loops are never on a route
+        got = {(int(r), int(c)): int(i) for r, c, i in zip(rows, matrix.indices, kept)}
+        assert got == {a: int(ids[k]) for a, k in best.items() if a[0] != a[1]}
+        assert (matrix.data == np.maximum(np.array([cost[list(ids).index(i)] for i in kept]), 1e-6)).all()
+
+
+def test_the_sweep_and_the_search_with_one_way_streets():
+    from types import SimpleNamespace
+    rng = np.random.default_rng(29)
+    for _ in range(20):
+        g = _random_graph(rng, size=8, one_way=0.3)
+        s, t = (int(x) for x in rng.integers(g.n, size=2))
+        edges = np.arange(g.m)
+        mis = rng.random(g.m) * (rng.random(g.m) < 0.6)
+        network = road_graph.Network(g, edges, keep=(s, t))
+        swept = route_search._sweep(g, network, SimpleNamespace(s=s, t=t), mis, [])
+        assert swept == [road_graph.shortest_path(g, g.length * (1 + x * mis), s, t, edges) for x in route_search.SENSITIVITIES]

@@ -105,7 +105,7 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
     max_detour = detour_limit(base_length, max_detour, max_extra_m)
     reach = (1 + max_detour) * base_length                  # no node farther than this from s or t can be on an allowed route
     # dist_s goes beyond reach (it was needed to find t); a node that far is outside the ellipse all the same
-    ellipse = road_graph.ellipse_mask(graph, dist_s, road_graph.distances(graph, t, reach), base_length, max_detour)
+    ellipse = road_graph.ellipse_mask(graph, dist_s, road_graph.distances(graph, t, reach, reverse=True), base_length, max_detour)
     allowed = np.flatnonzero(ellipse)
     cells = _nearest_first(graph, graph.edge_cells(allowed), graph.route_coords(*base))
     return Prepared(s, t, (s_m, t_m), base[0], base[1], base_length, allowed, cells, max_detour)

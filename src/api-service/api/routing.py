@@ -64,7 +64,7 @@ class RoadConditions(BaseModel):
     unpaved: float = Field(ge=0, le=1)
     surface_mapped: float = Field(ge=0, le=1)
     traffic_lights: int = Field(ge=0)
-    against_one_way_m: int = Field(ge=0, description="Metres ridden against a one-way street (the search does not obey them)")
+    against_one_way_m: int = Field(ge=0, description="Metres ridden against a one-way street (the search keeps to them, so this is 0)")
     restricted_turns: int = Field(ge=0, description="Turns along the route that are signed as not allowed")
 
 
