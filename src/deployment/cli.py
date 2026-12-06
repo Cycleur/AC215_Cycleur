@@ -46,6 +46,7 @@ NETWORK_PY = "../model-training/package/trainer/network.py"    # same model code
 N_TEST = 50          # --test --service model checks this many validation cells
 TOLERANCE = 0.01     # training ran in float16 on a GPU, the service runs float32 on CPU, so scores differ a tiny bit
 BASELINE_MANIFEST = Path(__file__).resolve().parents[1] / "api-service" / "data" / "baselines" / "manifest.json"
+YARDSTICK_MIN_CELLS = 500   # the API's yardstick needs at least this many cells (api-service/api/yardstick.py MIN_CELLS)
 
 # Everything that differs between the three services
 #   invoker: who may call it, "allUsers" means public, otherwise the service account of the caller
@@ -225,8 +226,8 @@ def service_url(service, local):
 
 
 def check_baseline_model(health=None, local=False, fs=None):
-    """Deployment validation only; route requests never perform this comparison. Not local: the road networks in the
-    bucket must have a baseline for this model too (check_network_baselines)."""
+    """Deployment validation only; route requests never perform this comparison. Not local: the model's yardstick must
+    be in the bucket too (check_yardstick)."""
     try:
         manifest = json.loads(BASELINE_MANIFEST.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -246,25 +247,27 @@ def check_baseline_model(health=None, local=False, fs=None):
                            "Deployment is not valid; use a matching model and baseline before proceeding.")
     print(f"PASS: routing baselines match model {expected['run_id']} (training set {expected['training_id']})", flush=True)
     if not local:
-        check_network_baselines(expected["run_id"], fs)
+        check_yardstick(expected["run_id"], expected["training_id"], fs)
 
 
-def check_network_baselines(run_id, fs=None):
-    """Every road network in the bucket (networks/<network>/, written by region-builder) that has a baseline sample has
-    this model's scores of it. Without them the API would score the sample itself on the first precomputed ride
-    (docs/routing/network.md). A network without a sample (no cell scored in advance) needs none: its rides are coloured
-    against their own scored cells."""
+def check_yardstick(run_id, training_id, fs=None):
+    """The API measures every ride, live or precomputed, against the model's own predictions on its training places
+    (api-service/api/yardstick.py): predictions.parquet in the model's training run, with the scores the Model Service
+    returns (config.json targets). Without it every ride with a preference fails."""
     fs = fs or gcsfs.GCSFileSystem(token="google_default")
-    networks = sorted(path.split("/")[-2] for path in fs.glob(f"{BUCKET}/networks/*/network.json"))
-    sampled = [n for n in networks if fs.exists(f"{BUCKET}/networks/{n}/baselines/sample.parquet")]
-    missing = [n for n in sampled if not fs.exists(f"{BUCKET}/networks/{n}/baselines/{run_id}.parquet")]
-    if missing:
-        raise RuntimeError(f"Road network(s) {missing} have no baseline for model {run_id}: score the regions with this model "
-                           "(region-builder score), then run region-builder network-sync. Deployment is not valid.")
-    if sampled:
-        print(f"PASS: road networks {sampled} have baselines for model {run_id}", flush=True)
-    if unsampled := sorted(set(networks) - set(sampled)):
-        print(f"PASS: road networks {unsampled} have no cells scored in advance (no baseline needed)", flush=True)
+    src = f"{BUCKET}/results/{training_id}/final/{run_id}"
+    if not fs.exists(f"{src}/predictions.parquet"):
+        raise RuntimeError(f"Model {run_id} has no predictions.parquet in gs://{src}/, the yardstick the API measures rides "
+                           "against. Deployment is not valid.")
+    targets = json.loads(fs.cat(f"{src}/config.json"))["targets"]
+    frame = pd.read_parquet(io.BytesIO(fs.cat(f"{src}/predictions.parquet")))
+    if missing := [t for t in targets if t not in frame.columns]:
+        raise RuntimeError(f"gs://{src}/predictions.parquet has no column {missing[0]}: the yardstick needs the scores the "
+                           "Model Service returns. Deployment is not valid.")
+    if len(frame) < YARDSTICK_MIN_CELLS:
+        raise RuntimeError(f"gs://{src}/predictions.parquet has {len(frame)} cells, the yardstick needs at least "
+                           f"{YARDSTICK_MIN_CELLS}. Deployment is not valid.")
+    print(f"PASS: model {run_id} has its yardstick ({len(frame):,} validation cells with its {len(targets)} scores)", flush=True)
 
 
 # --test --service model: feature parity check. The service has to give the same scores as training did for 50 validation cells

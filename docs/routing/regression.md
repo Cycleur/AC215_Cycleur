@@ -220,6 +220,10 @@ As noted above, judge two deployed runs by the fit table rather than by "changed
 
 ## Live scores on the ride's own cells
 
+**Superseded later on 5 December 2026:** both modes now measure against the model's own yardstick
+([baseline-experiment.md](baseline-experiment.md#decision-2026-12-05-the-models-own-yardstick)). This section records what
+the ride's own cells did while they were used.
+
 Since `f9358bd`, live scores are measured against the cells of the ride itself instead of the area's fixed sample
 ([network.md](network.md#the-baseline)); precomputed scores keep the sample. Two local runs, on 5 December 2026, show what
 the scale alone does to the routes: the same precomputed scores, with `routing.baseline` returning `None` (what live mode

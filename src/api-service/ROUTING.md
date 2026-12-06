@@ -69,7 +69,8 @@ Browser ──► Next.js (frontend) ──► API service ──┬──► Mo
 |---|---|---|
 | Road graph | `regions/<region>/graph/{nodes,edges,restrictions}.parquet` in the bucket | Roads as nodes and edges; each edge knows the H3 cells it passes through |
 | Area scores | `regions/<region>/scores/<model_run_id>.parquet` in the bucket | Every cell scored in advance: used directly (precomputed mode) and as the yardstick for "good" and "poor" |
-| `regions.py` | `src/api-service/api/` | Reading a region's files (on first use, then kept in memory), the list of regions, the area baseline |
+| `regions.py` | `src/api-service/api/` | Reading a region's files (on first use, then kept in memory), the list of regions |
+| `yardstick.py` | `src/api-service/api/` | The model's yardstick: what every cell is measured against (read once from the training run's predictions) |
 | `road_graph.py` | `src/api-service/api/` | Loading the graph, snapping points, shortest paths, the detour ellipse |
 | `route_search.py` | `src/api-service/api/` | Preference to mismatch, road costs, candidate routes, choosing and naming the options |
 | `routing.py` | `src/api-service/api/` | Request and response models, orchestration of Gemini, the Model Service and the search, event stream |
@@ -160,13 +161,9 @@ lists the H3 cells of the first detour limit, nearest to the shortest route firs
 | `result` | the `/route` response | At the end |
 | `error` | `status`, `detail` | Instead of `result` when something fails after the stream has started |
 
-What `values` holds depends on the scale the colours are measured against ([4.5](#45-from-scores-to-mismatch-and-match)):
-
-- Precomputed scores, measured against the area's fixed sample: the cells of that batch only. A cell is coloured once.
-- Live scores (and an area without a sample), measured against the cells of this ride scored so far: every cell scored so
-  far, coloured again, so colours change while batches come back. Nothing is coloured until 300 cells with a score are back
-  (or all cells, in a small area), and a full recolour is sent at most once a second (`routing.LIVE_MIN_CELLS`,
-  `LIVE_RECOLOUR_S`); the last one, with every cell back, always goes out. Events in between carry only `done`.
+`values` holds the cells of that batch, each coloured once on the model's yardstick
+([4.5](#45-from-scores-to-mismatch-and-match)), for live and precomputed scores alike. A cell without a score is sent with
+`null`. Without a preference, `values` is empty and the event carries only `done`.
 
 ### 3.5 Errors
 
@@ -284,18 +281,18 @@ Shape of a `/route` response (abridged):
 
 For every cell with scores `x` (15 values):
 
-1. **Standardize against the baseline.** For each dimension, `z = clip((x − mean) / σ, −3, 3)`, where `mean` and `σ` come from the
-   baseline cells and `σ` has a floor of 0.05 (so that dimensions that barely vary in the area are not blown up). With
-   precomputed scores the baseline is the area's fixed sample (`routing.baseline`). Live scores are the only scores known
-   for the area, so their baseline is the cells of the ride that have a score; while scoring, the cells scored so far.
+1. **Standardize against the yardstick.** For each dimension, `z = clip((x − mean) / σ, −3, 3)`, where `mean` and `σ` come
+   from the yardstick cells and `σ` has a floor of 0.05 (so that dimensions that barely vary are not blown up). The
+   yardstick is the model's own predictions on its training places (`api/yardstick.py`: about 21,000 cells from 25 places
+   in 6 states for the current model), the same for live and precomputed scores and for every place.
 2. **Weighted sum.** `t = Σ direction_d × z_d`. A higher `t` means a better fit.
-3. **Stretch to 0–1.** `lo` and `hi` are the 10th and 90th percentile of `t` over the baseline cells. The mismatch is
-   `1 − clip((t − lo) / (hi − lo), 0, 1)`: a cell as poor as the worst 10 % of the area has mismatch 1, one as good as the best
-   10 % has mismatch 0. (If `hi − lo` is practically zero, every mismatch is 0.)
+3. **Stretch to 0–1.** `lo` and `hi` are the 2nd and 98th percentile of `t` over the yardstick cells (`route_search.STRETCH`).
+   The mismatch is `1 − clip((t − lo) / (hi − lo), 0, 1)`: a cell as poor as the worst 2 % of the yardstick has mismatch 1,
+   one as good as the best 2 % has mismatch 0. (If `hi − lo` is practically zero, every mismatch is 0.)
 4. **Must-have.** If a `must_have` dimension has a raw score below 0.1, the cell's mismatch is 1.
 
-Because the yardstick is the whole area (not just the cells of this request), a cell's value depends only on its own scores and
-the preference. It does not change while other cells are still being scored, and it means the same for every trip.
+Because the yardstick is fixed (not the cells of this request or this place), a cell's value depends only on its own scores
+and the preference. It does not change while other cells are still being scored, and it means the same for every trip.
 
 Then:
 
@@ -385,7 +382,7 @@ start        preference         cells  cells  cells ...        expand        cel
 ```
 
 - The first event is sent immediately. A `cells` batch is coloured as soon as the preference is known (usually before the
-  first batch is back): on the area's fixed sample, or, for live scores, on the cells scored so far ([3.4](#34-events-of-routestream)).
+  first batch is back), on the model's yardstick ([3.4](#34-events-of-routestream)).
 - Batches arrive in completion order. Each is a sample of the whole area, so the map fills in evenly; the app reveals the
   colours from the shortest route outwards as the count of cells back grows.
 - When the detour limit widens, an `expand` event adds the new cells to the progress total, and their batches follow.
@@ -456,9 +453,9 @@ takes about 160 MB (600 MB as Python lists before). The API has 8 GiB for up to 
 cells without one to the Model Service; `live` sends every cell, every time (it skips the score cache, and the app does
 not score ahead in live mode), so a live request always shows the GPUs' real speed. Each `route_completed` log line
 has `score_source`, `cells_precomputed`, `cells_cached`, `model_batch_count` and `timings_ms` (prepare, parse_and_predict,
-search, response). With precomputed scores, the area's fixed sample is the baseline that defines "good" and
-"poor" ([4.5](#45-from-scores-to-mismatch-and-match)). Live scores are measured against the cells of the ride itself, so the
-same cell can get another colour on another ride, and a live ride can choose other routes than a precomputed one.
+search, response). Both modes measure "good" and "poor" against the model's yardstick
+([4.5](#45-from-scores-to-mismatch-and-match)), so a cell has the same colour in both and in every ride: they differ only in
+where the scores come from.
 
 ### 7.3 Adding another area
 

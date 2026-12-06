@@ -114,11 +114,9 @@ def precomputed(region_id: str, cell_ids) -> list[TileScore]:
 
 
 def baseline(region_id: str) -> np.ndarray | None:
-    """The area baseline: (cells, 15) raw scores of the whole region in DIMENSION_NAMES order, the fixed yardstick for
-    route matching; None when the region has no scores for the current model.
-
-    Standardizing a cell against the whole area (instead of only the cells of one request) makes its match value depend
-    only on its own scores and the preference, so colours do not shift while predictions arrive batch by batch.
+    """(cells, 15) raw scores of the whole region in DIMENSION_NAMES order; None when the region has no scores for the
+    current model. The app measures against the model's yardstick (api/yardstick.py), not this: it is kept for
+    regression/baseline_experiment.py, which compares the two.
     """
     try:
         found = scores(region_id)

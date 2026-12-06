@@ -1,7 +1,7 @@
 """The routing regression cases (cases.json), and the inputs route_search needs to run one of them.
 
 build() reads a case the way the API reads a request with precomputed scores: the road graph, prepare(), the region's
-scores of the cells under the detour ellipse and the area baseline. A search algorithm can be developed and checked on
+scores of the cells under the detour ellipse and the model's yardstick (api/yardstick.py). A search algorithm can be developed and checked on
 it without the API, Gemini or the Model Service:
 
     # REGIONS_ROOT=tests/data/regions (the Boston test region, in git), from src/api-service
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from api import network, regions, road_graph, route_search, routing
+from api import network, regions, road_graph, route_search, routing, yardstick
 from api.schemas import DIMENSION_NAMES
 
 FILE = Path(__file__).with_name("cases.json")
@@ -55,7 +55,7 @@ class Built:
     graph: road_graph.Graph
     prep: route_search.Prepared
     X: np.ndarray                         # raw scores of prep.cells, DIMENSION_NAMES order (NaN row: no score)
-    reference: np.ndarray | None          # the baseline (routing.baseline): what "good" and "poor" are measured against
+    reference: np.ndarray | None          # the model's yardstick (api/yardstick.py): what "good" and "poor" are measured against
     weights: np.ndarray                   # one per dimension, -1..1
     must_have: list[int] = field(default_factory=list)
 
@@ -110,5 +110,5 @@ def build(case: Case, preference: str | None = None, max_detour: float | None = 
     (o_lat, o_lon), (d_lat, d_lon) = case.origin, case.destination
     graph = routing.graph_for(case.region, (o_lon, o_lat), (d_lon, d_lat), max_detour, max_extra_m)
     prep = route_search.prepare(graph, (o_lon, o_lat), (d_lon, d_lat), max_detour, max_extra_m)
-    return Built(case, graph, prep, scores_for(case.region, prep.cell_ids(graph)), routing.baseline(case.region),
+    return Built(case, graph, prep, scores_for(case.region, prep.cell_ids(graph)), yardstick.current(),
                  weights(preference), must_have(preference))

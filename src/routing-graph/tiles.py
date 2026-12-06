@@ -11,8 +11,9 @@
 #   restrictions.parquet                  from_way, via (node number), to_way, kind: the whole network's turn restrictions
 #   cells/<tile>.parquet                  h3_index of the cells with an aerial tile (the only ones the Model Service can score)
 #   scores/<model_run_id>/<tile>.parquet  h3_index + the 15 scores, computed in advance
-#   baselines/sample.parquet              h3_index of 2,000 scored cells drawn once: what "good" is measured against
-#   baselines/<model_run_id>.parquet      h3_index + that model's 15 scores of the sample (docs/routing/baseline-experiment.md)
+#   baselines/sample.parquet              h3_index of 2,000 scored cells drawn once (the API no longer reads it: it measures
+#                                         against the model's own yardstick, docs/routing/baseline-experiment.md)
+#   baselines/<model_run_id>.parquet      h3_index + that model's 15 scores of the sample (not read by the API either)
 #
 # An edge is stored in the tile of its u node, and a tile's nodes are its own nodes plus the far ends of its edges, so any
 # set of tiles joins into one graph by the node numbers. A cell (H3 resolution 10) belongs to the tile of its parent.

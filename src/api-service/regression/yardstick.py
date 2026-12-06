@@ -3,7 +3,7 @@
 A snapshot's own `match` values were measured with whatever baseline and code that run used; if a change touches the
 baseline (stage 1) or the matching, its numbers move even for the same street. Here every route of both runs is
 re-measured the same way: points every 20 m along the route's geometry, the H3 cell (resolution 10) under each point,
-the region's precomputed scores of those cells, mismatch against the current region baseline (route_search.cell_mismatch),
+the region's precomputed scores of those cells, mismatch against the model's yardstick (api/yardstick.py, as in the app),
 match = 1 - the mean over the points. Cells without a score count as neutral, as in the search.
 
 Needs REGIONS_ROOT (or the bucket) for the region's scores; the preference comes from cases.json by the row's name.
@@ -11,7 +11,8 @@ Needs REGIONS_ROOT (or the bucket) for the region's scores; the preference comes
 import h3
 import numpy as np
 
-from api import regions, route_search
+from api import route_search
+from api import yardstick as model_yardstick
 from api.road_graph import metres_per_degree
 from regression.cases import PREFERENCES, must_have, scores_for, weights
 from regression.run import route_coords
@@ -36,7 +37,7 @@ def fixed_matches(row: dict) -> list[float] | None:
     if row.get("status") != "ok" or any(route_coords(r) is None for r in row["routes"]) or row["preference"] not in PREFERENCES:
         return None
     direction, intensity = route_search.split_preference(weights(row["preference"]))
-    reference = regions.baseline(row["region"])
+    reference = model_yardstick.current()
     out = []
     for route in row["routes"]:
         cells = _cells_along(route_coords(route))

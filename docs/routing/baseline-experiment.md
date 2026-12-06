@@ -86,9 +86,66 @@ Model `dinov2_s-linear-seed42-ebcc811f`. Raw results: [`regression/snapshots/bas
 
 None of this changes code yet. `regions.baseline` stays as it is until stage 2 defines where tiles and baselines are stored.
 
-**Later (2026-12-05): live scores use the ride's own cells.** Other states (California, Texas) will have no cell scored in
-advance, so no sample to measure against: live scores are the only scores known there. Live mode now measures every ride
-against its own scored cells, in Greater Boston too, and recolours the cells scored so far after each batch. Precomputed
-mode keeps the fixed sample. The costs: the first colours move most (they wait for 300 cells with a score, and each batch is
-a sample of the whole area, not a band), and a colour compares a place only with the rest of that ride (`request` above).
-See [network.md](network.md#the-baseline).
+**Later (2026-12-05, for a few hours): live scores used the ride's own cells** (`request` above), recoloured after each batch,
+because no area sample can exist where nothing is scored in advance. Replaced the same day by the decision below.
+
+## Decision (2026-12-05): the model's own yardstick
+
+Live mode is the product in real use. The model keeps changing, so no place is scored in advance: only the road network
+and the aerial imagery are prepared. Later the states and the region picker may go away too. So a live ride cannot be
+measured against anything scored per area (`region`, `sample_<n>`). Precomputed mode is a demo of the same app once the
+whole country can be rescored after each model; it should behave like live mode, only faster.
+
+`model_mix` is the only yardstick that needs nothing scored in advance: every training run writes it. Both modes now use
+it, with the stretch widened from the 10th..90th to the 2nd..98th percentile (`route_search.STRETCH`).
+
+- `api/yardstick.py` reads `results/<training_id>/final/<model_run_id>/predictions.parquet` (and `predictions_train.parquet`
+  when the run wrote it) once per process, for the model in `data/baselines/manifest.json`. For the current model that is
+  21,274 cells.
+- Each batch of live scores is coloured once, as it comes back: nothing waits for 300 cells, nothing is recoloured.
+- The deploy (`src/deployment/cli.py`, `check_yardstick`) refuses a model without `predictions.parquet` holding the
+  scores the Model Service returns.
+
+### Tested again before the change
+
+Same model, 28 regression cases × 5 preferences; `model_mix_wide` is `model_mix` with the 2..98 stretch.
+
+| Baseline | Same street changes third between rides | Cells changing third vs `region` | Recommended route detour | Longest detour | Recommended route's match (by `region`) | Live mode can use it |
+|---|---|---|---|---|---|---|
+| `request` | 39 % | 37 % | +36 % | +50 % | 0.517 | yes |
+| `region` | 0 % | 0 % | +33 % | +38 % | 0.500 | no |
+| `model_mix` | 0 % | 20 % | +33 % | +45 % | 0.504 | yes |
+| `model_mix_wide` | 0 % | 22 % | **+29 %** | **+37 %** | 0.493 | yes |
+
+Only the validation predictions (2,876 cells, what newer training runs write) gave the same results as validation and
+training together (21,274).
+
+**The 10..90 stretch put too many cells at the top.** Measured against the training places, Greater Boston is greener
+than most of them. With 10..90, 45 % of its cells had the best possible match for shade, 42 % for green and 27 % for
+quiet, and the search could not tell them apart. With 2..98: 14 %, 8 % and 7 %.
+
+**The model's country-wide verdicts match the street-view labels.** For 26 places in 6 states, the share of cells in the
+good third, by the model's scores against `model_mix`, against the share by the street-view labels measured against the
+labels of the same training cells:
+
+| "Quiet": share of cells in the good third | The place's own cells | `model_mix` | Street-view labels |
+|---|---|---|---|
+| Downtown Boston (a test place, never seen in training) | 44 % | 5 % | 5 % |
+| Seattle | 59 % | 7 % | 8 % |
+| San Francisco | 36 % | 8 % | 8 % |
+| Napa farmland | 63 % | 76 % | 78 % |
+| Hadley farmland | 66 % | 74 % | 74 % |
+
+Over all 26 places, `model_mix` is within 1 to 4 points of the labels on average for each of the five preferences. This
+shows the model can tell places apart well enough for one country-wide scale. That "good" should mean good compared with
+the whole country is the product decision.
+
+**What it costs.**
+- In dense downtowns most cells are poor for "quiet": 45 to 58 % of cells change third against `region` for that
+  preference. The search still picks the quietest streets available there.
+- The training places are 25 places in 6 states, only 4 % of their cells in Massachusetts. More suburbs and countryside
+  in the training data would make the yardstick more representative.
+- A new model brings a new yardstick, so colours can move slightly after a retrain.
+- Any model the Model Service runs must ship `predictions.parquet` with the same 15 scores it returns. A model whose
+  predictions have other columns (such as the 29 `street__` / `aerial__` outputs of the multitask runs) needs them turned
+  into those 15 scores first, the same way the Model Service does.

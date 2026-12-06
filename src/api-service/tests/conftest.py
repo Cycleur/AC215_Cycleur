@@ -3,6 +3,8 @@ from pathlib import Path
 
 # Regions come from tests/data/regions (Boston's graph, scores and cells) instead of the bucket; set before api is imported
 os.environ.setdefault("REGIONS_ROOT", str(Path(__file__).parent / "data" / "regions"))
+# The model's yardstick: 1,000 cells drawn from the current model's validation predictions (predictions.parquet)
+os.environ.setdefault("YARDSTICK_FILE", str(Path(__file__).parent / "data" / "yardstick.parquet"))
 
 import pytest  # noqa: E402
 

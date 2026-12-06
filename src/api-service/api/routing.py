@@ -18,7 +18,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
-from api import model_client, network, preference_parser, regions, road_graph, route_search, score_cache
+from api import model_client, network, preference_parser, regions, road_graph, route_search, score_cache, yardstick
 from api.schemas import DIMENSION_NAMES, DimensionWeight, TileScore
 from api.logging import record_fields
 
@@ -202,19 +202,6 @@ def plan(request: RoutePlanRequest) -> RoutePlan:
     return RoutePlan(region_id=request.region_id, shortest=_shortest_option(graph, prep), cells=prep.cell_ids(graph))
 
 
-def baseline(region_id: str) -> np.ndarray | None:
-    """What a cell's scores are measured against (route_search.cell_mismatch): on a network, its fixed sample of cells
-    scored by the current model; on a region's own graph, every cell of the region scored in advance."""
-    net = network.of_region(region_id)
-    return net.baseline(regions.MODEL_RUN_ID) if net is not None else regions.baseline(region_id)
-
-
-# Live scores are the only scores known for an area, so they are measured against the cells of the ride scored so far,
-# and every coloured cell is coloured again as more come back. The first colours wait for LIVE_MIN_CELLS cells with a
-# score (or every cell back, in a small area): fewer give a scale that jumps. A full recolour is sent at most every
-# LIVE_RECOLOUR_S seconds; the last one, with every cell back, always goes out.
-LIVE_MIN_CELLS = 300
-LIVE_RECOLOUR_S = 1.0
 # Below this share of cells with a score, the preference cannot tell routes apart (a cell without a score counts as neutral):
 # the search is skipped and the shortest route is given. Every routed regression case has at least 63 % (Worcester).
 MIN_SCORED_SHARE = 0.2
@@ -233,12 +220,12 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         timings[name] = round((now - last) * 1000, 1)
         last = now
 
-    # What "good" is measured against: precomputed scores against the area's fixed sample; live scores (and an area
-    # without a sample) against the cells of this ride scored so far.
-    reference = None if request.score_source == "live" else baseline(request.region_id)
+    # What "good" is measured against, for live and precomputed scores alike: the model's own yardstick (api/yardstick.py).
+    # It does not depend on the place or the ride, so each batch is coloured once, as soon as it is back.
+    reference = yardstick.current()
     text = request.text.strip()
     scores: dict[str, np.ndarray] = {}      # raw scores of every cell asked for so far (NaN row = no prediction)
-    parsing, streamed, pending = None, False, False
+    parsing, streamed = None, False
 
     def colours(ids, mismatch):
         return [[c, None if np.isnan(m) else round(1 - float(m), 3)] for c, m in zip(ids, mismatch)]
@@ -248,30 +235,20 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         new = [c for c in cell_ids if c not in scores]
         if not new:
             return
-        done, with_score, sent_at = 0, 0, -np.inf
+        done = 0
 
         def on_batch(rows):
-            nonlocal streamed, pending, done, with_score, sent_at
+            nonlocal streamed, done
             matrix = _scores_matrix(rows)
             for row, vector in zip(rows, matrix):
                 scores[row.h3_index] = vector
             done += len(rows)
-            with_score += int((~np.isnan(matrix).any(axis=1)).sum())
             preference = parsing.result().preference         # colours need the preference (usually ready before the first batch)
             direction, intensity = route_search.split_preference(_vector(preference))
             must_have = [DIMENSION_NAMES.index(name) for name in preference.must_have]
             values = []
-            if intensity > 0 and reference is not None:
-                # A fixed scale: each cell is coloured once, as its batch comes back
+            if intensity > 0:           # a fixed scale: each cell is coloured once, as its batch comes back
                 values = colours([row.h3_index for row in rows], route_search.cell_mismatch(matrix, direction, must_have, reference))
-            elif intensity > 0 and (with_score >= LIVE_MIN_CELLS or done >= len(new)):
-                # The scale is the cells scored so far, so every cell scored so far is coloured again
-                if done >= len(new) or time.perf_counter() - sent_at >= LIVE_RECOLOUR_S:
-                    ids = list(scores)
-                    values = colours(ids, route_search.cell_mismatch(np.array([scores[c] for c in ids]), direction, must_have))
-                    sent_at, pending = time.perf_counter(), False
-                else:
-                    pending = True
             streamed = streamed or bool(values)
             emit({"type": "cells", "values": values, "done": done})
 
@@ -314,8 +291,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         result = route_search.shortest_only(graph, prep, X, weights, must_have, reference)
     else:
         result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True)
-    if scored and (not streamed or pending) and result.intensity > 0:
-        # Colours that were not sent while scoring (or not in their last state): every cell, on the final scale
+    if scored and not streamed and result.intensity > 0:
+        # Colours that were not sent while scoring (a client that does not report batches): every cell at once
         emit({"type": "cells", "values": colours([graph.cell_list[i] for i in prep.cells], result.mismatch), "done": len(scores)})
     lap("search")
 
@@ -336,8 +313,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     kind_of = {id(c): kind for kind, c in result.options.items()} | {id(result.shortest): "shortest"}
     candidates = [RouteCandidate(detour=round(c.length_m / prep.base_length - 1, 4), match=round(c.match, 4), kind=kind_of.get(id(c)))
                   for c in result.candidates]
-    base = reference if reference is not None else X[~np.isnan(X).any(axis=1)]          # the scale the colours used
-    area_mean = {DIMENSION_NAMES[i]: round(float(base[:, i].mean()), 4) for i in cared} if len(base) else {}
+    area_mean = {DIMENSION_NAMES[i]: round(float(reference[:, i].mean()), 4) for i in cared}      # the yardstick's typical cell
     lap("response")
 
     # one log line per request with where the time went: prepare, parse_and_predict, search, response (ms)
@@ -369,8 +345,7 @@ def stream(request: RouteRequest, graph, prep):
 
     Events: start {cells_total}, preference {weights, must_have, intensity, used_fallback},
     cells {values: [[h3_index, match or null], ...], done} (match 0 = poor, 1 = good; one per finished batch, done = cells
-    back so far; with a fixed scale the batch's own cells, with a live scale every cell scored so far, coloured again,
-    or none while too few are back),
+    back so far; the batch's own cells, each coloured once, none without a preference),
     then result {...RouteResponse} or error {status, detail}."""
     events: queue.Queue = queue.Queue()
 

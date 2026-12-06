@@ -208,31 +208,39 @@ def test_api_version_mismatch_prevents_deployment(monkeypatch):
     client.create_service.assert_not_called()
 
 
-def test_every_road_network_with_a_sample_needs_a_baseline_for_the_model(monkeypatch, capsys):
+def test_the_model_needs_its_yardstick_in_the_bucket(monkeypatch, capsys):
+    src = f"{cli.BUCKET}/results/set-1/final/run-1"
+    files = {f"{src}/config.json": json.dumps({"targets": ["tree_canopy", "water_access"]}).encode()}
     fs = Mock()
-    fs.glob.return_value = [f"{cli.BUCKET}/networks/us_ma/network.json", f"{cli.BUCKET}/networks/us_ri/network.json"]
-    fs.exists.side_effect = lambda path: "us_ma" in path or path.endswith("sample.parquet")
-    with pytest.raises(RuntimeError, match=r"\['us_ri'\] have no baseline for model run-1"):
-        cli.check_network_baselines("run-1", fs)
-    fs.exists.side_effect = lambda path: True
-    cli.check_network_baselines("run-1", fs)
-    fs.exists.assert_any_call(f"{cli.BUCKET}/networks/us_ri/baselines/run-1.parquet")
-    fs.exists.side_effect = lambda path: "us_ma" in path                # us_ri: no cell scored in advance, so no sample
-    capsys.readouterr()
-    cli.check_network_baselines("run-1", fs)
-    assert "['us_ri'] have no cells scored in advance" in capsys.readouterr().out
-    fs.glob.return_value = []                                          # no networks yet: nothing to check
-    cli.check_network_baselines("run-1", fs)
+    fs.exists.side_effect = lambda path: path in files
+    fs.cat.side_effect = lambda path: files[path]
+
+    def predictions(rows, columns=("tree_canopy", "water_access")):
+        out = io.BytesIO()
+        pd.DataFrame({c: [0.5] * rows for c in columns}).to_parquet(out)
+        files[f"{src}/predictions.parquet"] = out.getvalue()
+
+    with pytest.raises(RuntimeError, match="no predictions.parquet"):
+        cli.check_yardstick("run-1", "set-1", fs)
+    predictions(1000, ["tree_canopy"])
+    with pytest.raises(RuntimeError, match="no column water_access"):
+        cli.check_yardstick("run-1", "set-1", fs)
+    predictions(cli.YARDSTICK_MIN_CELLS - 1)
+    with pytest.raises(RuntimeError, match="needs at least 500"):
+        cli.check_yardstick("run-1", "set-1", fs)
+    predictions(1000)
+    cli.check_yardstick("run-1", "set-1", fs)
+    assert "PASS: model run-1 has its yardstick (1,000 validation cells with its 2 scores)" in capsys.readouterr().out
 
 
-def test_the_network_check_runs_for_cloud_deploys_only(monkeypatch, tmp_path):
+def test_the_yardstick_check_runs_for_cloud_deploys_only(monkeypatch, tmp_path):
     manifest = tmp_path / "manifest.json"
     manifest.write_text(json.dumps({"model_run_id": cli.RUN_ID, "training_id": cli.TRAINING_ID}))
     monkeypatch.setattr(cli, "BASELINE_MANIFEST", manifest)
-    networks = Mock()
-    monkeypatch.setattr(cli, "check_network_baselines", networks)
+    check = Mock()
+    monkeypatch.setattr(cli, "check_yardstick", check)
     health = {"run_id": cli.RUN_ID, "training_id": cli.TRAINING_ID}
     cli.check_baseline_model(health, local=True)
-    networks.assert_not_called()
+    check.assert_not_called()
     cli.check_baseline_model(health)
-    networks.assert_called_once_with(cli.RUN_ID, None)
+    check.assert_called_once_with(cli.RUN_ID, cli.TRAINING_ID, None)

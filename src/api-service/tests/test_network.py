@@ -214,7 +214,7 @@ def ride(case, **extra):
 
 @pytest.mark.parametrize("case", [c for c in CASES if c.name in ("harvard_south_end", "south_end_jamaica_pond")], ids=lambda c: c.name)
 def test_the_api_plans_the_same_routes_on_tiles(case, no_model, monkeypatch):
-    monkeypatch.setattr(routing, "baseline", routing.regions.baseline)     # one yardstick for both: only the tiles differ
+    # both are measured against the model's yardstick: only the tiles differ
     whole = client.post("/route", json=ride(case)).json()
     monkeypatch.setattr(network, "ROOT", str(NETWORKS))
     network.clear()
@@ -255,50 +255,6 @@ def test_scores_come_from_the_network_tiles(tiles):
     assert {s.h3_index: s.scores for s in scores} == {s.h3_index: s.scores for s in expected}
     assert tiles.precomputed("another-model", cells) == []
     assert set(DIMENSION_NAMES) == set(scores[0].scores) and np.isfinite(list(scores[0].scores.values())).all()
-
-
-# ---------- the baseline ----------
-
-def test_the_baseline_is_the_networks_sample_scored_by_the_model(tiles, monkeypatch):
-    X = tiles.baseline(routing.regions.MODEL_RUN_ID)
-    sample = pq.read_table(NETWORKS / "boston" / "baselines" / "sample.parquet")["h3_index"].to_pylist()
-    expected = routing.regions.precomputed(REGION, sample)
-    assert X.shape == (len(sample), len(DIMENSION_NAMES)) == (2000, 15)
-    assert np.allclose(X, [[s.scores[name] for name in DIMENSION_NAMES] for s in expected])
-    assert routing.baseline(REGION) is X                                  # the API measures against it
-    monkeypatch.setattr(network, "ROOT", None)
-    network.clear()
-    assert routing.baseline(REGION).shape[0] == 2009                       # without the network: the whole region
-
-
-def test_for_a_model_without_its_file_the_model_scores_the_sample_once(tiles, monkeypatch):
-    sent = []
-
-    def predict(cells, on_batch=None):
-        sent.append([t.h3_index for t in cells])
-        return [TileScore(h3_index=t.h3_index, scores=dict.fromkeys(DIMENSION_NAMES, 0.5)) for t in cells]
-
-    monkeypatch.setattr(model_client, "predict", predict)
-    X = tiles.baseline("new-model")
-    assert X.shape == (2000, 15) and np.all(X == 0.5)
-    assert tiles.baseline("new-model") is X and len(sent) == 1 and len(sent[0]) == 2000
-
-
-def test_a_model_that_cannot_score_the_sample_is_an_error_not_another_yardstick(tiles, monkeypatch):
-    monkeypatch.setattr(model_client, "predict", lambda cells, on_batch=None:
-                        [TileScore(h3_index=t.h3_index, scores=None, status="not_downloaded") for t in cells])
-    with pytest.raises(model_client.ModelServiceError, match="scored 0 of the 2000 baseline cells"):
-        tiles.baseline("new-model")
-    assert "new-model" not in tiles._baselines                            # asked again next time
-
-
-def test_a_network_without_a_sample_has_no_baseline(tmp_path, monkeypatch):
-    nodes = [(-71.100, 42.350), (-71.098, 42.350)]
-    _write_network(tmp_path, nodes, [(0, 1, 165)])
-    monkeypatch.setattr(network, "ROOT", str(tmp_path))
-    network.clear()
-    assert network.of_region("tiny_region").baseline("any-model") is None
-    network.clear()
 
 
 def test_joined_graphs_and_prepared_rides_are_kept_within_a_number_of_nodes(tiles, monkeypatch):

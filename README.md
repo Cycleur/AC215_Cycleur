@@ -187,13 +187,18 @@ cloud pieces and plain YAML for the workloads, all in `src/deployment/`. No serv
 | Pod (namespace `greenpath`) | Copies | Node pool | Memory (request / limit) |
 |---|---|---|---|
 | frontend | 2 | web: 3 × e2-standard-2 | 256 MiB / 512 MiB |
-| api-service | 2 | web | 1 GiB / 4 GiB (each region it serves stays in memory) |
-| rag-service, vector-db (Chroma) | 1 each | web | 512 MiB / 1 GiB |
-| model-service | 4, one per node, 3 CPUs each | model: 4 × e2-standard-4, model pods only | 4 GiB / 8 GiB |
+| api-service | 14, 900m CPU each (one route at a time per pod) | api: 2 × n2-standard-8, API pods only | 3 GiB / 4 GiB (the tiles it has read stay in memory) |
+| rag-service | 2 | web | 512 MiB / 1 GiB |
+| vector-db (Chroma) | 1 | web | 512 MiB / 1 GiB |
+| model-service | 1, 3 CPUs | model: 1 × e2-standard-4, model pods only | 4 GiB / 8 GiB |
 
-- There is one public entrance: a Gateway (Google's global load balancer) on a static IP. It sends everything to the
-  frontend, with a 15-minute timeout for long route streams. Inside the cluster, services call each other by name
-  (`http://api-service:9000`).
+- There is one public entrance: a Gateway (Google's global load balancer) on a static IP, with a 15-minute timeout for
+  long route streams. Route requests (`/api/route…`) go straight to the API pods, and a cookie keeps one rider on one
+  pod, which keeps the ride it prepared; everything else goes to the frontend. Inside the cluster, services call each
+  other by name (`http://api-service:9000`).
+- GKE serves precomputed scores only: the frontend hides live scores (`LIVE_SCORES=off`), and one CPU model pod is kept
+  for the structure. Route searches are what take CPU, so the API has 14 pods: about 10 riders clicking at once rarely
+  wait for one another.
 - The nodes are private: they reach the outside APIs through Cloud NAT. Pods act as the same Google service accounts as
   on Cloud Run (Workload Identity), so there are no key files.
 - `deploy-k8s.sh` turns `TOMTOM_API_KEY` and `SUNSETHUE_API_KEY` from `.env` into Secrets. Both are optional.
@@ -208,7 +213,7 @@ cd /app/src/deployment/deploy_k8s    && pulumi stack select dev --create && pulu
 cd /app/src/deployment && ./scripts/deploy-k8s.sh                                                       # prints http://<IP>
 ```
 
-Check it with `kubectl -n greenpath get pods -o wide`: there should be 10 pods. The cluster bills by the hour, so take
+Check it with `kubectl -n greenpath get pods -o wide`: there should be 20 pods. The cluster bills by the hour, so take
 it down with `./scripts/destroy-k8s.sh` when you are done (the IP and the images stay). Details are in
 [src/deployment/README.md](src/deployment/README.md).
 
@@ -259,7 +264,9 @@ The menu under the message box has three settings:
   - Switching back to Medium or to Precomputed turns the GPUs off at once.
 
 Both modes use the same model. `src/api-service/data/baselines/manifest.json` names the `model_run_id`. The deployment
-tool refuses to deploy the API if the Model Service's `/health` reports a different one.
+tool refuses to deploy the API if the Model Service's `/health` reports a different one. Both modes also measure "good"
+against the same yardstick: the model's own predictions on its training places (`src/api-service/api/yardstick.py`), so a
+street has the same colour in both.
 
 ### Cloud Run and GKE: two deployments of the same images
 
@@ -336,7 +343,7 @@ GitHub Actions checks every push and pull request:
 | rag-service | 55 | 87% |
 | model-service | 19 | 99% |
 | frontend | 48 (plus ESLint and `next build`) | not measured |
-| data-processor, deployment, region-builder, routing-graph | 11, 16, 4, 16 | not measured |
+| data-processor, deployment, region-builder, routing-graph | 11, 16, 5, 16 | not measured |
 | Whole app (system test) | 5 | n/a |
 
 CI fails if coverage of a Python service drops below 70% (the course asks for 50%). CI builds images but does not push

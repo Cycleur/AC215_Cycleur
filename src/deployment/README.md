@@ -22,6 +22,8 @@ The deployment CLI compares its `model_run_id` and `training_id` with Model Serv
 before deploying the API, after deploying the model, and during `--test` validation.
 A missing/invalid manifest, unavailable health endpoint, or version mismatch fails the command;
 a model mismatch after rollout means that rollout is not considered valid. No per-request check is added.
+For cloud deploys it also checks that the model's yardstick is in the bucket: `predictions.parquet` in the model's training
+run, with the scores the Model Service returns (`check_yardstick`). The API measures every ride against it.
 
 ```sh
 # Mac: push the image of the service you changed
@@ -89,14 +91,15 @@ the moment it is created, not backwards; with little traffic, look at the last 7
 ## Kubernetes on GKE
 
 The same images on a GKE cluster, built the way the Kubernetes tutorial builds it: Pulumi for the cloud pieces,
-plain YAML for the workloads. The model runs on CPUs for now (GKE has no L4 quota yet).
+plain YAML for the workloads. GKE serves precomputed scores only: it has no L4 quota, so the frontend hides live
+scores (`LIVE_SCORES=off`) and one CPU model pod is kept for the structure.
 
 | In the cluster (namespace `greenpath`) | Copies | Where | What it is |
 |---|---|---|---|
-| `frontend` | 2 | web pool | The page (Next.js); forwards `/api/*` to the API. The only thing reached from outside, through the Gateway |
-| `api-service` | 2 | web pool | Reads the ride with Gemini, plans the routes, sends at most 4 batches at once to the model |
-| `model-service` | 4 | model pool, one per node | Scores the cells, 3 CPUs each |
-| `rag-service` | 1 | web pool | Answers questions with Gemini and Chroma |
+| `frontend` | 2 | web pool | The page (Next.js); forwards the other `/api/*` calls to the API. Reached from outside through the Gateway |
+| `api-service` | 14 | api pool, 7 per node | Reads the ride with Gemini, plans the routes. One route at a time per pod, so 14 at once. Route requests come straight from the Gateway, one rider to one pod |
+| `model-service` | 1 | model pool | Scores the cells on 3 CPUs (only for live scores, which are hidden here) |
+| `rag-service` | 2 | web pool | Answers questions with Gemini and Chroma |
 | `vector-db` | 1 | web pool | Chroma; restores the knowledge from Cloud Storage when it starts, as on Cloud Run |
 
 Run everything in the deployment container. First time only: push the model image with
@@ -107,21 +110,23 @@ Run everything in the deployment container. First time only: push the model imag
 cd /app/src/deployment/deploy_base && pulumi stack select dev --create && pulumi up --stack dev -y
 # Build and push frontend, api, rag and chroma (tagged by a hash of their files); pin the model image
 cd /app/src/deployment/deploy_images && pulumi stack select dev --create && pulumi up --stack dev -y
-# The network, the cluster and its two node pools (3 x e2-standard-2, 4 x e2-standard-4), about 10 minutes
+# The network, the cluster and its three node pools (web 3 x e2-standard-2, api 2 x n2-standard-8,
+# model 1 x e2-standard-4), about 10 minutes
 cd /app/src/deployment/deploy_k8s && pulumi stack select dev --create && pulumi up --stack dev -y
 # Apply k8s/gke with your project's settings and the pinned images, wait, and print the app's address
 cd /app/src/deployment && ./scripts/deploy-k8s.sh
 ```
 
-Watch it with `kubectl -n greenpath get pods -o wide`. A whole area takes about 2 minutes to score (4 pods x 3 CPUs).
+Watch it with `kubectl -n greenpath get pods -o wide`: 20 pods, 7 API pods on each api node. The quotas this needs are
+in `deploy_k8s/create_cluster.py` (all within the project's defaults: E2 10 of 24 CPUs, N2 16 of 200).
 
 | File | What it does |
 |---|---|
 | `deploy_base/__main__.py` | The Gateway's static IP (the image registry already exists) |
 | `deploy_images/__main__.py` | Builds and pushes the images, tagged by a hash of their files; pins the model's `:gpu` image |
-| `deploy_k8s/` | The network, Cloud NAT, the cluster, its web and model node pools, and Workload Identity |
+| `deploy_k8s/` | The network, Cloud NAT, the cluster, its web, api and model node pools, and Workload Identity |
 | `k8s/base/` | The five workloads, the same on every cluster |
-| `k8s/gke/gateway.yaml` | The Gateway: one public address, everything to the frontend, a 15-minute timeout |
+| `k8s/gke/gateway.yaml` | The Gateway: one public address; route requests to the API (a cookie keeps a rider on one pod), the rest to the frontend; a 15-minute timeout |
 | `scripts/deploy-k8s.sh` | Pins the images and your settings in an overlay (`.local/`), then applies `k8s/gke` |
 | `scripts/destroy-k8s.sh` | Takes the cluster down in the right order |
 

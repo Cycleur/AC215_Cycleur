@@ -15,9 +15,8 @@ graphs are kept in memory (least recently used first out; NETWORK_MAX_TILES tile
 lists the tiles that have cells and, per model, scores (cell_tiles, score_tiles): the files of other tiles are not looked
 for. Each request's log says how many tiles it read and how long that took (graph_tiles_read, graph_read_ms, ...).
 
-Colours and matches are measured against the network's baseline: a fixed sample of 2,000 scored cells
-(baselines/sample.parquet) with each model's scores of it (baselines/<model_run_id>.parquet). For a model without that
-file, the Model Service scores the sample once (docs/routing/baseline-experiment.md).
+Colours and matches are measured against the model's yardstick (api/yardstick.py), not against the network: the
+baselines/ folder that tiles.py writes is not read by the API.
 
 NETWORKS_ROOT=<folder> reads the same layout from disk. Without it, networks come from the bucket, unless REGIONS_ROOT is set
 (regions from disk, as in the tests): then there are no networks.
@@ -40,10 +39,10 @@ import pyarrow.parquet as pq
 from google.api_core.exceptions import GoogleAPIError, NotFound
 from google.auth.exceptions import GoogleAuthError
 
-from api import model_client, regions, road_graph, route_search
-from api.logging import log_event, record_fields, request_context
+from api import regions, road_graph, route_search
+from api.logging import record_fields, request_context
 from api.road_graph import Graph, NoRouteError
-from api.schemas import DIMENSION_NAMES, Tile, TileScore
+from api.schemas import DIMENSION_NAMES, TileScore
 
 ROOT = os.getenv("NETWORKS_ROOT")
 MAX_TILES = int(os.getenv("NETWORK_MAX_TILES", "400"))   # graph tiles kept in memory (a tile is a few MB)
@@ -157,10 +156,8 @@ class Network:
         self._graphs: OrderedDict = OrderedDict()       # frozenset of tiles -> Graph
         self._imagery: OrderedDict = OrderedDict()      # tile -> set of cells with an aerial tile
         self._scores: OrderedDict = OrderedDict()       # (model run, tile) -> ({cell: row}, matrix) or None
-        self._baselines: dict = {}                      # model run -> (cells, 15) matrix
         self._rules = None
         self._lock = threading.RLock()
-        self._baseline_lock = threading.Lock()          # one first scoring of the sample at a time
 
     # ---------- the graph ----------
 
@@ -337,33 +334,6 @@ class Network:
             row, X = found[tile]
             out += [TileScore(h3_index=c, scores=dict(zip(DIMENSION_NAMES, X[row[c]].tolist()))) for c in group if c in row]
         return out
-
-    def baseline(self, model_run_id: str) -> np.ndarray | None:
-        """The yardstick for colours and matches: (cells, 15) scores of the baseline sample by this model, in
-        DIMENSION_NAMES order. Read from baselines/<model_run_id>.parquet; without it the Model Service scores the sample
-        once (an error if it cannot score most of it). None only when the network has no sample."""
-        with self._baseline_lock:
-            if model_run_id in self._baselines:
-                return self._baselines[model_run_id]
-            table = _table(self.id, f"baselines/{model_run_id}.parquet")
-            if table is not None:
-                X = np.array([table[name].to_numpy() for name in DIMENSION_NAMES], float).T
-            else:
-                sample = _table(self.id, "baselines/sample.parquet", ["h3_index"])
-                if sample is None:
-                    return None
-                started = time.perf_counter()
-                cells = sample["h3_index"].to_pylist()
-                rows = [r for r in model_client.predict([Tile(h3_index=c) for c in cells]) if r.scores]
-                if len(rows) < len(cells) / 2:
-                    raise model_client.ModelServiceError(
-                        f"The Model Service scored {len(rows)} of the {len(cells)} baseline cells of network {self.id}")
-                X = np.array([[r.scores.get(name, np.nan) for name in DIMENSION_NAMES] for r in rows], float)
-                log_event("baseline_scored", f"Scored the baseline sample of {self.id} with model {model_run_id}", network=self.id,
-                          model_run_id=model_run_id, cells=len(rows), latency_ms=round((time.perf_counter() - started) * 1000))
-            X = X[~np.isnan(X).any(axis=1)]
-            self._baselines[model_run_id] = X
-            return X
 
 
 def _metres(a, b) -> float:

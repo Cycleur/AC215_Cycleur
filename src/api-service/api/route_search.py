@@ -123,6 +123,12 @@ def _nearest_first(graph: Graph, cells: np.ndarray, route: list[list[float]]) ->
 
 # ---------- Preference -> mismatch ----------
 
+# The part of the reference the 0..1 match spans: below the 2nd percentile is mismatch 1, above the 98th is 0. Measured
+# against the country-wide yardstick, 10..90 put up to 45 % of Greater Boston's cells at the top for shade (none could be
+# told apart); 2..98 leaves 14 % there, and routes detour less (docs/routing/baseline-experiment.md).
+STRETCH = (2, 98)
+
+
 def split_preference(weights: np.ndarray) -> tuple[np.ndarray, float]:
     """(direction, intensity): direction = weights / max|weights|, intensity = max|weights| (0 when there is no preference)."""
     intensity = float(np.max(np.abs(weights))) if len(weights) else 0.0
@@ -132,10 +138,11 @@ def split_preference(weights: np.ndarray) -> tuple[np.ndarray, float]:
 def cell_mismatch(X: np.ndarray, direction: np.ndarray, must_have: list[int], reference: np.ndarray | None = None) -> np.ndarray:
     """Raw scores (cells, dims) -> mismatch in [0, 1] per cell (0 = best for this preference); NaN rows stay NaN.
 
-    Cells are standardized against the reference scores (the area baseline), or against the scored cells of X when there
-    is none. The weighted sum is then stretched so the 10th percentile of the reference is mismatch 1 and the 90th is 0,
-    which keeps the cost scale of s the same from request to request. With a reference, a cell's mismatch does not depend
-    on the other cells in X, so it can be computed batch by batch."""
+    Cells are standardized against the reference scores (the app passes the model's yardstick, api/yardstick.py), or
+    against the scored cells of X when there is none. The weighted sum is then stretched so the STRETCH[0] percentile of
+    the reference is mismatch 1 and the STRETCH[1] percentile is 0, which keeps the cost scale of s the same from request
+    to request. With a reference, a cell's mismatch does not depend on the other cells in X, so it can be computed batch
+    by batch."""
     base = X if reference is None else reference
     base = base[~np.isnan(base).any(axis=1)]
     scored = ~np.isnan(X).any(axis=1)
@@ -147,7 +154,7 @@ def cell_mismatch(X: np.ndarray, direction: np.ndarray, must_have: list[int], re
     def weighted(M):
         return np.clip((M - mu) / sigma, -score_math.Z_CLIP, score_math.Z_CLIP) @ direction
 
-    lo, hi = np.percentile(weighted(base), [10, 90])
+    lo, hi = np.percentile(weighted(base), STRETCH)
     t = weighted(X[scored])
     out[scored] = 0.0 if hi - lo < 1e-9 else 1 - np.clip((t - lo) / (hi - lo), 0, 1)
     for d in must_have:
@@ -292,7 +299,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
            reference: np.ndarray | None = None, add_alternatives: bool = False) -> SearchResult:
     """X: raw predicted scores for prep.cells (NaN rows = no prediction); weights: one per dimension, in -1..1.
 
-    reference: raw scores of the area baseline used to standardize cells (default: the scored cells of X).
+    reference: raw scores that cells are measured against (the app: the model's yardstick; default: the scored cells of X).
     add_alternatives: when fewer than WANTED_OPTIONS different routes fit the preference, add routes that merely differ
     (see _alternatives)."""
     intensity, mismatch, edge_mis, shortest = _measure(graph, prep, X, weights, must_have, reference)

@@ -23,8 +23,8 @@ Everything is under `gs://<bucket>/networks/<network>/` (written by `src/routing
 | `restrictions.parquet` | the whole network's turn restrictions (small) |
 | `cells/<tile>.parquet` | the cells with an aerial tile: the only ones the Model Service can score |
 | `scores/<model_run_id>/<tile>.parquet` | precomputed scores, per tile and per model |
-| `baselines/sample.parquet` | 2,000 scored cells drawn once: what "good" is measured against |
-| `baselines/<model_run_id>.parquet` | each model's scores of the sample |
+| `baselines/sample.parquet` | 2,000 scored cells drawn once (no longer read by the API, see [The baseline](#the-baseline)) |
+| `baselines/<model_run_id>.parquet` | each model's scores of the sample (no longer read by the API) |
 
 - Tiles are H3 cells of resolution 6 (about 36 km², 3.5 km across). Greater Boston is 74 tiles, with a median of 15,000
   nodes and at most 50,000. Resolution 5 would put up to 280,000 nodes in one tile, so even a short ride would read a
@@ -106,28 +106,19 @@ service for cells it cannot score.
 
 ## The baseline
 
-A cell's match (its colour, and what the search optimizes) is its scores standardized against a baseline
-(`route_search.cell_mismatch`). With precomputed scores, on a network, the baseline is a fixed sample of 2,000 cells, scored
-by each model ([baseline-experiment.md](baseline-experiment.md): 2,000 cells give the colours of all 135,788 cells of Greater
-Boston, 1 % of cells change third).
+A cell's match (its colour, and what the search optimizes) is its scores standardized against a yardstick
+(`route_search.cell_mismatch`). Since 2026-12-05 the yardstick is the same everywhere, for live and precomputed scores: the
+model's own predictions on its training places (`api/yardstick.py`,
+[baseline-experiment.md](baseline-experiment.md#decision-2026-12-05-the-models-own-yardstick)). It belongs to the model, not
+to the network, so:
 
-Live scores are measured against the cells of the ride itself, on every network (`routing._run`). Other states will have no
-cell scored in advance, so a ride's live scores are all that is known there. While the batches come back, every cell scored
-so far is coloured again on the cells scored so far: the first colours wait for 300 cells with a score, and each batch is a
-sample of the whole area, so the scale is fair from the start
-([ROUTING.md](../../src/api-service/ROUTING.md#34-events-of-routestream)). A colour then compares a place only with the rest
-of that ride, and a live ride can choose other routes than a precomputed one. A network without a sample (nothing scored in
-advance) is coloured the same way in both modes.
+- nothing in a network has to be scored in advance for colours to work: live mode needs only the road network and the
+  aerial imagery;
+- the same street has the same colour in every ride and in both modes;
+- each batch of live scores is coloured once, as it comes back.
 
-- `network-sync` draws the sample once from the scored cells (fixed seed) and keeps it, so every model is measured on the
-  same cells. It writes each model's scores of it to `baselines/<model_run_id>.parquet`.
-- For a model without that file, the API asks the Model Service to score the sample once (on the first precomputed ride)
-  and keeps the result. If the service cannot score most of it, the request fails with 502. It does not fall back to the
-  cells of the request, which would change the scale without telling the rider.
-- The API deploy (`src/deployment/cli.py`, `check_network_baselines`) refuses a model whose baseline file is missing in
-  any network that has a sample. A network without one passes.
-- The sample is drawn only from the cells scored so far, so today it is Greater Boston's. When other parts of the state
-  are scored, draw it again (`network-sync --resample`) so it covers them.
+`network-sync` still writes `baselines/sample.parquet` and each model's `baselines/<model_run_id>.parquet`. The API no longer
+reads them, and the deploy no longer checks them (it checks the model's yardstick instead, `check_yardstick`).
 
 ## Errors
 

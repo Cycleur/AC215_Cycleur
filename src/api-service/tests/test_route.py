@@ -1,12 +1,14 @@
 """POST /route: preference parsing and model prediction are replaced by fakes; the road graph is a toy or the real Boston one."""
+import asyncio
 import json
 import random
+import zlib
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from api import model_client, preference_parser, regions, road_graph, route_search, routing
+from api import model_client, preference_parser, regions, road_graph, route_search, routing, score_cache, yardstick
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore
 from api.service import app
 from tests.test_route_search import FAN_CELLS, FAN_D, FAN_S, fan_canopy, fan_graph
@@ -16,6 +18,9 @@ REGION = "city_ma_boston_big"           # the Boston in tests/data/regions (the 
 BODY = {"origin": {"lon": FAN_S[0], "lat": FAN_S[1]}, "destination": {"lon": FAN_D[0], "lat": FAN_D[1]}, "text": "shady ride",
         "region_id": REGION}
 KINDS = ["shortest", "efficient", "balanced", "preferred"]
+# The toy yardstick: tree canopy from 0 to 1, every other score 0.5 (the model's yardstick in the app, api/yardstick.py)
+REFERENCE = np.full((20, len(DIMENSION_NAMES)), 0.5)
+REFERENCE[:, DIMENSION_NAMES.index("tree_canopy")] = np.linspace(0.0, 1.0, 20)
 
 
 def preference(weight=1.0, must_have=()):
@@ -38,7 +43,7 @@ def toy(monkeypatch):
         return rows
 
     monkeypatch.setattr(road_graph, "load", lambda region_id: fan_graph())
-    monkeypatch.setattr(regions, "baseline", lambda region_id: None)
+    monkeypatch.setattr(yardstick, "current", lambda: REFERENCE)
     monkeypatch.setattr(regions, "precomputed", lambda region_id, cells: [])    # the toy area has no scores computed in advance
     monkeypatch.setattr(preference_parser, "get_preference", lambda text: preference())
     monkeypatch.setattr(model_client, "predict", predict)
@@ -252,9 +257,6 @@ def test_the_rider_can_allow_longer_routes(toy):
 
 def test_stream_colours_cells_batch_by_batch_then_sends_the_result(toy, monkeypatch):
     allow(monkeypatch, 0.75)
-    reference = np.full((20, len(DIMENSION_NAMES)), 0.5)
-    reference[:, DIMENSION_NAMES.index("tree_canopy")] = np.linspace(0.0, 1.0, 20)
-    monkeypatch.setattr(regions, "baseline", lambda region_id: reference)
     events = stream_events(BODY)
     types = [e["type"] for e in events]
     assert types[0] == "start" and events[0]["cells_total"] == 8 and types[-1] == "result"
@@ -271,35 +273,68 @@ def test_stream_colours_cells_batch_by_batch_then_sends_the_result(toy, monkeypa
     assert [r["kind"] for r in events[-1]["routes"]] == KINDS
 
 
-def test_stream_without_an_area_baseline_colours_every_scored_cell_again_as_batches_come_back(toy, monkeypatch):
+def asgi_bodies(path, body, accept_encoding):
+    """The response headers and the body of each message the app sends, straight from ASGI (TestClient joins them)."""
+    messages = []
+
+    async def run():
+        sent = False
+
+        async def receive():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
+            await asyncio.Event().wait()                        # no disconnect while the answer streams
+
+        async def send(message):
+            messages.append(message)
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+                 "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+                 "headers": [(b"content-type", b"application/json"), (b"accept-encoding", accept_encoding.encode())],
+                 "client": ("test", 1), "server": ("test", 80)}
+        await app(scope, receive, send)
+
+    asyncio.run(run())
+    headers = {k.decode(): v.decode() for k, v in messages[0]["headers"]}
+    return headers, [m["body"] for m in messages[1:] if m.get("body")]
+
+
+def test_a_gzipped_stream_still_sends_each_event_as_it_comes(toy, monkeypatch):
     allow(monkeypatch, 0.75)
-    monkeypatch.setattr(routing, "LIVE_MIN_CELLS", 2)
-    monkeypatch.setattr(routing, "LIVE_RECOLOUR_S", 0)
-    events = stream_events(BODY)
-    cells = [e for e in events if e["type"] == "cells"]
-    assert [e["done"] for e in cells] == [2, 4, 6, 8]
-    assert [len(e["values"]) for e in cells] == [2, 4, 6, 8]                   # every cell scored so far, coloured again
-    first, last = dict(cells[0]["values"]), dict(cells[-1]["values"])
-    assert any(first[c] != last[c] for c in first)                             # the scale moved as more cells came back
-    by_canopy = [last[c] for c in sorted(last, key=fan_canopy)]
-    assert by_canopy == sorted(by_canopy) and by_canopy[0] == 0.0 and by_canopy[-1] == 1.0   # the ride's cells span the scale
-    assert events[-1]["type"] == "result" and events[-1]["area_mean"] == {"tree_canopy": 0.575}
+    plain = stream_events(BODY)
+    score_cache.clear()                                       # score the same ride again, batch by batch
+    routing.clear_prepared()
+    headers, bodies = asgi_bodies("/route/stream", BODY, "gzip")
+    assert headers["content-encoding"] == "gzip"
+    unzip = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    pieces = [unzip.decompress(b) for b in bodies]
+    assert pieces[-1] == b"" and unzip.eof                    # the last message only closes the gzip stream
+    pieces = pieces[:-1]
+    assert all(piece.endswith(b"\n") for piece in pieces)    # each message ends on a whole event: flushed, not held back
+    events = [json.loads(line) for line in b"".join(pieces).splitlines() if line]
+    assert [e["type"] for e in events] == [e["type"] for e in plain] and len(pieces) == len(events)
+    score_cache.clear()
+    routing.clear_prepared()
+    headers, _ = asgi_bodies("/route/stream", BODY, "identity")
+    assert "content-encoding" not in headers
 
 
-def test_live_colours_wait_for_enough_cells_and_a_full_recolour_is_sent_at_most_once_a_second(toy, monkeypatch):
+def test_live_scores_are_coloured_batch_by_batch_on_the_same_yardstick_as_precomputed_ones(toy, monkeypatch):
     allow(monkeypatch, 0.75)
-    monkeypatch.setattr(routing, "LIVE_RECOLOUR_S", 3600)
-    live = {**BODY, "score_source": "live"}
-    sizes = lambda events: [len(e["values"]) for e in events if e["type"] == "cells"]
-    assert sizes(stream_events(live)) == [0, 0, 0, 8]             # fewer than LIVE_MIN_CELLS in all: colours once all are back
-    monkeypatch.setattr(routing, "LIVE_MIN_CELLS", 4)
-    assert sizes(stream_events(live)) == [0, 4, 0, 8]             # the third batch is within the second: only its progress
+    cells = lambda events: [e["values"] for e in events if e["type"] == "cells"]
+    live, precomputed = stream_events({**BODY, "score_source": "live"}), stream_events(BODY)
+    assert cells(live) == cells(precomputed)                                   # one yardstick for both
+    assert [len(b) for b in cells(live)] == [2, 2, 2, 2]                       # each batch coloured once, as it comes back
+    values = {cell: value for batch in cells(live) for cell, value in batch}
+    # canopy 0.6 on the yardstick's 2nd..98th percentile (0.02..0.98), not on the ride's own 0.1..0.9
+    assert {values[c] for c in values if fan_canopy(c) == 0.6} == {0.604}
+    assert live[-1]["area_mean"] == precomputed[-1]["area_mean"] == {"tree_canopy": 0.5}     # the yardstick's typical cell
 
 
-def test_live_colours_count_only_cells_with_a_score_toward_the_first_colours(toy, monkeypatch):
+def test_live_cells_without_a_score_are_sent_without_a_colour(toy, monkeypatch):
     allow(monkeypatch, 0.75)
-    monkeypatch.setattr(routing, "LIVE_MIN_CELLS", 4)
-    monkeypatch.setattr(routing, "LIVE_RECOLOUR_S", 0)
     real = model_client.predict
 
     def without_imagery_first(tiles, on_batch=None):      # the first two cells come back without a score
@@ -310,22 +345,17 @@ def test_live_colours_count_only_cells_with_a_score_toward_the_first_colours(toy
 
     monkeypatch.setattr(model_client, "predict", without_imagery_first)
     events = stream_events({**BODY, "score_source": "live"})
-    assert [len(e["values"]) for e in events if e["type"] == "cells"] == [0, 0, 6, 8]    # 2 then 4 cells with a score
+    batches = [e["values"] for e in events if e["type"] == "cells"]
+    assert [len(b) for b in batches] == [2, 2, 2, 2]
+    assert [v for _, v in batches[0]] == [None, None] and all(v is not None for b in batches[1:] for _, v in b)
 
 
-def test_live_scores_are_measured_against_the_cells_of_the_ride_not_the_area_sample(toy, monkeypatch):
-    allow(monkeypatch, 0.75)
-    reference = np.full((20, len(DIMENSION_NAMES)), 0.5)
-    reference[:, DIMENSION_NAMES.index("tree_canopy")] = np.linspace(0.0, 1.0, 20)
-    monkeypatch.setattr(regions, "baseline", lambda region_id: reference)
-    monkeypatch.setattr(routing, "LIVE_MIN_CELLS", 2)
-    monkeypatch.setattr(routing, "LIVE_RECOLOUR_S", 0)
-    events = stream_events({**BODY, "score_source": "live"})
-    cells = [e for e in events if e["type"] == "cells"]
-    assert [len(e["values"]) for e in cells] == [2, 4, 6, 8]                   # recoloured, not one batch at a time
-    values = dict(cells[-1]["values"])
-    assert {values[c] for c in values if fan_canopy(c) == 0.6} == {0.667}      # 0.6 of the ride's 0..0.9 (the sample's 0.1..0.9: 0.625)
-    assert events[-1]["area_mean"] == {"tree_canopy": 0.575}
+def test_a_yardstick_that_cannot_be_read_is_reported_as_an_error(toy, monkeypatch):
+    def unreadable():
+        raise yardstick.YardstickError("Model m has no predictions.parquet")
+
+    monkeypatch.setattr(yardstick, "current", unreadable)
+    assert stream_events(BODY)[-1] == {"type": "error", "status": 500, "detail": "Model m has no predictions.parquet"}
 
 
 def test_stream_reports_a_model_failure_as_an_event_and_input_errors_as_http_errors(toy, monkeypatch, capsys):
