@@ -3,13 +3,21 @@ from pulumi import ResourceOptions
 
 machine_disk_size = 50
 
-# Two node pools of fixed size (no autoscaling, so the bill is known):
-#   web:    the frontend, the API, RAG and Chroma
-#   model:  one model-service pod per node (k8s/base/model-service.yaml asks for 3 of the 4 CPUs).
-#           Tainted, so only pods that tolerate pool=model run there and the 4 model pods always find room.
+# Three node pools of fixed size (no autoscaling, so the bill is known):
+#   web:    the frontend, RAG and Chroma (they mostly wait on the network, so a few small nodes do)
+#   api:    the API pods (k8s/base/api-service.yaml). A route search keeps one CPU busy for seconds (one process, so
+#           one route at a time per pod), so the number of pods is the number of routes planned at once: 2 nodes of
+#           8 CPUs hold 14 pods. N2, not E2: the project's E2 quota (24 CPUs) is nearly used by the other pools.
+#   model:  one model-service pod (k8s/base/model-service.yaml asks for 3 of the 4 CPUs). The GKE deployment serves
+#           precomputed scores only (the frontend hides live scores, LIVE_SCORES=off), so one pod is kept for the
+#           structure, not for speed.
+# api and model are tainted (pool=<name>), so only the pods that tolerate it run there and always find room.
+# Quotas (us-central1): E2 10 of 24 CPUs, N2 16 of 200, 6 nodes of 24, boot disks 300 of 500 GB of SSD quota
+# (pd-balanced, 50 GB a node).
 NODE_POOLS = [
     dict(name="web", nodes=3, machine="e2-standard-2", taint=False),
-    dict(name="model", nodes=4, machine="e2-standard-4", taint=True),
+    dict(name="api", nodes=2, machine="n2-standard-8", taint=True),
+    dict(name="model", nodes=1, machine="e2-standard-4", taint=True),
 ]
 
 # Workload Identity: each Kubernetes ServiceAccount (in namespace greenpath, k8s/base/) acts as the Google
@@ -67,7 +75,7 @@ def create_cluster(project, zone, network, subnet, app_name):
                     workload_metadata_config={"mode": "GKE_METADATA"},  # Workload Identity on these nodes
                     oauth_scopes=["https://www.googleapis.com/auth/cloud-platform"],  # IAM decides, not scopes
                     labels={"app": app_name, "pool": pool["name"]},  # pods pick a pool by this label
-                    taints=[{"key": "pool", "value": "model", "effect": "NO_SCHEDULE"}] if pool["taint"] else None,
+                    taints=[{"key": "pool", "value": pool["name"], "effect": "NO_SCHEDULE"}] if pool["taint"] else None,
                 ),
                 management=gcp.container.NodePoolManagementArgs(auto_repair=True, auto_upgrade=True),
                 opts=ResourceOptions(depends_on=[cluster]),

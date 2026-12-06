@@ -106,6 +106,8 @@ const DataService = {
     },
     // The areas we cover: [{region_id, name, bbox: [west, south, east, north], timezone}]
     Regions: async () => (await request('/regions')).regions,
+    // What this deployment offers: {live_scores} (false on GKE: precomputed scores only). Needs no sign-in.
+    Config: async () => (await fetch(BASE_API_URL + '/config', { cache: 'no-store' })).json(),
     // Warm GPUs for live scores: {configured, on, gpus, starting, off_in_s, ...}; warming and turning off need the password
     GpuStatus: () => request('/gpu'),
     GpuWarm: async (password) => (await post('/gpu/warm', { password })).json(),

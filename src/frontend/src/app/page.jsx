@@ -136,6 +136,7 @@ export default function Home() {
     const [regions, setRegions] = useState([]);              // the areas we cover, each outlined on the map
     const mapCentre = useRef(null);                          // the middle of the map, for searching typed places
     const [scoreSource, setScoreSource] = useState('precomputed');   // precomputed (scores made in advance, fast) | live (by the model, now)
+    const [liveScores, setLiveScores] = useState(true);       // false where the deployment offers precomputed scores only (GKE)
     // How much longer than the shortest route the options may be: {detour: share of it, km}, the smaller one wins; one of
     // the searches in SearchMenu (Close, Balanced, Wide)
     const [limits, setLimits] = useState(DEFAULT_LIMITS);
@@ -231,6 +232,17 @@ export default function Home() {
         if (!settingsLoaded) return;
         try { localStorage.setItem(SOURCE_KEY, scoreSource); } catch { /* not kept */ }
     }, [scoreSource, settingsLoaded]);
+
+    // A deployment without live scores (GKE): precomputed only, whatever this browser chose before
+    useEffect(() => {
+        let alive = true;
+        DataService.Config().then(config => {
+            if (!alive || config.live_scores !== false) return;
+            setLiveScores(false);
+            setScoreSource('precomputed');
+        }).catch(() => { /* keep both */ });
+        return () => { alive = false; };
+    }, []);
 
     useEffect(() => {
         if (!settingsLoaded) return;
@@ -884,7 +896,7 @@ export default function Home() {
                         secret={secret && { ...secret, placeholder: `Password to warm up ${gpu.gpus} GPUs · about $8.50 an hour` }}
                         onSecret={sendSecret} onSecretCancel={() => setSecret(null)} />
                     <SearchMenu limits={limits} onLimits={setLimits} source={scoreSource} onSource={chooseSource} gpu={gpu}
-                        effort={effort} onEffort={chooseEffort} />
+                        effort={effort} onEffort={chooseEffort} liveScores={liveScores} />
                 </div>
             </div>
 

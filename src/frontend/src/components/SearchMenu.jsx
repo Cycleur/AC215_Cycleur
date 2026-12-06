@@ -3,7 +3,8 @@
 // from. Plain text on the map (white on the dark imagery, dark on the light maps); a click opens a menu upwards.
 //   Close / Balanced / Wide   how much longer than the shortest route the options may be (hover: the exact limits)
 //   Effort                    live scores only: Medium (the GPUs that are up) or Extra (warm up all of them, password)
-//   Scores                    Precomputed (made in advance, fast) or Live (by the model, now)
+//   Scores                    Precomputed (made in advance, fast) or Live (by the model, now); hidden where the
+//                             deployment has no live scores (liveScores false, GKE)
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 
@@ -25,8 +26,9 @@ const SIDE_W = 236;                 // the side panel's width: it opens on the r
 
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
-// limits / onLimits({detour, km}); source / onSource; gpu: useGpuWarm(); effort ('medium' | 'extra') / onEffort
-export default function SearchMenu({ limits, onLimits, source, onSource, gpu, effort, onEffort }) {
+// limits / onLimits({detour, km}); source / onSource; gpu: useGpuWarm(); effort ('medium' | 'extra') / onEffort;
+// liveScores: whether the deployment offers live scores at all
+export default function SearchMenu({ limits, onLimits, source, onSource, gpu, effort, onEffort, liveScores = true }) {
     const [open, setOpen] = useState(false);
     const [side, setSide] = useState(null);         // {kind: 'tier' | 'effort' | 'source', id?, bottom}
     const [left, setLeft] = useState(false);        // no room on the right of the menu: the side panel opens on its left
@@ -91,7 +93,7 @@ export default function SearchMenu({ limits, onLimits, source, onSource, gpu, ef
                             <kbd>{i + 1}</kbd>
                         </button>
                     ))}
-                    <hr />
+                    {liveScores && <hr />}
                     {showEffort && (
                         <>
                             <button type="button" className="sm-item sm-sub" aria-haspopup="menu" aria-expanded={side?.kind === 'effort'}
@@ -101,10 +103,12 @@ export default function SearchMenu({ limits, onLimits, source, onSource, gpu, ef
                             <hr />
                         </>
                     )}
-                    <button type="button" className="sm-item sm-sub" aria-haspopup="menu" aria-expanded={side?.kind === 'source'}
-                        onMouseEnter={e => show('source', null, e.currentTarget)} onClick={e => show('source', null, e.currentTarget)}>
-                        <span>Scores</span><small>{live ? 'Live' : 'Precomputed'}</small><Icon name="chevron" size={14} />
-                    </button>
+                    {liveScores && (
+                        <button type="button" className="sm-item sm-sub" aria-haspopup="menu" aria-expanded={side?.kind === 'source'}
+                            onMouseEnter={e => show('source', null, e.currentTarget)} onClick={e => show('source', null, e.currentTarget)}>
+                            <span>Scores</span><small>{live ? 'Live' : 'Precomputed'}</small><Icon name="chevron" size={14} />
+                        </button>
+                    )}
 
                     {side && (
                         <div className={left ? 'sm-side left' : 'sm-side'} style={{ bottom: side.bottom }} role={sideTier ? 'note' : 'menu'}>

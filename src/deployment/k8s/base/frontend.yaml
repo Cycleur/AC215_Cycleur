@@ -20,6 +20,8 @@ spec:
           env:
             - name: API_SERVICE_URL # plain http inside the cluster: no Cloud Run ID token needed
               value: http://api-service:9000
+            - name: LIVE_SCORES # off: the menu offers precomputed scores only (one CPU model pod here, no GPU)
+              value: "off"
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits: { memory: 512Mi } # the same memory as on Cloud Run

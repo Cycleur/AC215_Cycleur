@@ -1,5 +1,6 @@
-# The Model Service: scores H3 cells from their aerial tiles. On CPUs for now: 4 pods, one per model node,
-# each scoring one batch at a time with 3 threads. Only the API calls it, inside the cluster.
+# The Model Service: scores H3 cells from their aerial tiles. On CPU: one pod on the one model node, scoring one batch
+# at a time with 3 threads. The GKE deployment serves precomputed scores (live scores are hidden, LIVE_SCORES=off in
+# frontend.yaml), so it is kept for the structure, not for speed. Only the API calls it, inside the cluster.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -21,12 +22,12 @@ metadata:
   name: model-service
   labels: { app: model-service }
 spec:
-  replicas: 4 # fixed, one per model node (no HPA for now)
+  replicas: 1 # fixed, one per model node (no HPA for now)
   selector:
     matchLabels: { app: model-service } # the glue: the Service uses the same label
   strategy:
     type: RollingUpdate
-    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } # every model node is full: replace one pod at a time
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 } # the model node is full: replace the pod in place
   template:
     metadata:
       labels: { app: model-service }

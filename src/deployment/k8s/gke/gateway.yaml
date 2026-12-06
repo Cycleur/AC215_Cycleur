@@ -1,6 +1,7 @@
 # One public entrance: a Google global external load balancer, made from these objects by GKE's
-# Gateway controller. It answers on the static IP from deploy_base and sends every request to the
-# frontend, which forwards /api/* to the API itself.
+# Gateway controller. It answers on the static IP from deploy_base. Route requests (/api/route...) go straight to the
+# API, so that one rider's requests reach the same API pod (session affinity below); everything else goes to the
+# frontend, which forwards the other /api/* calls to the API itself.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -24,6 +25,13 @@ spec:
     - name: greenpath
       sectionName: http
   rules:
+    # /api/route, /api/route/plan, /prescore and /stream: the API's /route... (the frontend's own proxy for them,
+    # src/frontend/src/app/api/route/, is what Cloud Run uses). A path prefix matches whole segments only.
+    - matches: [{ path: { type: PathPrefix, value: /api/route } }]
+      filters:
+        - type: URLRewrite
+          urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /route } }
+      backendRefs: [{ name: api-service, port: 9000 }]
     - backendRefs: [{ name: frontend, port: 3000 }]
 ---
 # The load balancer runs its own health check, separate from the kubelet's probes: GET / on the frontend
@@ -51,3 +59,33 @@ spec:
     timeoutSec: 900
     connectionDraining: { drainingTimeoutSec: 60 }
   targetRef: { group: "", kind: Service, name: frontend }
+---
+# The load balancer's own health check of the API pods: GET / (the API's status page, also its readiness probe)
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: api-service
+spec:
+  default:
+    checkIntervalSec: 5
+    timeoutSec: 3
+    config:
+      type: HTTP
+      httpHealthCheck: { requestPath: / }
+  targetRef: { group: "", kind: Service, name: api-service }
+---
+# One rider, one API pod. A ride is three requests (/plan when the points are placed, then /prescore and /stream), and
+# the pod that planned it keeps the prepared ride (routing.py, 15 minutes): another pod would prepare it again (up to
+# about 5 s). The load balancer sets a GCLB cookie on the first answer and sends the requests that carry it to the same
+# pod (this also switches its balancing to MAGLEV, a consistent hash: riders are spread by their cookie, not by how
+# busy a pod is). Also the API's 15-minute timeout, and finishing answers while a pod shuts down.
+apiVersion: networking.gke.io/v1
+kind: GCPBackendPolicy
+metadata:
+  name: api-service
+spec:
+  default:
+    timeoutSec: 900
+    connectionDraining: { drainingTimeoutSec: 60 }
+    sessionAffinity: { type: GENERATED_COOKIE, cookieTtlSec: 7200 } # two hours: a demo visit
+  targetRef: { group: "", kind: Service, name: api-service }
