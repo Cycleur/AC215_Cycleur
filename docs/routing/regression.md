@@ -48,9 +48,9 @@ Then run the cases locally and compare against a saved snapshot:
 uv run python -m regression.run local --regions-root ~/greenpath-regions --networks-root ~/greenpath-networks --region city_ma_greater_boston --label "my change" --out after.json
 ```
 
-`--networks-root` routes Greater Boston on the state network, as the app does since stage 2. Download it once too (374 MB):
-`gcloud storage cp -r gs://ac215-notebook/networks/us_ma ~/greenpath-networks/`. Without it, Greater Boston is routed on its
-own graph, as before stage 2.
+`--networks-root` routes Greater Boston on the state network, as the app does. Download it once too (374 MB):
+`gcloud storage cp -r gs://ac215-notebook/networks/us_ma ~/greenpath-networks/`. It is needed: since 2026-12-06 a region is
+routed only on a network (no region's own graph any more).
 
 ```bash
 uv run python -m regression.run compare regression/snapshots/greater-boston-local.json after.json --regions-root ~/greenpath-regions

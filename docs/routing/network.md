@@ -9,7 +9,10 @@ one connected graph for the whole state, cut into tiles, of which a ride reads o
   Boston for now). Elsewhere routes are planned by distance and the cells are grey.
 - The interface to the search algorithm did not change: `prepare(graph, …) → Prepared`, then `search(graph, prep, …)`
   ([search-interface.md](search-interface.md)). The graph is just smaller and made of tiles.
-- A region not listed by any network (the test regions, regions in other states) is routed on its own graph as before.
+- Since 2026-12-06 every region must be listed by a network: the API reads only tiles (no region's own graph any more),
+  and a region no network lists is not served (left out of `/regions`, 404 for a ride or a place search). The test region
+  is served by `tests/data/networks/boston`. A region can be the whole state: region-builder's `prepare --network` crops
+  every cell under the network's roads (Massachusetts: 626,582 cells, `state_ma`).
 
 ## Format
 

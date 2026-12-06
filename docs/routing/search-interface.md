@@ -95,8 +95,8 @@ working. `/route/stream` prepares the ride before it starts streaming, so it giv
 |---|---|
 | A point is more than `MAX_SNAP_M` (500 m) from any road | 422, `code` `too_far_from_road`, `which` (`start` or `end`) and `distance_m`: "The start is 611 m from the nearest road we route on. Choose a spot closer to a road." (Blue Hills) |
 | The two points are not connected | 422, `code` `not_connected`: "No road connects the start and the destination." Possible on a state network (islands are not joined to the mainland) |
-| A point is outside the network (or outside the box of a region routed on its own graph) | 422, `code` `outside_coverage`, `which`: "The end is outside the area we cover." |
-| Unknown region | `UnknownGraphError` → 404 |
+| A point is outside the network (more than a ring of tiles away from its roads) | 422, `code` `outside_coverage`, `which`: "The end is outside the area we cover." |
+| Unknown region, or a region no network serves | `UnknownGraphError` → 404 |
 | The bucket cannot be read | `RegionLoadError` → 503 |
 | The Model Service fails or times out (live scores, or scoring a new model's baseline sample) | `error` event 502 / 504 in the stream |
 

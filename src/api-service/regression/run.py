@@ -311,8 +311,9 @@ def main(argv=None) -> None:
         p.add_argument("--label", default="", help="a name for this run in comparisons")
         p.add_argument("--resume", action="store_true", help="keep the results already in --out and run only the other cases")
     sub.choices["local"].add_argument("--regions-root", help="sets REGIONS_ROOT (default: the variable, else the bucket)")
-    sub.choices["local"].add_argument("--networks-root", help="sets NETWORKS_ROOT: the state road networks, in tiles (default: "
-                                                              "the variable; none when the regions are local)")
+    sub.choices["local"].add_argument("--networks-root", help="sets NETWORKS_ROOT: the state road networks, in tiles, which "
+                                                              "every region is routed on (default: the variable; none when "
+                                                              "the regions are local, so give it with --regions-root)")
     sub.choices["http"].add_argument("--url", required=True, help="the frontend (or the API with --prefix '')")
     sub.choices["http"].add_argument("--prefix", default="/api", help="path before /route/... (the frontend proxies under /api)")
     sub.choices["http"].add_argument("--token-env", default="GREENPATH_ID_TOKEN", help="variable holding the Firebase ID token")

@@ -6,7 +6,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
-from tiles import split, sync, write_baselines, write_cells, write_graph, write_scores
+from tiles import road_cells, split, sync, write_baselines, write_cells, write_graph, write_scores
 
 # Four nodes in a row, about 1.6 km apart: at resolution 7 (about 1.2 km tiles) they fall in three tiles
 LON = [-71.10, -71.08, -71.06, -71.04]
@@ -70,6 +70,13 @@ def _region(root, name, lons, runs):
     for run in runs:
         pd.DataFrame({"h3_index": cells, "tree_canopy": 0.5}).to_parquet(folder / "scores" / f"{run}.parquet")
     return folder, cells
+
+
+def test_the_road_cells_are_the_cells_of_every_edge_in_every_tile_once_each(tmp_path):
+    nodes, edges = graph()
+    edges["cells"] = [["a", "b"], ["b"], ["c", "a"], ["d"]]           # an edge's cells can be in another tile than its own
+    write_graph(tmp_path, "tiny", nodes, edges, pd.DataFrame(columns=["from_way", "via", "to_way", "kind"]), res=7)
+    assert road_cells(tmp_path) == ["a", "b", "c", "d"]
 
 
 def test_sync_writes_the_cells_and_scores_of_every_region_and_replaces_an_earlier_sync(tmp_path):

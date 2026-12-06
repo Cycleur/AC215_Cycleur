@@ -1,6 +1,7 @@
 """Road graph for route planning: loading, nearest-node lookup, shortest paths and the detour ellipse.
 
-The graph is built offline by src/region-builder (with src/routing-graph) and read from the region's graph/ folder.
+The graph is built offline by src/region-builder (with src/routing-graph) and read from a state network's tiles
+(api/network.py, which joins the tiles a ride needs into one Graph with from_tables).
 It is undirected; every edge knows which H3 cells (resolution 10) it passes through. Street attributes (speed limit,
 lighting, traffic lights, one-way, turn restrictions) are only reported about a route (conditions()), not used to find it.
 
@@ -9,9 +10,7 @@ array, read straight from Parquet, so an edge costs tens of bytes instead of sev
 region: about 160 MB instead of 600 MB).
 """
 import math
-import threading
 from dataclasses import dataclass
-from functools import lru_cache
 
 import numpy as np
 import pyarrow as pa
@@ -19,8 +18,6 @@ import pyarrow.compute as pc
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
-
-from api import regions
 
 
 SAME_JUNCTION_M = 40     # signal nodes closer than this along a route belong to one junction
@@ -57,16 +54,6 @@ def snap_points(graph: "Graph", start: tuple[float, float], end: tuple[float, fl
             raise NoRouteError(f"The {which} is {metres:,.0f} m from the nearest road we route on. Choose a spot closer to a road.",
                                "too_far_from_road", which=which, distance_m=round(metres))
     return s, s_m, t, t_m
-
-
-def check_covered(graph: "Graph", start: tuple[float, float], end: tuple[float, float]) -> None:
-    """NoRouteError(outside_coverage) if the start or end (lon, lat) is outside the graph's area: the box around its nodes,
-    widened by COVERAGE_MARGIN_M. A point inside it but far from every road is too_far_from_road (route_search.prepare)."""
-    for which, (lon, lat) in (("start", start), ("end", end)):
-        dx = max(graph.west - lon, 0.0, lon - graph.east) * graph.kx
-        dy = max(graph.south - lat, 0.0, lat - graph.north) * graph.ky
-        if math.hypot(dx, dy) > COVERAGE_MARGIN_M:
-            raise NoRouteError(f"The {which} is outside the area we cover.", "outside_coverage", which=which)
 
 
 def metres_per_degree(lat: float) -> tuple[float, float]:
@@ -252,27 +239,6 @@ def from_tables(nodes, edges, rules=None, ref_lat=None) -> Graph:
         signal=nodes["signal"].to_numpy().astype(bool) if "signal" in nodes.column_names else None,
         restrictions=tuple(zip(*(rules[c].to_pylist() for c in ("from_way", "via", "to_way", "kind")))) if rules is not None and rules.num_rows else (),
         cell_list=[found[i] for i in order], ref_lat=ref_lat)
-
-
-_lock = threading.Lock()
-
-
-@lru_cache(maxsize=4)
-def _load(region_id: str) -> Graph:
-    read = lambda name, columns: regions.arrow(region_id, f"graph/{name}.parquet", columns)
-    graph = from_tables(read("nodes", ["lon", "lat", "signal"]),
-                        read("edges", ["u", "v", "length_m", "cells", "coords", *ATTRIBUTES]),
-                        read("restrictions", ["from_way", "via", "to_way", "kind"]))
-    pa.default_memory_pool().release_unused()       # pyarrow keeps freed memory otherwise (150 MB for a large region)
-    return graph
-
-
-def load(region_id: str) -> Graph:
-    try:
-        with _lock:  # concurrent first requests must not build the same graph twice
-            return _load(region_id)
-    except regions.UnknownRegionError as exc:
-        raise UnknownGraphError(f"No road graph for region: {region_id}") from exc
 
 
 # ---------- Shortest paths (scipy) ----------

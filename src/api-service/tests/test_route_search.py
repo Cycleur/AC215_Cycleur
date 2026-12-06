@@ -86,10 +86,6 @@ def test_prepare_rejects_points_outside_the_graph():
     with pytest.raises(NoRouteError) as far:
         route_search.prepare(toy_graph(), (-70.0, 42.35), NODES[4])
     assert far.value.code == "too_far_from_road" and far.value.info["which"] == "start" and far.value.info["distance_m"] > 80_000
-    with pytest.raises(NoRouteError) as outside:
-        road_graph.check_covered(toy_graph(), NODES[0], (-70.0, 42.35))
-    assert outside.value.code == "outside_coverage" and outside.value.info == {"which": "end"}
-    road_graph.check_covered(toy_graph(), NODES[0], (-71.075, 42.355))       # 400 m east of the graph's box: still inside
 
 
 def test_prepare_says_when_the_two_points_are_not_connected():

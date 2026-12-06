@@ -1,6 +1,6 @@
 """Road networks in tiles (api/network.py), on tests/data/networks/boston: the Boston test region cut into H3 resolution-7
 tiles by src/routing-graph/tiles.py (from-region --res 7). A ride planned on the tiles around it must be exactly the ride
-planned on the region's whole graph."""
+planned on the region's whole graph (tests/graphs.py). The API routes every region on a network: there is no other way."""
 import json
 import time
 from pathlib import Path
@@ -12,13 +12,14 @@ import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
-from api import model_client, network, preference_parser, road_graph, route_search, routing
+from api import model_client, network, preference_parser, regions, road_graph, route_search, routing
 from api.logging import request_context
 from api.road_graph import NoRouteError
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore
 from api.service import app
 from regression.cases import LIMITS, build, load_cases
 from regression.invariants import violations
+from tests.graphs import whole_boston
 
 NETWORKS = Path(__file__).parent / "data" / "networks"
 REGION = "city_ma_boston_big"
@@ -49,7 +50,7 @@ def edges_of(graph, edge_ids):
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.name)
 def test_the_tiles_around_a_ride_give_the_same_prepare_as_the_whole_graph(case, tiles):
     start, end = points(case)
-    whole = road_graph.load(REGION)
+    whole = whole_boston()
     expected = route_search.prepare(whole, start, end, LIMITS["max_detour"], LIMITS["max_extra_m"])
     graph = tiles.area(start, end, LIMITS["max_detour"], LIMITS["max_extra_m"])
     prep = route_search.prepare(graph, start, end, LIMITS["max_detour"], LIMITS["max_extra_m"])
@@ -171,9 +172,15 @@ def test_two_roads_that_never_meet_are_not_connected(tmp_path, monkeypatch):
     network.clear()
 
 
-def test_without_a_network_a_region_keeps_its_own_graph(monkeypatch):
+def test_a_region_no_network_lists_is_not_served(tmp_path, monkeypatch):
+    monkeypatch.setattr(network, "ROOT", str(tmp_path))            # no network at all
     network.clear()
-    assert network.of_region(REGION) is None and network.of_region("../etc") is None
+    assert network.of_region(REGION) is None and network.of_region("../etc") is None and network.served() == []
+    with pytest.raises(road_graph.UnknownGraphError):
+        routing.graph_for(REGION, *points(CASES[0]))
+    assert client.post("/route/plan", json=ride(CASES[0])).status_code == 404
+    assert client.get("/regions").json() == {"regions": []}
+    network.clear()
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.name)
@@ -251,8 +258,9 @@ def test_scores_come_from_the_network_tiles(tiles):
     prep = route_search.prepare(graph, *points(case))
     cells = prep.cell_ids(graph)
     scores = tiles.precomputed(routing.regions.MODEL_RUN_ID, cells)
-    expected = routing.regions.precomputed(REGION, cells)
-    assert {s.h3_index: s.scores for s in scores} == {s.h3_index: s.scores for s in expected}
+    row, X = regions.scores(REGION)                                   # the region's own scores file, which sync copied
+    expected = {c: dict(zip(DIMENSION_NAMES, X[row[c]].tolist())) for c in cells if c in row}
+    assert {s.h3_index: s.scores for s in scores} == expected
     assert tiles.precomputed("another-model", cells) == []
     assert set(DIMENSION_NAMES) == set(scores[0].scores) and np.isfinite(list(scores[0].scores.values())).all()
 

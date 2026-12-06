@@ -1,8 +1,9 @@
 """Road networks of a whole state, stored in tiles, of which a ride reads only the part it needs.
 
 Built by src/region-builder with src/routing-graph/tiles.py (the format is described there) in
-gs://<bucket>/networks/<network>/. Tiles are H3 cells (resolution 6, about 36 km2). A region listed in a network's
-network.json is routed on its network; any other region on its own graph (road_graph.load).
+gs://<bucket>/networks/<network>/. Tiles are H3 cells (resolution 6, about 36 km2). Every region the app serves is listed in
+a network's network.json and routed on that network: the API has no other road graph, and a region no network lists is not
+served (not in /regions, UnknownGraphError for a ride or a place search).
 
 For a ride, area() joins the tiles around the two points into one Graph, the same kind of graph route_search works on:
   1. the tiles on the line between the two points, and one ring of tiles around them;
@@ -18,8 +19,8 @@ for. Each request's log says how many tiles it read and how long that took (grap
 Colours and matches are measured against the model's yardstick (api/yardstick.py), not against the network: the
 baselines/ folder that tiles.py writes is not read by the API.
 
-NETWORKS_ROOT=<folder> reads the same layout from disk. Without it, networks come from the bucket, unless REGIONS_ROOT is set
-(regions from disk, as in the tests): then there are no networks.
+NETWORKS_ROOT=<folder> reads the same layout from disk (the tests: tests/data/networks). Without it, networks come from the
+bucket, unless REGIONS_ROOT is set (regions from disk): then there are no networks, and no region is served.
 """
 import json
 import math
@@ -104,18 +105,16 @@ def _names() -> list[str]:
         blobs = regions._bucket().list_blobs(prefix="networks/", match_glob="networks/*/network.json")
         return sorted(b.name.split("/")[1] for b in blobs)
     except (GoogleAPIError, GoogleAuthError, OSError) as exc:
-        raise regions.RegionLoadError("Unable to list the road networks") from exc
+        raise regions.RegionLoadError("Unable to list the road networks. Check API storage credentials and bucket access.") from exc
 
 
 _networks: dict | None = None        # region id -> Network, read once
 _lock = threading.Lock()
 
 
-def of_region(region_id: str) -> "Network | None":
-    """The network that serves this region, or None (the region is routed on its own graph)."""
+def _served() -> dict:
+    """{region id: its Network}, read once."""
     global _networks
-    if not re.fullmatch(r"[a-z0-9_]+", region_id):
-        return None
     with _lock:
         if _networks is None:
             found = {}
@@ -123,7 +122,27 @@ def of_region(region_id: str) -> "Network | None":
                 network = Network(name)
                 found.update({region: network for region in network.info.get("regions", [])})
             _networks = found
-        return _networks.get(region_id)
+        return _networks
+
+
+def of_region(region_id: str) -> "Network | None":
+    """The network that serves this region, or None (no network lists it: the region is not served)."""
+    if not re.fullmatch(r"[a-z0-9_]+", region_id):
+        return None
+    return _served().get(region_id)
+
+
+def serving(region_id: str) -> "Network":
+    """The network this region is routed on. UnknownGraphError when no network lists it."""
+    net = of_region(region_id)
+    if net is None:
+        raise road_graph.UnknownGraphError(f"No road network serves region: {region_id}")
+    return net
+
+
+def served() -> list[str]:
+    """Every region some network lists: the regions the app serves."""
+    return sorted(_served())
 
 
 def clear() -> None:

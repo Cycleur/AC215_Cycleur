@@ -1,8 +1,10 @@
 import os
 from pathlib import Path
 
-# Regions come from tests/data/regions (Boston's graph, scores and cells) instead of the bucket; set before api is imported
+# Regions come from tests/data/regions (Boston's region.json, graph, scores and cells) instead of the bucket, and the network
+# that serves Boston from tests/data/networks/boston (its graph cut into resolution-7 tiles); set before api is imported
 os.environ.setdefault("REGIONS_ROOT", str(Path(__file__).parent / "data" / "regions"))
+os.environ.setdefault("NETWORKS_ROOT", str(Path(__file__).parent / "data" / "networks"))
 # The model's yardstick: 1,000 cells drawn from the current model's validation predictions (predictions.parquet)
 os.environ.setdefault("YARDSTICK_FILE", str(Path(__file__).parent / "data" / "yardstick.parquet"))
 

@@ -20,12 +20,14 @@
 #
 # The graph comes from one OSM file (region-builder's network-build) or from one region's graph (from-region, for tests and
 # checks). The cells and scores come from the regions the network serves (sync, region-builder's network-sync); sync also
-# lists those regions in network.json, which is what makes the API route them on the network.
+# lists those regions in network.json, which is what makes the API route them on the network. A region can be the whole
+# state: region-builder's prepare --network crops every cell under the network's roads (road_cells).
 #
 #   python tiles.py from-region --region-dir <regions>/city_ma_greater_boston --out <networks>/us_ma --network us_ma
 #   python tiles.py sync --out <networks>/us_ma --region-dir <regions>/city_ma_greater_boston [--region-dir ...]
 import argparse
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,6 +36,7 @@ import h3
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 TILE_RES = 6
@@ -177,6 +180,21 @@ def write_baselines(out, scores: dict, n=SAMPLE_SIZE, seed=0, resample=False) ->
             _write_parquet(rows.reset_index(), _path(out, "baselines", f"{run}.parquet"))
             written[run] = len(rows)
     return written
+
+
+def road_cells(out, workers=16) -> list:
+    """Every cell (H3 resolution 10) under the network's roads, once each and sorted: the cells column of the edges of all
+    its tiles (region-builder's prepare --network crops these). Reads only that column, a few tiles at a time."""
+    info = _read_json(_path(out, "network.json"))
+    fs, _ = _fs(out)
+
+    def tile_cells(tile):
+        with fs.open(_fs(_path(out, "graph", tile, "edges.parquet"))[1], "rb") as f:
+            return pc.unique(pc.list_flatten(pq.read_table(f, columns=["cells"]).column("cells")))
+
+    with ThreadPoolExecutor(workers) as ex:
+        parts = list(ex.map(tile_cells, sorted(info["tiles"])))
+    return sorted(set().union(*(part.to_pylist() for part in parts)))
 
 
 def sync(out, region_dirs, resample=False) -> dict:

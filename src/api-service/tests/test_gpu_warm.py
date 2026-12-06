@@ -4,8 +4,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from api import gpu_warm, road_graph
+from api import gpu_warm, network
 from api.service import app
+from tests.graphs import ToyNetwork
 from tests.test_route_search import FAN_D, FAN_S, fan_graph
 
 client = TestClient(app)
@@ -56,7 +57,8 @@ def test_five_wrong_passwords_lock_warming_for_ten_minutes(cloud):
 
 
 def test_off_five_minutes_after_the_last_route_request(cloud, monkeypatch):
-    monkeypatch.setattr(road_graph, "load", lambda region_id: fan_graph())
+    toy_network = ToyNetwork(fan_graph())
+    monkeypatch.setattr(network, "of_region", lambda region_id: toy_network)
     client.post("/gpu/warm", json=PASSWORD)
     later(cloud, 4 * 60)
     assert client.post("/route/plan", json=POINTS).status_code == 200       # someone plans a ride: 5 more minutes

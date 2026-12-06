@@ -25,7 +25,7 @@ rider asked for. It is part of the API service (`src/api-service`) and is shown 
 | **Input** | Start and end coordinates, and a text describing the ride |
 | **Output** | The shortest route, plus three options named `efficient`, `balanced` and `preferred`. Each has its geometry, length, extra length over the shortest route, a *match* score (how well it fits the ride) and the average scenery values along it |
 | **Recommendation** | One of the options is recommended: a mild wish recommends `efficient`, a strong wish `preferred` |
-| **Supported area** | The area covered by the road graph and by downloaded aerial imagery: Boston, about 5.8 km × 5.6 km (longitude −71.1224 to −71.0522, latitude 42.3309 to 42.3815) |
+| **Supported area** | The regions a state road network serves (`GET /regions`): rides on the whole state's roads; scores where aerial tiles were cropped (a box, or every road cell of the state) |
 
 Properties of the result:
 
@@ -62,24 +62,27 @@ Browser ──► Next.js (frontend) ──► API service ──┬──► Mo
   tap start/end        proxy adds an ID token    │
   describe the ride                              ├──► Gemini (Vertex AI): text → preference weights
   ◄── progress events, routes ◄──────────────────┘
-                                                 └──► road graph + area scores (gs://<bucket>/regions/<region>/)
+                                                 └──► state road network in tiles + scores (gs://<bucket>/networks/<network>/)
 ```
 
 | Component | Where | Role |
 |---|---|---|
-| Road graph | `regions/<region>/graph/{nodes,edges,restrictions}.parquet` in the bucket | Roads as nodes and edges; each edge knows the H3 cells it passes through |
-| Area scores | `regions/<region>/scores/<model_run_id>.parquet` in the bucket | Every cell scored in advance: used directly (precomputed mode) and as the yardstick for "good" and "poor" |
-| `regions.py` | `src/api-service/api/` | Reading a region's files (on first use, then kept in memory), the list of regions |
+| Road network | `networks/<network>/graph/<tile>/{nodes,edges}.parquet` in the bucket | A state's roads as nodes and edges, cut into H3 tiles; each edge knows the H3 cells it passes through |
+| Area scores | `networks/<network>/scores/<model_run_id>/<tile>.parquet` in the bucket | Cells scored in advance (precomputed mode), copied from the regions by region-builder's `network-sync` |
+| `network.py` | `src/api-service/api/` | Reading the tiles around a ride (on first use, then kept in memory), which regions each network serves |
+| `regions.py` | `src/api-service/api/` | A region's `region.json` (name, box, time zone) |
 | `yardstick.py` | `src/api-service/api/` | The model's yardstick: what every cell is measured against (read once from the training run's predictions) |
-| `road_graph.py` | `src/api-service/api/` | Loading the graph, snapping points, shortest paths, the detour ellipse |
+| `road_graph.py` | `src/api-service/api/` | The graph in arrays (from the tiles' tables), snapping points, shortest paths, the detour ellipse |
 | `route_search.py` | `src/api-service/api/` | Preference to mismatch, road costs, candidate routes, choosing and naming the options |
 | `routing.py` | `src/api-service/api/` | Request and response models, orchestration of Gemini, the Model Service and the search, event stream |
 | `routers/route.py` | `src/api-service/api/` | HTTP endpoints |
-| `src/region-builder/` | offline tool | Builds a region: road graph (with `src/routing-graph`), aerial tiles, scores |
+| `src/region-builder/` | offline tool | Builds a region (aerial tiles and scores, for a box or every road cell of a state) and the state network (with `src/routing-graph`) |
 | Frontend | `src/frontend/src/` | Map, route cards, explanation panel, proxy routes `/api/route/plan` and `/api/route/stream` |
 
-Every region is a folder made by `src/region-builder`; the API reads it the first time the region is used and keeps it in
-memory, so a new region needs no new image. `GET /regions` lists them for the map.
+Every region the app serves is listed by a state network (its `network.json`, written by region-builder's `network-sync`), and
+every ride is planned on that network's tiles: the API has no other road graph. A region no network lists is not served
+(`GET /regions` leaves it out, a ride or a place search there is a 404). A new region needs no new image, only a restart of
+the API after `network-sync` (it reads `network.json` once).
 
 ---
 
@@ -172,7 +175,7 @@ Errors caused by the input are plain HTTP errors sent before any event.
 | Status | Cause |
 |---|---|
 | 404 | Unknown region |
-| 422 | Invalid body; start or end more than 500 m from the road graph (outside the supported area); start and end not connected |
+| 422 | Invalid body; start or end more than 500 m from any road (`too_far_from_road`) or beyond the network's tiles (`outside_coverage`); start and end not connected |
 | 502 / 504 | The Model Service failed / timed out (on `/route/stream` after the start: an `error` event with the same status) |
 
 ### 3.6 Examples
@@ -237,7 +240,7 @@ Shape of a `/route` response (abridged):
   link between roads and scenery: a road's score is read from the cells under it.
 - Boston (`city_ma_boston_big`): 49,102 nodes, 53,347 edges, 936 km of roads, 2,568 cells under roads.
 - Start and end are **snapped** to the nearest graph node (flat-earth distance in metres). A point farther than 500 m from the
-  graph is outside the supported area (HTTP 422).
+  roads is too far from a road (HTTP 422); a point beyond the network's tiles is outside the area covered (HTTP 422).
 
 ### 4.2 Shortest route and detour limit
 
@@ -431,25 +434,26 @@ without buffering.
 
 ### 7.1 Regions
 
-A region is a folder `gs://<bucket>/regions/<region_id>/` made by `src/region-builder` (see its README):
+A region is a folder `gs://<bucket>/regions/<region_id>/` made by `src/region-builder` (see its README): a box of
+coordinates, or every road cell of a state (`--network`). The API reads only its `region.json`; the rest goes to the
+Model Service (the aerial tiles of its cells) and, through `network-sync`, to the state network:
 
 | File | Contents |
 |---|---|
-| `region.json` | `bbox` [west, south, east, north], `name`, `timezone` (used by the advisor), counts |
+| `region.json` | `bbox` [west, south, east, north], `name`, `timezone` (used by the advisor and the place search), counts; `network` for a whole state |
 | `cells.parquet` | one row per H3 cell: its aerial tile (`tile_path`, `tile_ok`) |
-| `graph/nodes.parquet` | `node` (0…N−1), `lon`, `lat`, `signal` |
-| `graph/edges.parquet` | `u`, `v` (node numbers), `length_m`, `highway`, `cells` (H3 ids in travel order), `coords` (flat `lon, lat, …`), OSM attributes |
-| `graph/restrictions.parquet` | turn restrictions |
 | `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores of every cell with a usable tile |
+| `graph/` | a box's own road graph (none for a whole state): not read by the API; the tests compare the network's tiles with it |
 
-The model is the one named in `data/baselines/manifest.json`, which `src/deployment` checks against the live Model Service.
-A graph is read straight from Parquet into numpy arrays (per-edge points and cells as two arrays each, attributes as one
-array each), so an edge costs tens of bytes: the inner Boston region (440,000 nodes, 470,000 edges) loads in 0.3 s and
-takes about 160 MB (600 MB as Python lists before). The API has 8 GiB for up to four loaded regions.
+The state network (`gs://<bucket>/networks/<network>/`, [docs/routing/network.md](../../docs/routing/network.md)) holds the
+roads in tiles, and per tile the cells with an aerial tile and the scores computed in advance. The model is the one named
+in `data/baselines/manifest.json`, which `src/deployment` checks against the live Model Service. Tiles are read straight
+from Parquet into numpy arrays (per-edge points and cells as two arrays each, attributes as one array each), so an edge
+costs tens of bytes; the API keeps up to 400 tiles and 3 million nodes of joined graphs in memory (about 4 GB of its 8 GiB).
 
 ### 7.2 Precomputed and live scores
 
-`score_source` in the request (`precomputed` by default): precomputed reads the region's scores (instant) and sends only the
+`score_source` in the request (`precomputed` by default): precomputed reads the network's scores of the ride's tiles (instant) and sends only the
 cells without one to the Model Service; `live` sends every cell, every time (it skips the score cache, and the app does
 not score ahead in live mode), so a live request always shows the GPUs' real speed. Each `route_completed` log line
 has `score_source`, `cells_precomputed`, `cells_cached`, `model_batch_count` and `timings_ms` (prepare, parse_and_predict,
@@ -459,8 +463,9 @@ where the scores come from.
 
 ### 7.3 Adding another area
 
-Run `src/region-builder` for its box (`python cli.py all --region <name> --bbox W S E N`). The map, the API and the Model
-Service pick it up by themselves; a rebuilt region is read again after the API restarts.
+Run `src/region-builder` for its box (`python cli.py all --region <name> --bbox W S E N`) or for a whole state
+(`sh cloud-run.sh state state_<xx> us_<xx> 32`, after `network-build`), then `network-sync` with every region the network
+serves, then restart the API (it reads `network.json` once). The Model Service finds the new cells by itself.
 
 ### 7.4 Environment variables
 
@@ -470,8 +475,9 @@ Service pick it up by themselves; a rebuilt region is read again after the API r
 | `MODEL_MAX_CONCURRENCY` | API | Concurrent batch requests to the Model Service, 1–30 (default 3; the deployment tool passes its own value) |
 | `GCP_PROJECT`, `GEMINI_MODEL`, `GEMINI_LOCATION` | API | Vertex AI project, model and location for Gemini (`gemini-3.1-flash-lite`, `global`); authentication is your Google login, no API key |
 | `LLM_PROVIDER` | API | `gemini` (default) or `mock` (offline keyword substitute for tests and demos) |
-| `GREENPATH_BUCKET` | API | The bucket with the regions (`regions/<region_id>/`) |
-| `REGIONS_ROOT` | API | A local folder with the same layout instead of the bucket (tests use `tests/data/regions`) |
+| `GREENPATH_BUCKET` | API | The bucket with the regions (`regions/<region_id>/`) and the networks (`networks/<network>/`) |
+| `REGIONS_ROOT` | API | A local folder of regions instead of the bucket (tests use `tests/data/regions`) |
+| `NETWORKS_ROOT` | API | A local folder of networks instead of the bucket (tests use `tests/data/networks`) |
 | `API_SERVICE_URL` | frontend | Where the Next.js proxy forwards to (default `http://localhost:9000`) |
 
 ### 7.5 Tunable constants (`api/route_search.py`)

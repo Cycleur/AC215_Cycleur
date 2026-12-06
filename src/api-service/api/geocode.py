@@ -9,7 +9,7 @@ from functools import lru_cache
 
 import httpx
 
-from api import road_graph
+from api import network, regions, road_graph
 
 PHOTON_URL = "https://photon.komoot.io/api/"
 TIMEOUT_S = 6
@@ -26,9 +26,16 @@ class PlaceSearchError(RuntimeError):
 
 
 def area(region_id: str) -> tuple[float, float, float, float]:
-    """(west, south, east, north) of the region's road graph."""
-    graph = road_graph.load(region_id)
-    return float(graph.lon.min()), float(graph.lat.min()), float(graph.lon.max()), float(graph.lat.max())
+    """(west, south, east, north) of a region a network serves: its box in region.json, with the margin region-builder
+    cropped around it. UnknownGraphError for any other region."""
+    network.serving(region_id)
+    try:
+        info = regions.info(region_id)
+    except regions.UnknownRegionError as exc:
+        raise road_graph.UnknownGraphError(f"No region.json for region: {region_id}") from exc
+    west, south, east, north = (float(v) for v in info["bbox"])
+    margin = float(info.get("margin") or 0)
+    return west - margin, south - margin, east + margin, north + margin
 
 
 def _request(query: str, box: tuple) -> dict:

@@ -123,25 +123,18 @@ def _scores_matrix(predictions) -> np.ndarray:
 
 def _precomputed(request: RoutePlanRequest, cells) -> list:
     """What is known about these cells before asking the Model Service: the scores computed in advance (none when the rider
-    asked for live scores), and, on a network, the cells without an aerial tile, which the Model Service cannot score: they
-    stay without a score instead of being sent."""
-    net = network.of_region(request.region_id)
-    if net is None:
-        return regions.precomputed(request.region_id, cells) if request.score_source == "precomputed" else []
+    asked for live scores), and the cells without an aerial tile, which the Model Service cannot score: they stay without a
+    score instead of being sent."""
+    net = network.serving(request.region_id)
     found = net.precomputed(regions.MODEL_RUN_ID, cells) if request.score_source == "precomputed" else []
     have = net.imagery(cells)
     return found + [TileScore(h3_index=c, scores=None, status="not_downloaded") for c in cells if c not in have]
 
 
 def graph_for(region_id: str, start, end, max_detour=None, max_extra_m=None) -> road_graph.Graph:
-    """The road graph a ride from start to end (lon, lat) is planned on: on a network, the tiles around the ride
-    (network.Network.area); otherwise the region's whole graph. NoRouteError when a point is outside it."""
-    net = network.of_region(region_id)
-    if net is not None:
-        return net.area(start, end, max_detour, max_extra_m)
-    graph = road_graph.load(region_id)
-    road_graph.check_covered(graph, start, end)
-    return graph
+    """The road graph a ride from start to end (lon, lat) is planned on: the tiles of the region's network around the ride
+    (network.Network.area). UnknownGraphError when no network serves the region, NoRouteError when a point is outside it."""
+    return network.serving(region_id).area(start, end, max_detour, max_extra_m)
 
 
 def _vector(preference) -> np.ndarray:

@@ -1,4 +1,5 @@
-"""POST /route: preference parsing and model prediction are replaced by fakes; the road graph is a toy or the real Boston one."""
+"""POST /route: preference parsing and model prediction are replaced by fakes; the road graph is a toy or the real Boston
+one (on its test network)."""
 import asyncio
 import json
 import random
@@ -8,13 +9,14 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from api import model_client, preference_parser, regions, road_graph, route_search, routing, score_cache, yardstick
+from api import model_client, network, preference_parser, route_search, routing, score_cache, yardstick
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore
 from api.service import app
+from tests.graphs import ToyNetwork
 from tests.test_route_search import FAN_CELLS, FAN_D, FAN_S, fan_canopy, fan_graph
 
 client = TestClient(app)
-REGION = "city_ma_boston_big"           # the Boston in tests/data/regions (the toy graphs replace its road graph)
+REGION = "city_ma_boston_big"           # the Boston of tests/data (the toy network replaces its network)
 BODY = {"origin": {"lon": FAN_S[0], "lat": FAN_S[1]}, "destination": {"lon": FAN_D[0], "lat": FAN_D[1]}, "text": "shady ride",
         "region_id": REGION}
 KINDS = ["shortest", "efficient", "balanced", "preferred"]
@@ -42,9 +44,9 @@ def toy(monkeypatch):
                 on_batch(rows[i:i + 2])
         return rows
 
-    monkeypatch.setattr(road_graph, "load", lambda region_id: fan_graph())
+    toy_network = ToyNetwork(fan_graph())        # every cell has an aerial tile, none a score computed in advance
+    monkeypatch.setattr(network, "of_region", lambda region_id: toy_network)
     monkeypatch.setattr(yardstick, "current", lambda: REFERENCE)
-    monkeypatch.setattr(regions, "precomputed", lambda region_id, cells: [])    # the toy area has no scores computed in advance
     monkeypatch.setattr(preference_parser, "get_preference", lambda text: preference())
     monkeypatch.setattr(model_client, "predict", predict)
     return sent
@@ -417,8 +419,8 @@ def test_candidates_show_the_length_match_tradeoff(toy, monkeypatch):
 def test_precomputed_scores_are_used_unless_live_is_asked(toy, monkeypatch):
     """Cells with a precomputed score are not sent to the Model Service; score_source=live sends them all."""
     known = set(FAN_CELLS[:3])
-    monkeypatch.setattr(regions, "precomputed", lambda region_id, cells: [
-        TileScore(h3_index=c, scores={**dict.fromkeys(DIMENSION_NAMES, 0.5), "tree_canopy": fan_canopy(c)}) for c in cells if c in known])
+    network.of_region(REGION).scores = [
+        TileScore(h3_index=c, scores={**dict.fromkeys(DIMENSION_NAMES, 0.5), "tree_canopy": fan_canopy(c)}) for c in known]
     assert client.post("/route", json=BODY).status_code == 200
     asked = {c for batch in toy for c in batch}
     assert asked and not asked & known

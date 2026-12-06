@@ -17,7 +17,8 @@ python cli.py finish --region city_ma_cambridge
 python cli.py score --region city_ma_cambridge                  # again after a new model
 ```
 
-`--bbox` is `WEST SOUTH EAST NORTH` in degrees; 0.004° is added on every side. Up to 250,000 cells per region.
+`--bbox` is `WEST SOUTH EAST NORTH` in degrees; 0.004° is added on every side. Up to 250,000 cells per region (a whole
+state's roads instead of a box: `--network`, below).
 For a long run keep the Mac awake: `caffeinate -i sh docker-shell.sh cli.py all --region ... --bbox ...`.
 Up to about 30,000 cells a laptop is fine (about 10 tiles a second); larger regions go to Cloud Run.
 
@@ -103,8 +104,25 @@ python cli.py network-sync --network us_ma                                   # a
   earlier ones (so list every region the network serves), and lists those regions in `network.json`, which is what makes
   the API route them on the network. The first time it also draws the baseline sample: 2,000 scored cells, kept from then
   on (`--resample` draws it again). It writes each model's scores of the sample, for the models that scored all of it.
-- After a new model: `score` each region, then `network-sync`. The API deploy (`src/deployment`) refuses a model whose
-  baseline file is missing in a network.
+- After a new model: `score` each region, then `network-sync`. The API colours routes against the model's own yardstick
+  (its training predictions), not the baseline sample; the deploy (`src/deployment`) checks that file instead.
+
+## A whole state (`prepare --network`)
+
+Instead of a box, a region can be every cell under the roads of a state's network (made by `network-build`), and nothing
+else: no cells away from roads, no graph of its own (the API routes it on the network's tiles once `network-sync` lists it).
+Massachusetts: 626,582 cells in 690 chunks.
+
+```sh
+sh cloud-run.sh state state_ma us_ma 32          # prepare --network, crop on 32 tasks, finish (and score)
+sh cloud-run.sh webp state_ma                     # WebP copies, listed in cells.parquet
+python cli.py network-sync --network us_ma --regions city_ma_greater_boston state_ma   # then a new API revision
+```
+
+- No cell limit (a box keeps its 250,000): every step holds a state's cells in a few hundred MB, and `score` keeps only
+  the scores of each answer (float32).
+- Tiles already cut for another region (Greater Boston) come from the shared cache, not from NAIP again.
+- `region.json` has `"network"`, the network's name ("Massachusetts") and the box of the cells' centres.
 
 ## When something fails
 
@@ -123,10 +141,10 @@ python cli.py network-sync --network us_ma                                   # a
 |---|---|
 | `region.json` | the box, name and time zone (for the advisor), settings, OSM file, NAIP years, counts, dates |
 | `plan.parquet` | every cell to crop and its chunk |
-| `graph/nodes.parquet`, `edges.parquet`, `restrictions.parquet` | the road graph, in the format api-service reads |
+| `graph/nodes.parquet`, `edges.parquet`, `restrictions.parquet` | the road graph of the box (none for `--network`: the network's) |
 | `chunks/<chunk>.parquet` | the result of one chunk (also the resume point) |
 | `cells.parquet` | one row per cell: `h3_index, lat, lon, tile_path, tile_ok, tile_reason, naip_item, naip_date, naip_year, nodata_frac`; after `webp` also `tile_path_webp` |
-| `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores (0-1); the app uses them directly (and as the baseline when the region is not on a network) |
+| `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores (0-1), copied to the network by `network-sync` (the Precomputed mode) |
 
 Tiles stay in `cache/naip_tiles/154m_256px/` (shared with training), their WebP copies in `cache/naip_tiles_webp95/154m_256px/`; state OSM files in `cache/osm/` (the `-latest` file is
 downloaded once: delete it there and in `persistent-folder/osm/` to get newer roads). The newest NAIP imagery is used (2025

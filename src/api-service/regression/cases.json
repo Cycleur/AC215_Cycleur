@@ -19,7 +19,7 @@
     {"name": "charlestown_back_bay", "region": "city_ma_boston_big", "origin": [42.3763, -71.0608], "destination": [42.3473, -71.0755], "preference": "historic", "tags": ["long", "river"]},
     {"name": "south_end_jamaica_pond", "region": "city_ma_boston_big", "origin": [42.3445, -71.0777], "destination": [42.3317, -71.1195], "preference": "shade", "tags": ["long", "over_limit_before_fix"]},
     {"name": "harvard_south_end", "region": "city_ma_boston_big", "origin": [42.3730, -71.1165], "destination": [42.3430, -71.0671], "preference": "shade", "tags": ["long", "river", "over_limit_before_fix"]},
-    {"name": "outside_test_region", "region": "city_ma_boston_big", "origin": [42.3499, -71.0773], "destination": [42.3027, -71.0868], "preference": "green", "tags": ["error"], "expect_status": 422, "expect_code": "outside_coverage"},
+    {"name": "outside_test_region", "region": "city_ma_boston_big", "origin": [42.3499, -71.0773], "destination": [42.2850, -71.0868], "preference": "green", "tags": ["error"], "expect_status": 422, "expect_code": "outside_coverage", "note": "5 km south of the test region: more than a ring of tiles away from its network (tests/data/networks/boston)"},
 
     {"name": "back_bay_short", "region": "city_ma_greater_boston", "origin": [42.3499, -71.0773], "destination": [42.3541, -71.0702], "preference": "shade", "tags": ["short", "grid"]},
     {"name": "davis_porter", "region": "city_ma_greater_boston", "origin": [42.3967, -71.1223], "destination": [42.3884, -71.1191], "preference": "green", "tags": ["short"]},

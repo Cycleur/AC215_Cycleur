@@ -3,6 +3,8 @@
 # From src/region-builder on your Mac (gcloud logged in), after `sh docker-build-push.sh` and the one-time setup in README.md:
 #   sh cloud-run.sh setup                                       create or update the two jobs (again after a new image)
 #   sh cloud-run.sh all REGION WEST SOUTH EAST NORTH [TASKS]    prepare, crop on TASKS tasks at once (default 16), finish
+#   sh cloud-run.sh state REGION NETWORK [TASKS]                the same for a whole state: every cell under the roads of
+#                                                               NETWORK (made by network-build), e.g. state_ma us_ma 32
 #   sh cloud-run.sh crop REGION [TASKS]                         after a failure: only the chunks still missing
 #   sh cloud-run.sh finish REGION                               join the chunks, then score
 #   sh cloud-run.sh score REGION                                only the scores again (e.g. after a new model)
@@ -52,6 +54,12 @@ all)
     crop "$2" "$7"
     run $BIG_JOB 1 cli.py finish --region "$2"
     ;;
+state)
+    [ $# -ge 3 ] || { echo "Usage: sh cloud-run.sh state REGION NETWORK [TASKS]"; exit 1; }
+    run $BIG_JOB 1 cli.py prepare --region "$2" --network "$3"
+    crop "$2" "$4"
+    run $BIG_JOB 1 cli.py finish --region "$2"
+    ;;
 crop)
     crop "$2" "$3"
     ;;
@@ -64,7 +72,7 @@ webp)
     run $BIG_JOB 1 cli.py webp --region "$2"
     ;;
 *)
-    sed -n '2,12p' "$0"
+    sed -n '2,14p' "$0"
     exit 1
     ;;
 esac

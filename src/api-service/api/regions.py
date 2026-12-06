@@ -1,7 +1,8 @@
-"""The areas the app serves. Each is a folder made by src/region-builder in gs://<bucket>/regions/<region>/:
-region.json (box, name, time zone), cells.parquet (the H3 cells), graph/ (the road graph) and scores/<model_run_id>.parquet
-(every cell scored in advance). A region is read on first use and kept in memory; a rebuilt region is read again after a
-restart. REGIONS_ROOT=<folder> reads the same layout from disk instead (tests).
+"""The areas the app serves. Each is a folder made by src/region-builder in gs://<bucket>/regions/<region>/; the API reads
+its region.json (box, name, time zone). Rides are routed, and scores computed in advance read, on the region's state network
+(api/network.py), which lists the regions it serves: the region's own graph/, cells.parquet and scores/ are not read by
+the API (regression/ still reads scores/ to compare baselines). REGIONS_ROOT=<folder> reads the same layout from disk
+instead (tests).
 """
 import json
 import os
@@ -17,7 +18,7 @@ from google.api_core.exceptions import GoogleAPIError, NotFound
 from google.auth.exceptions import GoogleAuthError
 from google.cloud import storage
 
-from api.schemas import DIMENSION_NAMES, TileScore
+from api.schemas import DIMENSION_NAMES
 
 ROOT = os.getenv("REGIONS_ROOT")
 # The model whose precomputed scores are used: the one the Model Service runs (src/deployment checks that they match)
@@ -77,15 +78,8 @@ def info(region_id: str) -> dict:
     return json.loads(read(region_id, "region.json"))
 
 
-def list_regions() -> list[dict]:
-    """Every finished region (it has cells.parquet), for the map."""
-    if ROOT:
-        names = [p.parent.name for p in Path(ROOT).glob("*/cells.parquet")]
-    else:
-        try:
-            names = [b.name.split("/")[1] for b in _bucket().list_blobs(prefix="regions/", match_glob="regions/*/cells.parquet")]
-        except (GoogleAPIError, GoogleAuthError, OSError) as exc:
-            raise RegionLoadError("Unable to list supported regions. Check API storage credentials and bucket access.") from exc
+def list_regions(names) -> list[dict]:
+    """These regions (the ones the networks serve, network.served()) for the map: id, name, box, time zone."""
     return [{"region_id": name, **{k: info(name).get(k) for k in ("name", "bbox", "timezone")}} for name in sorted(names)]
 
 
@@ -102,15 +96,6 @@ def scores(region_id: str):
     """({cell: row}, matrix of the 15 scores in DIMENSION_NAMES order) computed in advance, or None."""
     with _lock:
         return _scores(region_id)
-
-
-def precomputed(region_id: str, cell_ids) -> list[TileScore]:
-    """The precomputed scores of those cells that have one."""
-    found = scores(region_id)
-    if found is None:
-        return []
-    row, X = found
-    return [TileScore(h3_index=c, scores=dict(zip(DIMENSION_NAMES, X[row[c]].tolist()))) for c in cell_ids if c in row]
 
 
 def baseline(region_id: str) -> np.ndarray | None:

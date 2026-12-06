@@ -57,8 +57,8 @@ YARDSTICK_MIN_CELLS = 500   # the API's yardstick needs at least this many cells
 #          full at 8, each batch just took twice as long, and Cloud Run scaled out later)
 #   api: a single instance, so all users share one budget of MODEL_MAX_CONCURRENCY model calls; 20 requests at a time;
 #        8 GiB so the state network's tiles and joined graphs kept in memory (api/network.py: up to 400 tiles, about 1.8 GB,
-#        and 3 million nodes of graphs, about 2 GB) fit next to any region routed on its own graph (memory is only billed
-#        while a request runs)
+#        and 3 million nodes of graphs, about 2 GB) fit with room to spare: every region is routed on its network (memory
+#        is only billed while a request runs)
 SERVICES = {
     "model": dict(name="greenpath-model-service", cpu="8", memory="32Gi", max_instances=6, concurrency=8, timeout=300,
                   region="us-east4", gpu="nvidia-l4", tag="gpu",

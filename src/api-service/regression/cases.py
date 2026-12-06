@@ -83,21 +83,11 @@ def must_have(preference: str) -> list[int]:
 
 
 def scores_for(region: str, cell_ids: list[str]) -> np.ndarray:
-    """The precomputed raw scores of these cells, from the region's network or the region itself (NaN rows for cells
-    without one)."""
+    """The precomputed raw scores of these cells, from the region's network (NaN rows for cells without one)."""
     X = np.full((len(cell_ids), len(DIMENSION_NAMES)), np.nan)
-    net = network.of_region(region)
-    if net is not None:
-        index = {cell: i for i, cell in enumerate(cell_ids)}
-        for score in net.precomputed(regions.MODEL_RUN_ID, cell_ids):
-            X[index[score.h3_index]] = [score.scores[name] for name in DIMENSION_NAMES]
-        return X
-    found = regions.scores(region)
-    if found is not None:
-        row, S = found
-        for i, cell in enumerate(cell_ids):
-            if cell in row:
-                X[i] = S[row[cell]]
+    index = {cell: i for i, cell in enumerate(cell_ids)}
+    for score in network.serving(region).precomputed(regions.MODEL_RUN_ID, cell_ids):
+        X[index[score.h3_index]] = [score.scores[name] for name in DIMENSION_NAMES]
     return X
 
 
