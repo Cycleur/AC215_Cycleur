@@ -1,0 +1,209 @@
+{
+ "name": "full_v2_multitask fusion parameters (sealed before opening the evaluation group)",
+ "plan": "多任务模型流程计划, 2026-12-01",
+ "sealed_at_est": "2026-12-05 23:31 EST",
+ "model": {
+  "training_id": "full_v2",
+  "model_version": "full_v2_multitask",
+  "run_id": "dinov2_s-mlp-unfreeze2-multitask-seed42-ce6b1994",
+  "outputs": "aerial__<dim> (14) and street__<dim> (15), 0-1 scale, used raw (no street-to-aerial mapping)"
+ },
+ "formula": {
+  "with_street_view": "score = clip(w * street + (1 - w) * aerial + c, 0, 1)",
+  "visual_clutter": "street only: score = clip(street + c, 0, 1); not scored where there is no street view",
+  "no_street_view": "aerial only: score = clip(aerial + c_aerial, 0, 1)",
+  "no_street_view_definition": "evaluation: the cell had no street photos in the dataset (has_streetview). Deployment needs a satellite-only rule; not decided yet"
+ },
+ "decisions": {
+  "default_w": "current production weights (team choice; 0.5 was the alternative)",
+  "almost_all_ones_threshold": ">= 90% of human scores are 1 -> keep the default w, fit c only",
+  "special_dims": [
+   "farmland_pastoral",
+   "industrial_area"
+  ],
+  "w_selection": "grid 0..1 step 0.1 on street-view cells; 5-fold spatial CV (whole H3 res-8 blocks per fold, seed 42); Spearman on the held-out fold; best mean, then within 1 SE of the best pick the w closest to the default",
+  "c": "mean(human - mixed score) on street-view cells after w is fixed; c_aerial = mean(human - aerial) on all cells"
+ },
+ "human_data": {
+  "fit_on": "n1 = 60 anchors (4-rater mean) + n2 = 560 individual cells (hongyuyue_30, xiaozaowang_60, Jiang_30, Liufei_30, round_001, after the 2026-12-05 bucket corrections)",
+  "scale": "0-1 ((raw - 1) / 4); score 0 (cannot judge) = missing",
+  "rater_adjustment": "offset only: per rater x dim, rater mean minus 4-rater mean on the 60 anchors, subtracted",
+  "rater_offsets": {
+   "hongyuyue_30": {
+    "tree_canopy": 0.07395833333333333,
+    "forest_environment": -0.021875,
+    "grassland": 0.10416666666666667,
+    "open_landscape": 0.026041666666666668,
+    "road_width": 0.0010416666666666667,
+    "water_access": -0.008333333333333333,
+    "urban_density": 0.026041666666666668,
+    "street_enclosure": -0.028125,
+    "farmland_pastoral": 0.0020833333333333333,
+    "industrial_area": 0.004166666666666667,
+    "historic_character": 0.01059322033898305,
+    "commercial_district": 0.03333333333333333,
+    "scenic_appeal": 0.06041666666666667,
+    "architectural_character": -0.025423728813559324,
+    "visual_clutter": -0.013541666666666667
+   },
+   "xiaozaowang_60": {
+    "tree_canopy": 0.015625,
+    "forest_environment": -0.059375,
+    "grassland": -0.03333333333333333,
+    "open_landscape": 0.021875,
+    "road_width": -0.015625,
+    "water_access": 0.016666666666666666,
+    "urban_density": -0.028125,
+    "street_enclosure": -0.04895833333333333,
+    "farmland_pastoral": -0.00625,
+    "industrial_area": 0.016666666666666666,
+    "historic_character": 0.05902777777777778,
+    "commercial_district": 0.03333333333333333,
+    "scenic_appeal": -0.014583333333333334,
+    "architectural_character": 0.08472222222222223,
+    "visual_clutter": -0.034375
+   },
+   "Jiang_30": {
+    "tree_canopy": -0.06354166666666666,
+    "forest_environment": 0.007291666666666667,
+    "grassland": -0.04583333333333333,
+    "open_landscape": -0.090625,
+    "road_width": 0.071875,
+    "water_access": -0.008333333333333333,
+    "urban_density": -0.036458333333333336,
+    "street_enclosure": 0.06770833333333333,
+    "farmland_pastoral": 0.0020833333333333333,
+    "industrial_area": -0.016666666666666666,
+    "historic_character": -0.0701388888888889,
+    "commercial_district": -0.025,
+    "scenic_appeal": -0.08125,
+    "architectural_character": -0.002777777777777777,
+    "visual_clutter": 0.008101851851851851
+   },
+   "Liufei_30": {
+    "tree_canopy": -0.026041666666666668,
+    "forest_environment": 0.07395833333333333,
+    "grassland": -0.025,
+    "open_landscape": 0.042708333333333334,
+    "road_width": -0.057291666666666664,
+    "water_access": 0.0,
+    "urban_density": 0.03854166666666667,
+    "street_enclosure": 0.009375,
+    "farmland_pastoral": 0.0020833333333333333,
+    "industrial_area": -0.004166666666666667,
+    "historic_character": 0.0006944444444444448,
+    "commercial_district": -0.041666666666666664,
+    "scenic_appeal": 0.035416666666666666,
+    "architectural_character": -0.05694444444444444,
+    "visual_clutter": 0.04062500000000001
+   }
+  },
+  "local_snapshot_sha256_16": {
+   "hongyuyue_30": "7379c0ef834194eb",
+   "xiaozaowang_60": "abca8b775d3d365b",
+   "Jiang_30": "2303e8002528fef0",
+   "Liufei_30": "69de0476724f132a"
+  }
+ },
+ "evaluation_group": {
+  "n3": "xiaozaowang_60 round_002 ('additional', 140 cells), not rated when sealed",
+  "use": "once; MAE and Spearman vs human; controls (aerial-only model, online model) get the same c calibration",
+  "launch_gate": "tree_canopy more accurate, or architectural / historic / commercial ranking better, and overall MAE not worse by more than 0.005"
+ },
+ "cv_estimate_before_sealing": {
+  "note": "nested 5-fold spatial CV on n1+n2, 14 dims without farmland, 0-1 scale",
+  "MAE": {
+   "this": 0.1192,
+   "online_model": 0.1228,
+   "aerial_only_13d": 0.1236,
+   "gemini_fused": 0.1226
+  },
+  "Spearman": {
+   "this": 0.518,
+   "online_model": 0.505,
+   "aerial_only_13d": 0.51,
+   "gemini_fused": 0.535
+  },
+  "vs_online": {
+   "MAE": "-0.0037 [-0.0054, -0.0021]",
+   "Spearman": "+0.012 [+0.001, +0.023]"
+  }
+ },
+ "params": {
+  "tree_canopy": {
+   "w": 0.1,
+   "c": -0.179687,
+   "c_aerial": -0.163793
+  },
+  "forest_environment": {
+   "w": 0.4,
+   "c": 0.004961,
+   "c_aerial": 0.030725
+  },
+  "grassland": {
+   "w": 0.3,
+   "c": -0.038365,
+   "c_aerial": -0.047215
+  },
+  "open_landscape": {
+   "w": 0.8,
+   "c": 0.071223,
+   "c_aerial": 0.123677
+  },
+  "road_width": {
+   "w": 0.3,
+   "c": -0.064645,
+   "c_aerial": -0.078767
+  },
+  "water_access": {
+   "w": 0.0,
+   "c": -0.018987,
+   "c_aerial": -0.018097
+  },
+  "urban_density": {
+   "w": 0.1,
+   "c": -0.0985,
+   "c_aerial": -0.096246
+  },
+  "street_enclosure": {
+   "w": 0.2,
+   "c": -0.01763,
+   "c_aerial": -0.003047
+  },
+  "farmland_pastoral": {
+   "w": 0.2,
+   "c": -0.007539,
+   "c_aerial": -0.006581
+  },
+  "industrial_area": {
+   "w": 0.5,
+   "c": -0.032111,
+   "c_aerial": -0.036083
+  },
+  "historic_character": {
+   "w": 0.6,
+   "c": -0.060424,
+   "c_aerial": -0.073286
+  },
+  "commercial_district": {
+   "w": 0.6,
+   "c": -0.083572,
+   "c_aerial": -0.130127
+  },
+  "scenic_appeal": {
+   "w": 0.6,
+   "c": 0.074892,
+   "c_aerial": 0.077795
+  },
+  "architectural_character": {
+   "w": 0.7,
+   "c": 0.052753,
+   "c_aerial": 0.11143
+  },
+  "visual_clutter": {
+   "w": 1.0,
+   "c": -0.111999,
+   "c_aerial": null
+  }
+ }
+}

@@ -44,3 +44,21 @@ areas:
   - {area_id: city_fl_gainesvillesw_mid, area_type: city,   area_subtype: small_city, bbox: [-82.389307, 29.608238, -82.355232, 29.637115]}
   - {area_id: city_fl_staugustine_mid,   area_type: city,   area_subtype: small_city, bbox: [-81.337452, 29.856127, -81.311016, 29.921019]}
   - {area_id: city_fl_keywest_mid,       area_type: city,   area_subtype: small_city, bbox: [-81.799564, 24.545016, -81.767464, 24.566176]}
+  # added 2026-12-06: more street view (picked in tools/area-explorer); suburbs need --street-view-suburbs
+  - {area_id: city_ca_sanjose_big,       area_type: city,   area_subtype: big_city,   bbox: [-121.978890, 37.315143, -121.853613, 37.355533]}
+  - {area_id: city_ca_sandiego_big,      area_type: city,   area_subtype: big_city,   bbox: [-117.164587, 32.711043, -117.107027, 32.780680]}
+  - {area_id: city_tx_houston_big,       area_type: city,   area_subtype: big_city,   bbox: [-95.411519, 29.741660, -95.350964, 29.779263]}
+  - {area_id: city_co_denver_big,        area_type: city,   area_subtype: big_city,   bbox: [-105.008591, 39.738588, -104.965414, 39.784548]}
+  - {area_id: city_ca_losangeles_big,    area_type: city,   area_subtype: big_city,   bbox: [-118.357434, 34.150244, -118.297284, 34.176706]}
+  - {area_id: city_ma_concord_mid,       area_type: city,   area_subtype: small_city, bbox: [-71.335993, 42.465821, -71.319116, 42.482534]}
+  - {area_id: city_ma_gloucester_mid,    area_type: city,   area_subtype: small_city, bbox: [-70.686653, 42.608787, -70.632137, 42.625499]}
+  - {area_id: city_tx_sanmarcos_mid,     area_type: city,   area_subtype: small_city, bbox: [-97.933600, 29.881757, -97.916049, 29.894292]}
+  - {area_id: city_ny_beacon_mid,        area_type: city,   area_subtype: small_city, bbox: [-73.999367, 41.515792, -73.964269, 41.526934]}
+  - {area_id: sub_wa_northbend_forest,   area_type: suburb, area_subtype: forest,     bbox: [-121.852613, 47.488946, -121.778916, 47.526549]}
+  - {area_id: sub_ny_newpaltz_farm,      area_type: suburb, area_subtype: farm,       bbox: [-74.075228, 41.723388, -74.049266, 41.820879]}
+  - {area_id: sub_co_salida_farm,        area_type: suburb, area_subtype: farm,       bbox: [-106.046581, 38.539346, -106.000597, 38.565808]}
+  - {area_id: sub_ca_sebastopol_farm,    area_type: suburb, area_subtype: farm,       bbox: [-122.878457, 38.388959, -122.841382, 38.432134]}
+  - {area_id: sub_tx_bastrop_forest,     area_type: suburb, area_subtype: forest,     bbox: [-97.304168, 30.099850, -97.275385, 30.122134]}
+  - {area_id: sub_fl_islamorada_water,   area_type: suburb, area_subtype: water,      bbox: [-80.619501, 24.931814, -80.605771, 24.944348]}
+  - {area_id: sub_ma_brewster_water,     area_type: suburb, area_subtype: water,      bbox: [-70.054316, 41.770421, -70.000529, 41.782956]}
+  - {area_id: sub_ma_cheshire_water,     area_type: suburb, area_subtype: water,      bbox: [-73.190286, 42.555923, -73.130175, 42.567065]}

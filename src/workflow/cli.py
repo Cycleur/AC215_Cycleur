@@ -38,8 +38,8 @@ AREAS = ["city_wa_laconner_edge"]              # for the real run switch to the 
 DATASET = "Yue_20261108_test_collector"        #collector creates it, labeler writes labels/, processor reads it, collection also gets it via --dataset, rename only here
 TRAINING_ID = "Yue_20261108_test_collector"    #processor writes dataset.parquet, exclusions.parquet, meta.json, an existing folder under training/ is never overwritten, to rerun processing use a new name
 
-# Training-only runs reuse the existing normalized full_v2 dataset.
-MODEL_TRAINING_ID = "full_v2"
+# Training-only runs read this training set (full_v2 = the set behind ce6b1994; full_v3 = full_v2 areas + 2026-12-06 street-view areas)
+MODEL_TRAINING_ID = "full_v3"
 
 # Training: True = dry run (CPU, 96+48 cells, 2 epochs, just proves it runs); False = real training (needs GPU and T4 quota)
 # Results go to gs://<bucket>/results/full_v2_multitask/<experiment>/{dry|final}/<run_id>/

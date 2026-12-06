@@ -1,10 +1,12 @@
 """
 GreenPath data collector (was the 01 notebook): turns the bboxes in a config file into a dataset.
 Per cell: one NAIP aerial tile + OSM / WorldCover map features; city bboxes also get Mapillary street photos. No scoring (that is in data-labeler).
+Suburb bboxes (farm / forest / water) get street photos too with --street-view-suburbs; once a suburb has them, later runs keep them.
 
 Usage:
   python cli.py --config configs/1026_Full_data.yaml --areas city_ma_boston_big sub_ma_hadley_farm
   python cli.py --config configs/1026_Full_data.yaml --areas all --no-qc
+  python cli.py --config configs/1026_Full_data.yaml --areas sub_ca_napa_farm sub_co_palisade_farm --street-view-suburbs
 
 Done work is skipped, so a rerun picks up where it stopped. Teammates share one config file and each list their own bboxes in --areas.
 """
@@ -36,6 +38,7 @@ CONFIG_KEYS = ["h3_res", "min_year", "exclude_months", "min_images_per_cell", "m
                "tile_px", "ground_m", "naip_min_year", "worldcover_year"]
 # setup() fills these from the config file (globals()[k.upper()]); named here so readers and the linter know they exist
 H3_RES = MIN_YEAR = EXCLUDE_MONTHS = MIN_IMAGES_PER_CELL = MAX_IMAGES_PER_CELL = TILE_PX = GROUND_M = NAIP_MIN_YEAR = WORLDCOVER_YEAR = None
+STREET_SUBURBS = False                                    # --street-view-suburbs: also look for street photos in suburb bboxes (a run option, not part of the config)
 MAX_NODATA = 0.05                                         # an aerial tile is usable only if at most 5% of it is black empty pixels
 CROP_WORKERS = 8                                          # how many aerial tiles to crop at the same time
 
@@ -106,7 +109,7 @@ def mapillary_token():
     return secretmanager.SecretManagerServiceClient().access_secret_version(name=name).payload.data.decode().strip()
 
 def setup(args):
-    global CONFIG, AREAS, RUN, BUCKET, DS, TOKEN, TILE_DIR, QC_DIR, catalog
+    global CONFIG, AREAS, RUN, BUCKET, DS, TOKEN, TILE_DIR, QC_DIR, catalog, STREET_SUBURBS
     # read the config file (local path or gs:// both work); params become global constants H3_RES, GROUND_M..., same as in the notebook
     with fsspec.open(args.config) as f:
         cfg = yaml.safe_load(f)
@@ -127,7 +130,8 @@ def setup(args):
     TILE_DIR = f"cache/naip_tiles/{GROUND_M}m_{TILE_PX}px"   # shared by all datasets: the same NAIP image and the same cell are only cropped once
     QC_DIR = f"qc/{datetime.datetime.now():%Y%m%d-%H%M%S}"    # QC figures: keep a local copy, then upload to {DS}/qc/ in the bucket
     catalog = pystac_client.Client.open(STAC_URL, modifier=planetary_computer.sign_inplace)
-    TOKEN = mapillary_token() if any(a["area_type"] == "city" for a in RUN) else None
+    STREET_SUBURBS = bool(getattr(args, "street_view_suburbs", False))
+    TOKEN = mapillary_token() if any(a["area_type"] == "city" or STREET_SUBURBS for a in RUN) else None
 
     # dataset already exists: params must be exactly the same; existing bboxes can't change, new ones can only be added at the end (so data from two configs doesn't mix in one dataset)
     rel = f"{DS}/manifest.json"
@@ -324,7 +328,7 @@ def crop_tiles(cells, items, near):
     log_event("collector_progress", f"{int(cells.tile_ok.sum())} / {len(cells)} usable aerial tiles")
 
 
-# ==================== 4. Street view (Mapillary, city bboxes only) ====================
+# ==================== 4. Street view (Mapillary: city bboxes; suburb bboxes too with --street-view-suburbs) ====================
 R_EARTH = 6378137.0
 M_LAT = 110574.0                                          # meters per degree of latitude
 META_COLS = ["image_id", "lon", "lat", "captured_at_ms", "compass_raw", "is_pano", "sequence", "quality"]
@@ -566,13 +570,14 @@ def download_image(image_id):
         return "failed: " + why(e)
 
 def street_view(cells):
-    # for each city bbox: photo list, filter, shortlist, get headings, pick, download, save streetview/{area_id}.parquet
+    # for each city bbox (and suburb bbox with --street-view-suburbs): photo list, filter, shortlist, get headings, pick, download, save streetview/{area_id}.parquet
     # each bbox is saved as soon as it's done; finished ones are just read back, no picking or downloading again
     sv_list, funnels, street_reason = [], {}, {}          # street_reason: {cell_id: why this cell has / has no street view}
     for a in RUN:
         aid = a["area_id"]
         area = cells[cells.area_id == aid]
-        if a["area_type"] != "city":                      # suburbs don't need street view
+        backfilled = fs.exists(gs(f"{DS}/streetview/{aid}.parquet"))   # a suburb that already got street photos keeps them, with or without the option
+        if a["area_type"] != "city" and not (STREET_SUBURBS or backfilled):   # suburbs: no street view unless --street-view-suburbs
             mark(aid, "street_view", "not needed")
             street_reason |= dict.fromkeys(area.cell_id, "suburb")
             continue
@@ -1090,11 +1095,9 @@ def street_map(cells, sv):
                    style_function=lambda f: {"color": f["properties"]["c"], "fillColor": f["properties"]["c"]},
                    tooltip=folium.GeoJsonTooltip(["info"], labels=False)).add_to(sel)
 
-    # sample cells: each city bbox is cut into 3x3 blocks, 1 random cell with street view per block; click one to pop up its aerial tile and picked street photos
+    # sample cells: each bbox with street view is cut into 3x3 blocks, 1 random cell with street view per block; click one to pop up its aerial tile and picked street photos
     rng = np.random.default_rng(SAMPLE_SEED); samples = []
     for a in RUN:
-        if a["area_type"] != "city":
-            continue
         cand = cells[(cells.area_id == a["area_id"]) & cells.cell_id.isin(sv.cell_id)]
         if cand.empty:
             continue
@@ -1151,6 +1154,8 @@ def main():
     p.add_argument("--dataset", help="数据集名 datasets/<dataset>/（不写 = 用配置文件里的 dataset_id）")
     p.add_argument("--bucket", default=os.environ.get("GREENPATH_BUCKET"), help="默认读环境变量 GREENPATH_BUCKET")
     p.add_argument("--no-qc", action="store_true", help="不画检查用的图和地图（通宵跑时用）")
+    p.add_argument("--street-view-suburbs", action="store_true",
+                   help="suburb（农田、森林、水边）bbox 也找街景照片；不改配置文件，补过一次之后再跑会保留")
     args = p.parse_args()
     if not args.bucket:
         p.error("no bucket: pass --bucket or set GREENPATH_BUCKET")

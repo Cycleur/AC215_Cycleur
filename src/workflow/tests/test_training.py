@@ -38,7 +38,7 @@ class WorkflowTests(unittest.TestCase):
             tasks = spec["root"]["dag"]["tasks"]
             self.assertEqual(len(tasks), 1)
             params = tasks["model-training"]["inputs"]["parameters"]
-            self.assertEqual(params["training_id"]["runtimeValue"]["constant"], "full_v2")
+            self.assertEqual(params["training_id"]["runtimeValue"]["constant"], cli.MODEL_TRAINING_ID)
             self.assertEqual(params["accelerator"]["runtimeValue"]["constant"], accelerator)
             self.assertTrue({"backbone", "head_type", "unfreeze_blocks"}.isdisjoint(params))
 
