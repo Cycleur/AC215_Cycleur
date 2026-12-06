@@ -16,9 +16,9 @@ from contextvars import copy_context
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from api import model_client, network, preference_parser, regions, road_graph, route_search, score_cache, yardstick
+from api import loops, model_client, network, preference_parser, regions, road_graph, route_search, score_cache, yardstick
 from api.schemas import DIMENSION_NAMES, DimensionWeight, TileScore
 from api.logging import record_fields
 
@@ -31,8 +31,13 @@ class Coordinate(BaseModel):
 
 
 class RoutePlanRequest(BaseModel):
+    """A ride from origin to destination, optionally through up to loops.MAX_VIA points in between (via). Without a destination
+    the ride goes through the via points and back to the origin: a loop. With loop_m instead of both, a loop of about that length
+    (metres) from the origin, in the directions that fit best (loops.py)."""
     origin: Coordinate
-    destination: Coordinate
+    destination: Coordinate | None = None
+    via: list[Coordinate] = Field(default_factory=list, max_length=loops.MAX_VIA)
+    loop_m: float | None = Field(default=None, ge=loops.MIN_LOOP_M, le=loops.MAX_LOOP_M)
     region_id: str = Field(max_length=100)   # the region the two points are in: no region is the default
     # precomputed: the region's scores computed in advance (instant); live: the Model Service scores the cells now
     score_source: Literal["precomputed", "live"] = "precomputed"
@@ -40,6 +45,23 @@ class RoutePlanRequest(BaseModel):
     # (default route_search.MAX_DETOUR and MAX_EXTRA_M). Larger values search, and score, a larger area.
     max_detour: float | None = Field(default=None, gt=0, le=1)
     max_extra_m: float | None = Field(default=None, gt=0, le=10000)
+
+    @model_validator(mode="after")
+    def _a_ride(self):
+        if self.loop_m is not None:
+            if self.destination is not None or self.via:
+                raise ValueError("loop_m is a loop from the origin alone: leave out destination and via")
+        elif self.destination is None and not self.via:
+            raise ValueError("give a destination, via points or loop_m")
+        return self
+
+    def points(self) -> list[tuple[float, float]] | None:
+        """(lon, lat) of the start, the via points and the end of a ride through points; None for a plain ride from the origin
+        to the destination and for a loop from a length."""
+        if self.loop_m is not None or (not self.via and self.destination is not None):
+            return None
+        end = self.destination or self.origin
+        return [(p.lon, p.lat) for p in (self.origin, *self.via, end)]
 
 
 class RouteRequest(RoutePlanRequest):
@@ -74,6 +96,10 @@ class RouteOption(BaseModel):
     distance_m: float = Field(ge=0)
     detour: float = Field(description="Extra length over the shortest route as a fraction (0.12 = 12 % longer)")
     match: float = Field(ge=0, le=1, description="Share of the route that fits the preference (1 = all of it)")
+    close_to_self: float | None = Field(default=None, ge=0, le=1, description="A ride through points or a loop: the share of it "
+                                        "that runs within 150 m of another part of the ride (outside the points where the parts meet)")
+    roundness: float | None = Field(default=None, ge=0, description="A loop: how round it is, 4 pi area / length^2 (a circle is 1, "
+                                    "a square 0.79, an out-and-back 0)")
     alternative: bool = Field(default=False, description="True for an option that is no better than another route on both length and match "
                                                          "(for example the shortest route): it only offers other streets")
     profile: dict[str, float] = Field(description="Mean predicted score along the route for each dimension the user cares about")
@@ -163,8 +189,10 @@ def prepare(request: RoutePlanRequest):
     """Load the graph and compute the shortest route and the detour ellipse; raises UnknownGraphError / NoRouteError.
     A ride's later calls with the same points and limits reuse the result (PREPARED_KEEP_S)."""
     started = time.perf_counter()
-    start, end = (request.origin.lon, request.origin.lat), (request.destination.lon, request.destination.lat)
-    key = (request.region_id, start, end, request.max_detour, request.max_extra_m)
+    start = (request.origin.lon, request.origin.lat)
+    end = (request.destination.lon, request.destination.lat) if request.destination else None
+    through = request.points()
+    key = (request.region_id, start, end, tuple(through) if through else None, request.loop_m, request.max_detour, request.max_extra_m)
     with _prepared_lock:
         kept = _prepared.get(key)
         if kept and time.monotonic() - kept[0] > PREPARED_KEEP_S:
@@ -173,8 +201,16 @@ def prepare(request: RoutePlanRequest):
     if kept:
         _, graph, prep = kept
     else:
-        graph = graph_for(request.region_id, start, end, request.max_detour, request.max_extra_m)
-        prep = route_search.prepare(graph, start, end, request.max_detour, request.max_extra_m)
+        net = network.serving(request.region_id)
+        if request.loop_m is not None:
+            graph = net.area_loop(start, request.loop_m)
+            prep = route_search.prepare_loop(graph, start, request.loop_m)
+        elif through:
+            graph = net.area_through(through, request.max_detour, request.max_extra_m)
+            prep = route_search.prepare_through(graph, through, request.max_detour, request.max_extra_m)
+        else:
+            graph = graph_for(request.region_id, start, end, request.max_detour, request.max_extra_m)
+            prep = route_search.prepare(graph, start, end, request.max_detour, request.max_extra_m)
         graph = prep.graph                      # the ride's own view of the graph (road_graph.walking)
         with _prepared_lock:
             _prepared[key] = (time.monotonic(), graph, prep)
@@ -188,7 +224,9 @@ def prepare(request: RoutePlanRequest):
 
 def _shortest_option(graph, prep, match: float = 0.0) -> RouteOption:
     return RouteOption(kind="shortest", geometry=RouteGeometry(coordinates=graph.route_coords(prep.base_nodes, prep.base_edges)),
-                       distance_m=round(prep.base_length, 1), detour=0.0, match=match, profile={})
+                       distance_m=round(prep.base_length, 1), detour=0.0, match=match, profile={},
+                       close_to_self=None if not prep.anchors else round(prep.base_shape[0], 4),
+                       roundness=None if not prep.anchors or prep.base_shape[1] is None else round(prep.base_shape[1], 4))
 
 
 def plan(request: RoutePlanRequest) -> RoutePlan:
@@ -298,7 +336,9 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
             kind=kind, geometry=RouteGeometry(coordinates=graph.route_coords(candidate.nodes, candidate.edges)),
             distance_m=round(candidate.length_m, 1), detour=round(candidate.length_m / prep.base_length - 1, 4),
             match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()},
-            conditions=graph.conditions(candidate.nodes, candidate.edges))
+            conditions=graph.conditions(candidate.nodes, candidate.edges),
+            close_to_self=None if candidate.close is None else round(candidate.close, 4),
+            roundness=None if candidate.roundness is None else round(candidate.roundness, 4))
 
     routes = [option("shortest", result.shortest)] + [option(kind, c) for kind, c in result.options.items()]
     for r in routes[1:]:        # an option that another route (the shortest one included) beats on length and on match only offers other streets

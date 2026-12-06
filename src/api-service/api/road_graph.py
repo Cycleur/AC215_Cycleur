@@ -365,9 +365,12 @@ def _near(graph: Graph, nodes, radius: float) -> np.ndarray:
     return np.fromiter(best, dtype=np.int64, count=len(best))
 
 
-def walking(graph: Graph, s: int, t: int, radius: float | None = None) -> Graph:
-    """The graph for a ride from node s to node t: the same, except that the one-way streets within radius metres (WALK_M)
-    of s or t may be ridden against, which a rider does by walking the bike. Without it a start or end in the middle of a
+WALK_STEPS = (1.0, 4.0, 12.0)    # a ride through points that is shut in by one-way streets tries these multiples of WALK_M in turn
+
+
+def walking(graph: Graph, s: int, t: int, radius: float | None = None, via=()) -> Graph:
+    """The graph for a ride from node s to node t (through the nodes `via`): the same, except that the one-way streets within
+    radius metres (WALK_M) of s, t or a via node may be ridden against, which a rider does by walking the bike. Without it a start or end in the middle of a
     one-way street could only be reached from its legal end, which may be a long way round.
 
     A shallow copy that shares every array with graph and has its own one-way directions and length matrices (the graph itself
@@ -377,7 +380,7 @@ def walking(graph: Graph, s: int, t: int, radius: float | None = None) -> Graph:
     if direction is None or radius <= 0:
         return graph
     matrix, _, kept = _lengths(graph)
-    near = _near(graph, (s, t), radius)
+    near = _near(graph, (s, t, *via), radius)
     free = np.flatnonzero((direction != 0) & np.isin(graph.u, near) & np.isin(graph.v, near) & (graph.u != graph.v))
     if not len(free):
         return graph
