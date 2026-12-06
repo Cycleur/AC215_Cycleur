@@ -622,3 +622,57 @@ def test_the_sweep_and_the_search_with_one_way_streets():
         network = road_graph.Network(g, edges, keep=(s, t))
         swept = route_search._sweep(g, network, SimpleNamespace(s=s, t=t), mis, [])
         assert swept == [road_graph.shortest_path(g, g.length * (1 + x * mis), s, t, edges) for x in route_search.SENSITIVITIES]
+
+
+# ---------- Walking the bike against a one-way street at the start and the end ----------
+
+def test_a_start_in_a_one_way_street_may_walk_against_it():
+    # S-B (2 m) only from B to S. Strict: S -> D leaves by S-A, 11. With a walk of 2.5 m from S, S-B may be used: 8.
+    g = _one_way_toy([0, -1, 0, 0, 0, 0])
+    ride = road_graph.walking(g, 0, 4, radius=2.5)
+    assert ride is not g and road_graph.one_way(g).tolist() == [0, -1, 0, 0, 0, 0]     # the shared graph is untouched
+    assert road_graph.shortest_path(ride, ride.length, 0, 4) == ([0, 2, 1, 4], [1, 2, 3])
+    assert road_graph.shortest_tree(ride, 0, 4)[0] == ([0, 2, 1, 4], [1, 2, 3])
+    assert road_graph.distances(ride, 4, reverse=True)[0] == 8                          # reaching D from S
+    assert road_graph.shortest_path(g, g.length, 0, 4) == ([0, 1, 4], [0, 3])           # the others still go by S-A
+    assert road_graph.walking(g, 0, 4, radius=1.0) is g                                  # no one-way street that near
+    assert road_graph.walking(g, 0, 4, radius=0) is g
+    road_graph.release(ride)
+    assert road_graph.shortest_path(ride, ride.length, 0, 4) == ([0, 2, 1, 4], [1, 2, 3])   # built again when needed
+
+
+def test_walking_keeps_every_other_one_way_street_and_matches_a_graph_with_those_streets_open():
+    rng = np.random.default_rng(31)
+    for _ in range(15):
+        g = _random_graph(rng, one_way=0.3)
+        s, t = (int(x) for x in rng.integers(g.n, size=2))
+        ride = road_graph.walking(g, s, t, radius=3.0)
+        direction = road_graph.one_way(ride)
+        opened = Graph(g.lon, g.lat, g.u, g.v, g.length, [["c"]] * g.m, [[0, 0, 0, 0]] * g.m,
+                       attributes={"oneway": np.zeros(g.m, np.int8) if direction is None else direction})
+        for a, b in ((s, t), (t, s)):
+            route, dist = road_graph.shortest_tree(ride, a, b)
+            expected, expected_dist = road_graph.shortest_tree(opened, a, b)
+            assert np.array_equal(dist, expected_dist)
+            assert (route is None) == (expected is None)
+            assert np.array_equal(road_graph.distances(ride, b, reverse=True), road_graph.distances(opened, b, reverse=True))
+            if route is not None:
+                assert np.isclose(g.length[route[1]].sum(), g.length[expected[1]].sum())
+                assert _ridden_against(ride, route) == 0
+        assert (road_graph.one_way(g) != 0).sum() >= (0 if direction is None else (direction != 0).sum())
+
+
+def test_prepare_runs_the_ride_on_its_own_view_of_the_graph():
+    g = _one_way_toy([0, -1, 0, 0, 0, 0])
+    old = road_graph.WALK_M
+    try:
+        road_graph.WALK_M = 2.5
+        prep = route_search.prepare(g, NODES[0], NODES[4])
+        assert prep.graph is not g and prep.base_nodes == [0, 2, 1, 4] and prep.base_length == 8
+        assert road_graph.one_way(g).tolist() == [0, -1, 0, 0, 0, 0]
+        assert road_graph.one_way(prep.graph) is None             # its only one-way street is the one that may be walked
+        road_graph.WALK_M = 0.0
+        strict = route_search.prepare(g, NODES[0], NODES[4])
+        assert strict.graph is g and strict.base_nodes == [0, 1, 4] and strict.base_length == 11
+    finally:
+        road_graph.WALK_M = old

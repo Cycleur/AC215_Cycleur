@@ -282,6 +282,16 @@ class Network:
         lat = (cy + px * math.sin(angle) + py * math.cos(angle)) / ky
         return self._ring({self.tile_of(x, y) for x, y in zip(lon, lat)})
 
+    @staticmethod
+    def _base(graph, s, t):
+        """The shortest route from s to t as a ride takes it (road_graph.walking), or None."""
+        ride = road_graph.walking(graph, s, t)
+        try:
+            return road_graph.shortest_path(ride, ride.length, s, t)
+        finally:
+            if ride is not graph:
+                road_graph.release(ride)
+
     def area(self, start, end, max_detour=None, max_extra_m=None) -> Graph:
         """The graph a ride from start to end (lon, lat) is planned on: every road an allowed route can use.
         NoRouteError: outside_coverage, too_far_from_road or not_connected."""
@@ -291,14 +301,14 @@ class Network:
         wanted = self._ring(self._line(start, end)) & self.tiles
         graph = self.graph(wanted)
         s, _, t, _ = road_graph.snap_points(graph, start, end)
-        base = road_graph.shortest_path(graph, graph.length, s, t)
+        base = self._base(graph, s, t)
         for _ in range(EXTRA_RINGS):
             if base is not None:
                 break
             wanted = self._ring(wanted) & self.tiles                    # the road between them goes around: look wider
             graph = self.graph(wanted)
             s, _, t, _ = road_graph.snap_points(graph, start, end)
-            base = road_graph.shortest_path(graph, graph.length, s, t)
+            base = self._base(graph, s, t)
         if base is None:
             raise NoRouteError("No road connects the start and the destination.", "not_connected")
         length = float(graph.length[base[1]].sum())

@@ -58,6 +58,7 @@ class Prepared:
     cells: np.ndarray        # indexes into graph.cell_list of the cells under those edges, nearest to the base route first
     max_detour: float = MAX_DETOUR   # the extra length the ellipse allows, as a fraction of the shortest route
     prepare_ms: float = 0.0  # time spent loading the graph and preparing, filled in by the caller for diagnostics
+    graph: Graph | None = field(default=None, repr=False, compare=False)    # the graph this ride runs on (road_graph.walking)
 
     def cell_ids(self, graph: Graph) -> list[str]:
         return [graph.cell_list[i] for i in self.cells]
@@ -98,6 +99,8 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
             max_extra_m: float | None = None) -> Prepared:
     """start, end: (lon, lat). max_detour, max_extra_m: the two caps of detour_limit (the smaller one wins)."""
     s, s_m, t, t_m = road_graph.snap_points(graph, start, end)          # too_far_from_road beyond MAX_SNAP_M
+    shared = graph
+    graph = ride = road_graph.walking(graph, s, t)                       # a few metres against a one-way street at either end
     base, dist_s = road_graph.shortest_tree(graph, s, t)                 # the route and the distances from s: one Dijkstra
     if base is None:
         raise NoRouteError("No road connects the start and the destination.", "not_connected")
@@ -108,7 +111,9 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
     ellipse = road_graph.ellipse_mask(graph, dist_s, road_graph.distances(graph, t, reach, reverse=True), base_length, max_detour)
     allowed = np.flatnonzero(ellipse)
     cells = _nearest_first(graph, graph.edge_cells(allowed), graph.route_coords(*base))
-    return Prepared(s, t, (s_m, t_m), base[0], base[1], base_length, allowed, cells, max_detour)
+    if ride is not shared:
+        road_graph.release(ride)                                         # the matrices are only needed up to here
+    return Prepared(s, t, (s_m, t_m), base[0], base[1], base_length, allowed, cells, max_detour, graph=graph)
 
 
 def _nearest_first(graph: Graph, cells: np.ndarray, route: list[list[float]]) -> np.ndarray:

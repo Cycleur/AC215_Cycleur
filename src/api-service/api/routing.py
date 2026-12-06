@@ -64,7 +64,7 @@ class RoadConditions(BaseModel):
     unpaved: float = Field(ge=0, le=1)
     surface_mapped: float = Field(ge=0, le=1)
     traffic_lights: int = Field(ge=0)
-    against_one_way_m: int = Field(ge=0, description="Metres ridden against a one-way street (the search keeps to them, so this is 0)")
+    against_one_way_m: int = Field(ge=0, description="Metres ridden against a one-way street: the search keeps to them, except a short walk with the bike near the start and the end")
     restricted_turns: int = Field(ge=0, description="Turns along the route that are signed as not allowed")
 
 
@@ -175,6 +175,7 @@ def prepare(request: RoutePlanRequest):
     else:
         graph = graph_for(request.region_id, start, end, request.max_detour, request.max_extra_m)
         prep = route_search.prepare(graph, start, end, request.max_detour, request.max_extra_m)
+        graph = prep.graph                      # the ride's own view of the graph (road_graph.walking)
         with _prepared_lock:
             _prepared[key] = (time.monotonic(), graph, prep)
             _prepared.move_to_end(key)

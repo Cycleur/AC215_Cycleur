@@ -11,6 +11,7 @@ Memory: per-edge lists (shape points, H3 cells) are kept as two numpy arrays eac
 array, read straight from Parquet, so an edge costs tens of bytes instead of several Python objects (Boston's inner
 region: about 160 MB instead of 600 MB).
 """
+import heapq
 import math
 from dataclasses import dataclass
 
@@ -23,6 +24,7 @@ from scipy.spatial import cKDTree
 
 
 OBEY_ONE_WAY = True      # routes never ride against a one-way street (False: every road can be ridden both ways)
+WALK_M = 30.0            # ... except that a rider may walk the bike against one this far (along the roads) from the start and the end
 SAME_JUNCTION_M = 40     # signal nodes closer than this along a route belong to one junction
 UNPAVED = {"unpaved", "gravel", "fine_gravel", "dirt", "earth", "ground", "grass", "sand", "mud", "pebblestone", "woodchips",
            "compacted"}
@@ -34,7 +36,8 @@ class UnknownGraphError(ValueError):
 
 class NoRouteError(ValueError):
     """No route can be planned (the API answers 422). `code` says why, `info` gives the details:
-      too_far_from_road  a point is farther than MAX_SNAP_M from any road; info: which ("start" or "end"), distance_m
+      too_far_from_road  a point is farther than MAX_SNAP_M from any road; info: which ("start" or "end"), distance_m, nearest ([lon, lat]
+                         of the nearest road node, to offer as the point instead)
       outside_coverage   a point is outside the area the road graph covers; info: which
       not_connected      no road joins the two points
     The message is a sentence the app can show as it is."""
@@ -52,10 +55,11 @@ def snap_points(graph: "Graph", start: tuple[float, float], end: tuple[float, fl
     NoRouteError(too_far_from_road) if either is farther than COVERAGE_MARGIN_M from every road."""
     s, s_m = graph.snap(*start)
     t, t_m = graph.snap(*end)
-    for which, metres in (("start", s_m), ("end", t_m)):
+    for which, metres, node in (("start", s_m, s), ("end", t_m, t)):
         if metres > COVERAGE_MARGIN_M:
             raise NoRouteError(f"The {which} is {metres:,.0f} m from the nearest road we route on. Choose a spot closer to a road.",
-                               "too_far_from_road", which=which, distance_m=round(metres))
+                               "too_far_from_road", which=which, distance_m=round(metres),
+                               nearest=[round(float(graph.lon[node]), 6), round(float(graph.lat[node]), 6)])
     return s, s_m, t, t_m
 
 
@@ -337,8 +341,100 @@ def _reversed(graph: Graph):
     matrix = _lengths(graph)[0]
     cached = graph.__dict__.get("_length_matrix_reversed")
     if cached is None or cached[0] is not matrix:
-        cached = graph._length_matrix_reversed = (matrix, matrix.T.tocsr())
+        turned = matrix.T.tocsr()
+        turned.sort_indices()
+        cached = graph._length_matrix_reversed = (matrix, turned)
     return cached[1]
+
+
+def _near(graph: Graph, nodes, radius: float) -> np.ndarray:
+    """The nodes within radius metres along the roads of any of these nodes, ridden in either direction."""
+    forward, backward = _lengths(graph)[0], _reversed(graph)
+    best = {int(n): 0.0 for n in nodes}
+    queue = [(0.0, n) for n in best]
+    while queue:
+        dist, node = heapq.heappop(queue)
+        if dist > best[node]:
+            continue
+        for matrix in (forward, backward):
+            row = slice(matrix.indptr[node], matrix.indptr[node + 1])
+            for other, length in zip(matrix.indices[row].tolist(), matrix.data[row].tolist()):
+                if dist + length <= radius and dist + length < best.get(other, np.inf):
+                    best[other] = dist + length
+                    heapq.heappush(queue, (dist + length, other))
+    return np.fromiter(best, dtype=np.int64, count=len(best))
+
+
+def walking(graph: Graph, s: int, t: int, radius: float | None = None) -> Graph:
+    """The graph for a ride from node s to node t: the same, except that the one-way streets within radius metres (WALK_M)
+    of s or t may be ridden against, which a rider does by walking the bike. Without it a start or end in the middle of a
+    one-way street could only be reached from its legal end, which may be a long way round.
+
+    A shallow copy that shares every array with graph and has its own one-way directions and length matrices (the graph itself
+    is shared by many rides). release() it when the length matrices are no longer needed."""
+    radius = WALK_M if radius is None else radius
+    direction = one_way(graph)
+    if direction is None or radius <= 0:
+        return graph
+    matrix, _, kept = _lengths(graph)
+    near = _near(graph, (s, t), radius)
+    free = np.flatnonzero((direction != 0) & np.isin(graph.u, near) & np.isin(graph.v, near) & (graph.u != graph.v))
+    if not len(free):
+        return graph
+    ride = graph.__class__.__new__(graph.__class__)
+    ride.__dict__.update(graph.__dict__)
+    ride_direction = direction.copy()
+    ride_direction[free] = 0
+    ride._one_way = ride_direction if ride_direction.any() else None
+    for name in ("_length_matrix", "_length_matrix_reversed", "_arcs"):
+        ride.__dict__.pop(name, None)
+    if ride._one_way is None:                                  # every one-way street of the graph is here: the plain graph
+        return ride
+    # The arcs against the one-way streets that were left out of the matrix. Where the matrix has an arc between the two nodes
+    # already (a parallel road), the cheaper of the two counts.
+    reverse = _reversed(graph)
+    best = {}                                                  # arc -> [cost, edge, cost in the matrix or None]
+    for k in free.tolist():
+        a, b = int(graph.u[k]), int(graph.v[k])
+        p, q = (b, a) if direction[k] == 1 else (a, b)
+        if (p, q) not in best:
+            at = _find(matrix, p, q)
+            best[p, q] = [np.inf if at is None else matrix.data[at], None, at]
+        cost = max(float(graph.length[k]), 1e-6)
+        if cost < best[p, q][0]:
+            best[p, q][:2] = [cost, k]
+    walked = {arc: k for arc, (_, k, _) in best.items() if k is not None}
+    joined, joined_reverse = matrix.copy(), reverse.copy()
+    fresh = []
+    for (p, q), (cost, k, at) in best.items():
+        if k is None:
+            continue
+        if at is None:
+            fresh.append((p, q, cost))
+        else:
+            joined.data[at] = cost
+            joined_reverse.data[_find(reverse, q, p)] = cost
+    if fresh:
+        rows, cols, costs = (np.array(x) for x in zip(*fresh))
+        extra = csr_matrix((costs, (rows.astype(np.int64), cols.astype(np.int64))), shape=matrix.shape)
+        joined, joined_reverse = joined + extra, joined_reverse + extra.T.tocsr()
+    ride._length_matrix = (ride_direction, (joined, None, None))
+    ride._length_matrix_reversed = (joined, joined_reverse)
+    ride._arcs = (matrix, kept, walked)
+    return ride
+
+
+def _find(matrix, row: int, column: int):
+    """Where the entry (row, column) is in the data of a csr matrix with sorted indices, or None."""
+    lo, hi = matrix.indptr[row], matrix.indptr[row + 1]
+    at = lo + int(np.searchsorted(matrix.indices[lo:hi], column))
+    return at if at < hi and matrix.indices[at] == column else None
+
+
+def release(graph: Graph) -> None:
+    """Let go of the length matrices of a walking() graph (they are built again if they are needed after all)."""
+    for name in ("_length_matrix", "_length_matrix_reversed", "_arcs"):
+        graph.__dict__.pop(name, None)
 
 
 def distances(graph: Graph, source: int, limit: float = np.inf, reverse: bool = False) -> np.ndarray:
@@ -366,10 +462,14 @@ def _trace(graph, matrix, dist, pred, keys, kept, s, t):
         nodes.append(int(pred[nodes[-1]]))
     nodes.reverse()
     if keys is None:                                    # directed: the arc p -> q is in row p of the matrix
+        base, base_kept, walked = graph.__dict__.get("_arcs") or (matrix, kept, {})      # see walking()
         edges = []
         for p, q in zip(nodes[:-1], nodes[1:]):
-            row = slice(matrix.indptr[p], matrix.indptr[p + 1])
-            edges.append(int(kept[row.start + np.searchsorted(matrix.indices[row], q)]))
+            if (p, q) in walked:
+                edges.append(walked[p, q])
+                continue
+            row = slice(base.indptr[p], base.indptr[p + 1])
+            edges.append(int(base_kept[row.start + np.searchsorted(base.indices[row], q)]))
         return nodes, edges
     p, q = np.array(nodes[:-1], dtype=np.int64), np.array(nodes[1:], dtype=np.int64)
     return nodes, kept[np.searchsorted(keys, np.minimum(p, q) * graph.n + np.maximum(p, q))].tolist()
