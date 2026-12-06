@@ -20,6 +20,10 @@ No Dockerfile: Vertex uses Google's prebuilt training images (`sklearn-cpu` for 
 ## Input and output
 
 - Reads `gs://<bucket>/training/<training-id>/dataset.parquet` and `meta.json`, plus the tiles that `tile_path` points to. Test rows are dropped.
+- Tiles: by default the WebP copy of each `tile_path` PNG (`cache/naip_tiles_webp95/...webp`), the images the Model Service scores (`IMAGE_FORMAT=webp`).
+  Make them once per training set, before the first run: `sh cloud-run.sh webp-training <training-id>` in `src/region-builder`.
+  A missing WebP stops the run (it never falls back to the PNG). `--image-format png` trains on the PNGs, as `full_v2` was trained.
+  The format is in the run's settings, so a WebP run gets its own `run_id`.
 - Writes `gs://<bucket>/results/<training-id>/{dry,final}/<run_id>/`: `best_model.pt` (for deployment), `config.json`, `history.parquet`, `metrics.parquet`, `predictions.parquet`.
 - Updates `gs://<bucket>/results/<training-id>/{dry,final}/latest.json`, which names the latest run.
 

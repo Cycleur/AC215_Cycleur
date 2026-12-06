@@ -20,6 +20,8 @@ from trainer import network as N, task  # noqa: E402
 
 
 TARGETS = [f"dimension_{i}" for i in range(14)] + ["visual_clutter"]
+TILE = "cache/naip_tiles/154m_256px/ma_m_4207101_ne_19_060_20230901/8a2a300c8407fff.png"
+WEBP = "cache/naip_tiles_webp95/154m_256px/ma_m_4207101_ne_19_060_20230901/8a2a300c8407fff.webp"
 DIMS = [f"street__{d}" for d in TARGETS] + [f"aerial__{d}" for d in TARGETS[:-1]]
 
 
@@ -72,7 +74,7 @@ def frame():
                          for d in DIMS})
     data["cell_id"] = ["a", "b", "c"]
     data["split"] = ["train", "val", "test"]
-    data["tile_path"] = ["tile.png"] * 3
+    data["tile_path"] = [TILE] * 3
     for d in TARGETS:
         data[d] = 0.99  # Deliberately different fused labels.
     return data
@@ -207,7 +209,8 @@ class MultitaskTests(unittest.TestCase):
             for pointer in previous_pointers:
                 pointer.parent.mkdir(parents=True, exist_ok=True)
                 pointer.write_text("previous run")
-            Image.new("RGB", (8, 8), (10, 20, 30)).save(root / "tile.png")
+            (root / WEBP).parent.mkdir(parents=True)
+            Image.new("RGB", (8, 8), (10, 20, 30)).save(root / WEBP)      # only the WebP: training reads it, not the PNG
             data = frame()
             frames = {s: data[data.split == s].reset_index(drop=True) for s in ("train", "val")}
             transform = lambda im: torch.from_numpy(np.array(im).copy()).permute(2, 0, 1).float() / 255
@@ -222,7 +225,7 @@ class MultitaskTests(unittest.TestCase):
         self.wandb.login.return_value = True
         with patch.object(task.gcsfs, "GCSFileSystem", return_value=fake), \
              patch.object(task, "load_training_set", return_value=(DIMS, frames, "1")), \
-             patch.object(task, "download_tiles", return_value=lambda p: str(root / p)), \
+             patch.object(task, "download_tiles", return_value=lambda p: str(root / p)) as download, \
              patch.object(N, "eval_transform", return_value=transform), \
              patch.object(task, "RUNS_DIR", str(root / "runs")), \
              patch.object(torch.cuda, "is_available", return_value=False), \
@@ -231,6 +234,7 @@ class MultitaskTests(unittest.TestCase):
                              "--head-type", head_type, "--unfreeze-blocks", str(unfreeze)])
         experiment = f"{backbone}-{head_type}-unfreeze{unfreeze}"
         self.assertIn(experiment, rid)
+        self.assertEqual(download.call_args.args[2], [WEBP, WEBP])     # train + val, as WebP
         output = fake.path(f"gs://offline/results/full_v2_multitask/{experiment}/dry/{rid}")
         history = pd.read_parquet(output / "history.parquet")
         metrics = pd.read_parquet(output / "metrics.parquet")
@@ -243,6 +247,7 @@ class MultitaskTests(unittest.TestCase):
         self.assertEqual(config["settings"]["backbone"], backbone)
         self.assertEqual(config["settings"]["head_type"], head_type)
         self.assertEqual(config["settings"]["unfreeze_blocks"], unfreeze)
+        self.assertEqual(config["settings"]["image_format"], "webp")
         self.assertGreaterEqual(config["train_seconds"], 0)
         ck = torch.load(output / "best_model.pt", weights_only=False)
         self.assertEqual(json.loads(json.dumps(ck["settings"])), config["settings"])
@@ -263,6 +268,20 @@ class MultitaskTests(unittest.TestCase):
         latest = json.loads((output.parent / "latest.json").read_text())
         self.assertEqual(latest["experiment"], experiment)
         self.assertEqual(latest["run_id"], rid)
+
+    def test_training_reads_the_webp_copy_of_each_tile_and_says_how_to_make_a_missing_one(self):
+        self.assertEqual(task.parse_args(["--bucket", "offline"]).image_format, "webp")
+        self.assertEqual(task.tile_file(TILE, "webp"), WEBP)
+        self.assertEqual(task.tile_file(TILE, "png"), TILE)
+        with self.assertRaises(AssertionError):
+            task.tile_file("tile.png", "webp")
+
+        class Missing:
+            def get_file(self, source, target):
+                raise FileNotFoundError(source)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(task, "TILE_DIR", tmp), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(FileNotFoundError, "webp-training"):
+                task.download_tiles(Missing(), "offline", [WEBP])
 
     def test_configuration_validation(self):
         defaults = task.parse_args(["--bucket", "offline"])

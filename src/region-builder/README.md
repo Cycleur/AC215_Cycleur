@@ -65,7 +65,7 @@ instance). A WebP at quality 95 is about a quarter of the PNG (Greater Boston: 1
 the same 256 x 256 pixels. It is lossy: on Greater Boston the scores moved about a tenth of the model's own error.
 
 `webp` ([`webp.py`](webp.py)) writes the WebP of every usable tile of a region into a tree beside the PNG tiles, which stay
-(training reads them, and they are the way back):
+(they are the way back: another quality, another format):
 
 ```
 cache/naip_tiles/154m_256px/<naip item>/<h3>.png  ->  cache/naip_tiles_webp95/154m_256px/<naip item>/<h3>.webp
@@ -83,6 +83,15 @@ sh cloud-run.sh webp city_ma_greater_boston 10                  # on Cloud Run: 
 On Cloud Run each task takes one block of the region's sorted tiles (`CLOUD_RUN_TASK_INDEX` / `CLOUD_RUN_TASK_COUNT`).
 After a code change: `sh docker-build-push.sh`, then `sh cloud-run.sh setup`. The Model Service downloads the WebP when
 its `IMAGE_FORMAT` is `webp` (see src/model-service/README.md); it reads `cells.parquet` when it starts.
+
+Training reads WebPs too (src/model-training, `--image-format webp`, the default), so the model learns on the images it
+scores. `--training-id` converts the tiles of a training table (`training/<id>/dataset.parquet`, every split) instead
+of a region; nothing else is written, the trainer finds each WebP by the same path rule. Run it before the first training
+on that table: a missing WebP stops the training. `full_v2` has 25,380 tiles, about 3.4 GB of PNG.
+
+```sh
+sh cloud-run.sh webp-training full_v2 10                        # 10 crop-job tasks; again after a failure, only the missing ones
+```
 
 ## A state's road network (`network-build`, `network-sync`)
 

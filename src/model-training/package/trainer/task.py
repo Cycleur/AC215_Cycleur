@@ -5,6 +5,8 @@ Runs on a temporary Vertex AI training machine (workflow/model.py submits the jo
 1. dry run (default, CPU, 96 train + 48 val cells, 2 epochs, only checks the plumbing): python -m trainer.task --bucket <bucket> --training-id <id>
 2. real training (all train + val, up to 25 epochs, needs an NVIDIA GPU): python -m trainer.task --bucket <bucket> --training-id <id> --no-dry-run
 Reads gs://<bucket>/training/<training-id>/, writes gs://<bucket>/results/full_v2_multitask/<experiment>/{dry|final}/<run_id>/ and experiment-specific latest.json (also logs to W&B using WANDB_API_KEY or Secret Manager).
+The tiles are the WebP copies of the table's PNGs (--image-format webp, the default), the images the Model Service scores; make them first with
+region-builder: sh cloud-run.sh webp-training <training-id>. --image-format png trains on the PNGs, like the models before.
 """
 import argparse
 import datetime
@@ -38,6 +40,7 @@ CLIP_NORM = 1.0              # gradient clipping: caps how big one update can be
 
 DRY_CELLS = {"train": 96, "val": 48}       # how many cells per split in a dry run
 TILE_DIR = "/tmp/greenpath/tiles"          # aerial tiles get copied from the bucket to this temp folder on the training machine first
+PNG_ROOT, WEBP_ROOT = "cache/naip_tiles/", "cache/naip_tiles_webp95/"   # where region-builder's webp.py puts the WebP of each PNG tile (same rule)
 RUNS_DIR = "/tmp/greenpath/runs"           # results are written on the machine first, then copied to the bucket at the end (the machine is destroyed after use)
 MODEL_VERSION = "full_v2_multitask"
 SV_OUTPUTS = 15
@@ -66,6 +69,7 @@ def parse_args(argv=None):
     p.add_argument("--backbone", choices=(N.BACKBONE,), default=N.BACKBONE)
     p.add_argument("--head-type", choices=(N.HEAD_TYPE,), default=N.HEAD_TYPE)
     p.add_argument("--unfreeze-blocks", type=int, choices=(N.UNFREEZE_BLOCKS,), default=N.UNFREEZE_BLOCKS)
+    p.add_argument("--image-format", choices=("webp", "png"), default="webp", help="训练用的图：默认 WebP（和线上 Model Service 打分用的一样）；png = 原图")
 
     a = p.parse_args(argv)
     if not a.bucket:
@@ -127,7 +131,16 @@ def load_training_set(fs, bucket, training_id, dry_run):
     return dims, frames, fs.info(f"{root}/dataset.parquet")["generation"]
 
 
-# Step 2: download aerial tiles. Input: tile_path in the training table (relative path in the bucket, e.g. cache/naip_tiles/154m_256px/.../8a2b...fff.png)
+# The bucket file to train on for a tile_path of the training table: the PNG itself, or its WebP copy
+#   cache/naip_tiles/154m_256px/<naip item>/<h3>.png  ->  cache/naip_tiles_webp95/154m_256px/<naip item>/<h3>.webp
+def tile_file(rel, image_format):
+    if image_format == "png":
+        return rel
+    assert rel.startswith(PNG_ROOT) and rel.endswith(".png"), f"not a tile in {PNG_ROOT}: {rel}"
+    return WEBP_ROOT + rel[len(PNG_ROOT):-len(".png")] + ".webp"
+
+
+# Step 2: download aerial tiles. Input: the tile files (relative paths in the bucket, e.g. cache/naip_tiles_webp95/154m_256px/.../8a2b...fff.webp)
 # Output: a small function local that turns a bucket path into the local path on the machine (the DataLoader uses it to read images)
 def download_tiles(fs, bucket, paths):
     os.makedirs(TILE_DIR, exist_ok=True)
@@ -136,7 +149,11 @@ def download_tiles(fs, bucket, paths):
     log_event("tile_download_started", "Downloading training tiles", tile_count=len(set(paths)), download_count=len(todo))
 
     def fetch(rel):
-        fs.get_file(f"gs://{bucket}/{rel}", local(rel) + ".part")
+        try:
+            fs.get_file(f"gs://{bucket}/{rel}", local(rel) + ".part")
+        except FileNotFoundError:
+            hint = ": make the WebP copies first (region-builder: sh cloud-run.sh webp-training <training-id>)" if rel.startswith(WEBP_ROOT) else ""
+            raise FileNotFoundError(f"gs://{bucket}/{rel} is missing{hint}") from None
         os.replace(local(rel) + ".part", local(rel))                 # rename only when the download is done, so a broken download doesn't leave half an image
 
     # 16 threads download at the same time
@@ -257,7 +274,8 @@ def main(argv=None):
 
     # Steps 1-2: read the training set, download images; preprocessing is the same one deployment uses (network.eval_transform)
     dims, frames, data_version = load_training_set(fs, a.bucket, a.training_id, a.dry_run)
-    local = download_tiles(fs, a.bucket, list(frames["train"].tile_path) + list(frames["val"].tile_path))
+    files = {s: [tile_file(p, a.image_format) for p in f.tile_path] for s, f in frames.items()}
+    local = download_tiles(fs, a.bucket, files["train"] + files["val"])
     # Seed before constructing the pretrained encoder and task heads.
     random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
     if use_amp:
@@ -272,7 +290,7 @@ def main(argv=None):
         g = torch.Generator()
         g.manual_seed(SEED)                   # shuffling also uses a fixed seed, so it's reproducible
         f = frames[split]
-        return DataLoader(Tiles([local(p) for p in f.tile_path], f[dims].to_numpy(dtype=np.float32), tf, augment=augment), batch_size=BATCH_SIZE, shuffle=augment,
+        return DataLoader(Tiles([local(p) for p in files[split]], f[dims].to_numpy(dtype=np.float32), tf, augment=augment), batch_size=BATCH_SIZE, shuffle=augment,
                           num_workers=num_workers, pin_memory=use_amp, generator=g if augment else None)
 
     # All the settings of this run: written into config.json and best_model.pt, so later we can see how the model was trained
@@ -286,7 +304,7 @@ def main(argv=None):
                     head=f"two independent {a.head_type} + sigmoid (15 street, 14 satellite)", seed=SEED,
                     batch_size=BATCH_SIZE, epochs=a.epochs, patience=a.patience, head_lr=HEAD_LR, encoder_lr=ENCODER_LR, weight_decay=WEIGHT_DECAY, clip_norm=CLIP_NORM,
                     precision=str(amp_dtype).replace("torch.", "") if use_amp else "none",
-                    preprocessing=N.preprocessing_config(model.encoder), dry_run=a.dry_run)
+                    preprocessing=N.preprocessing_config(model.encoder), image_format=a.image_format, dry_run=a.dry_run)
     rid = f"{experiment}-multitask-seed{SEED}-{hashlib.md5(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:8]}"
     rdir = os.path.join(RUNS_DIR, rid) 
     os.makedirs(rdir, exist_ok=True) #make a folder on the training machine, the 5 files like best_model.pt get written here first during training.

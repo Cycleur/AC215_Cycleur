@@ -81,3 +81,19 @@ def test_tasks_convert_their_share_and_a_run_over_the_whole_region_writes_the_pa
     for p, w in zip(cells.tile_path[:3], want):
         assert (root / w).read_bytes() == webp.to_webp((root / p).read_bytes())          # the PNG is still there
     assert any("3 of 5 usable tiles have a WebP" in line for line in lines)
+
+
+def test_a_training_set_gets_the_webps_of_its_tiles_in_every_split_and_nothing_else_is_written(bucket):
+    root, cells = bucket
+    table = pd.DataFrame({"cell_id": ["a_0", "a_1", "a_3"], "split": ["train", "val", "test"], "tile_path": cells.tile_path[[0, 1, 3]]})
+    (root / "training/t1").mkdir(parents=True)
+    table.to_parquet(root / "training/t1/dataset.parquet", index=False)
+    before = {p: p.read_bytes() for p in root.rglob("*.parquet")}
+
+    runs = [webp.convert_training(str(root), "t1", task, 2, log=print) for task in range(2)]
+    assert sum(made for made, _ in runs) == 2 and sum((failed for _, failed in runs), []) == [cells.tile_path[3]]   # damaged
+    for p in cells.tile_path[:2]:
+        assert (root / webp.webp_path(p)).read_bytes() == webp.to_webp((root / p).read_bytes())
+    assert not (root / webp.webp_path(cells.tile_path[2])).exists()                     # in the region, not in the table
+    assert {p: p.read_bytes() for p in root.rglob("*.parquet")} == before               # no table changes
+    assert webp.convert_training(str(root), "t1") == (0, [cells.tile_path[3]])           # again: only the damaged one is left
