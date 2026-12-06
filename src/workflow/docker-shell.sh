@@ -11,15 +11,35 @@
 set -e
 
 export IMAGE_NAME="greenpath-workflow"
-export BASE_DIR=$(pwd)
-export ENV_FILE=$(pwd)/../../.env          # .env in the repo root (not in git)
+BASE_DIR=$(cd "$(dirname "$0")" && pwd)
+ENV_FILE="$(cd "$BASE_DIR/../.." && pwd)/.env"  # repo root, independent of the caller's directory
+GCLOUD_DIR="${CLOUDSDK_CONFIG:-$HOME/.config/gcloud}"
+
+if [ ! -f "$ENV_FILE" ]; then
+    echo "Missing environment file: $ENV_FILE" >&2
+    exit 1
+fi
+
+cd "$BASE_DIR"
+# Windows Docker needs native host paths. Keep Linux container paths such as
+# /app unchanged by Git Bash's automatic argument conversion.
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        GCLOUD_DIR="${CLOUDSDK_CONFIG:-${APPDATA:?APPDATA is required on Windows}/gcloud}"
+        BASE_DIR=$(cygpath -m "$BASE_DIR")
+        ENV_FILE=$(cygpath -m "$ENV_FILE")
+        GCLOUD_DIR=$(cygpath -m "$GCLOUD_DIR")
+        export MSYS_NO_PATHCONV=1
+        export MSYS2_ARG_CONV_EXCL='*'
+        ;;
+esac
 
 # Build the image (host architecture)
-docker build -t $IMAGE_NAME -f Dockerfile .
+docker build -t "$IMAGE_NAME" -f Dockerfile .
 
 # Start the container: code folder mounted at /app (the compiled yaml shows up here too); gcloud credentials mounted read-only
-docker run --rm --name $IMAGE_NAME -ti \
+docker run --rm --name "$IMAGE_NAME" -ti \
 -v "$BASE_DIR":/app \
--v "$HOME/.config/gcloud":/home/app/.config/gcloud:ro \
+-v "$GCLOUD_DIR":/home/app/.config/gcloud:ro \
 --env-file "$ENV_FILE" \
-$IMAGE_NAME "$@"
+"$IMAGE_NAME" "$@"
