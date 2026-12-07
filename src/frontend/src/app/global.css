@@ -897,12 +897,33 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .rp-confirm { display: inline-flex; align-items: center; gap: 7px; background: var(--solid); color: var(--on-solid); }
 .rp-confirm:disabled { opacity: 0.35; cursor: default; }
 .rp-confirm .spinner { width: 12px; height: 12px; border-color: rgba(255, 255, 255, 0.3); border-top-color: #fff; }
+/* Stops and loops: stops make the fields a column (the swap button moves to the right edge); the tools row sits under them */
+.route-picker { flex-wrap: wrap; }
+.rp-fields { order: 1; }
+.rp-actions { order: 2; }
+.rp-tools { order: 3; flex: 1 0 100%; display: flex; align-items: center; gap: 10px; padding: 0 2px; min-width: 0; }
+.rp-fields[data-stacked] { display: flex; flex-direction: column; align-items: stretch; padding-right: 34px; }
+.rp-fields[data-stacked] > .rp-row:nth-of-type(2) { order: 0; }
+.rp-fields[data-stacked] .rp-swap { position: absolute; right: 0; top: 50%; translate: 0 -50%; rotate: 90deg; order: 0; }
+.rp-back { padding: 9px 8px; color: var(--ink-4); font-size: 13.5px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.rp-dot.via { width: 9px; height: 9px; border-color: #f5a524; }
+.rp-remove { border: 0; background: transparent; color: var(--ink-4); cursor: pointer; font: inherit; font-size: 17px; line-height: 1; padding: 2px 4px; }
+.rp-remove:hover { color: var(--ink); }
+.rp-mode { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--fill); }
+.rp-mode button { border: 0; border-radius: 6px; padding: 4px 11px; background: transparent; color: var(--ink-4); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.rp-mode button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.rp-mode button:disabled, .rp-add:disabled { opacity: 0.45; cursor: default; }
+.rp-add { border: 0; background: transparent; color: var(--ink-3, var(--ink-4)); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; padding: 4px 6px; border-radius: 7px; }
+.rp-add:hover:not(:disabled) { background: var(--line); color: var(--ink); }
+.rp-length { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12.5px; color: var(--ink-4); }
+.rp-length input { flex: 1; min-width: 80px; accent-color: var(--solid); }
+.rp-length output { min-width: 44px; text-align: right; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) {
     /* a phone: the two fields stacked again, the places listed below them (the dock is at the top) */
-    .route-picker { flex-wrap: wrap; }
-    .rp-fields { grid-template-columns: minmax(0, 1fr) auto; }
-    .rp-fields > .rp-row:nth-of-type(2) { order: 0; grid-column: 1; }
-    .rp-swap { grid-column: 2; grid-row: 1 / span 2; rotate: 90deg; }
+    .rp-fields:not([data-stacked]) { grid-template-columns: minmax(0, 1fr) auto; }
+    .rp-fields:not([data-stacked]) > .rp-row:nth-of-type(2) { order: 0; grid-column: 1; }
+    .rp-fields:not([data-stacked]) .rp-swap { grid-column: 2; grid-row: 1 / span 2; rotate: 90deg; }
+    .rp-fields { flex: 1 0 100%; }
     .rp-actions { width: 100%; justify-content: flex-end; }
     .rp-list { top: calc(100% + 4px); bottom: auto; }
     .rp-row input { font-size: 16px; }

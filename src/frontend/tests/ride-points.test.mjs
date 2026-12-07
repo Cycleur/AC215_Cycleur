@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+    LOOP_MAX_KM, LOOP_MIN_KM, MAX_VIA, NO_POINTS, addStop, effective, getPoint, hasLength, isComplete, placesOf, reachM, reachOf, removeStop, rideFields,
+    sameRide, setLoop, setPoint, swapPoints, viaId, viaIndex, withDefaults,
+} from '../src/lib/ride-points.mjs';
+
+const A = { lat: 42.35, lng: -71.1, name: 'A' }, B = { lat: 42.36, lng: -71.07 }, C = { lat: 42.34, lng: -71.09 }, D = { lat: 42.37, lng: -71.05 };
+
+test('a plain ride asks for a start and a destination only', () => {
+    assert.deepEqual(rideFields({ ...NO_POINTS, origin: A, destination: B }),
+        { origin: { lat: 42.35, lon: -71.1 }, destination: { lat: 42.36, lon: -71.07 } });
+});
+
+test('stops are sent in order, and empty ones are left out', () => {
+    let p = { ...NO_POINTS, origin: A, destination: B };
+    p = addStop(addStop(p));
+    p = setPoint(p, viaId(1), C);
+    assert.equal(p.via.length, 2);
+    assert.deepEqual(rideFields(p).via, [{ lat: 42.34, lon: -71.09 }]);
+    p = setPoint(p, viaId(0), D);
+    assert.deepEqual(rideFields(p).via.map(v => v.lat), [42.37, 42.34]);
+    assert.deepEqual(placesOf(p).map(x => x.lat), [42.35, 42.37, 42.34, 42.36]);
+});
+
+test('no more than MAX_VIA stops', () => {
+    let p = { ...NO_POINTS };
+    for (let i = 0; i < MAX_VIA + 2; i++) p = addStop(p);
+    assert.equal(p.via.length, MAX_VIA);
+});
+
+test('a round trip with stops goes through them and back: no destination, no length', () => {
+    let p = setLoop({ ...NO_POINTS, origin: A, destination: B }, 15);
+    assert.equal(hasLength(p), true);
+    p = setPoint(addStop(p), 'via0', C);
+    assert.equal(hasLength(p), false);
+    assert.deepEqual(rideFields(p), { origin: { lat: 42.35, lon: -71.1 }, via: [{ lat: 42.34, lon: -71.09 }] });
+    assert.deepEqual(effective(p), { origin: A, destination: null, via: [C], loop: { km: 15 } });
+    assert.deepEqual(placesOf(p), [A, C]);
+    assert.equal(reachOf(p), null);
+    assert.equal(isComplete(p), true);
+});
+
+test('an empty stop in a round trip still asks for the length', () => {
+    const p = addStop(setLoop({ ...NO_POINTS, origin: A }, 8));
+    assert.deepEqual(rideFields(p), { origin: { lat: 42.35, lon: -71.1 }, loop_m: 8000 });
+});
+
+test('the circle a loop reaches grows with its length, around the start', () => {
+    assert.ok(Math.abs(reachM(8) - 2175) < 5);          // api-service: 2 * polygon_radius(8000)
+    const r = reachOf(setLoop({ ...NO_POINTS, origin: A }, 8));
+    assert.equal(r.lat, 42.35);
+    assert.ok(reachM(16) > reachM(8));
+    assert.equal(reachOf(setLoop(NO_POINTS, 8)), null);
+    assert.equal(reachOf({ ...NO_POINTS, origin: A, destination: B }), null);
+});
+
+test('a loop asks for the start and a length in metres, nothing else', () => {
+    const p = setLoop({ ...NO_POINTS, origin: A, destination: B }, 15);
+    assert.deepEqual(rideFields(p), { origin: { lat: 42.35, lon: -71.1 }, loop_m: 15000 });
+    assert.deepEqual(effective(p), { origin: A, destination: null, via: [], loop: { km: 15 } });
+});
+
+test('the length of a loop stays between what the API accepts', () => {
+    assert.equal(setLoop(NO_POINTS, 1).loop.km, LOOP_MIN_KM);
+    assert.equal(setLoop(NO_POINTS, 500).loop.km, LOOP_MAX_KM);
+    assert.equal(setLoop({ ...NO_POINTS, loop: { km: 9 } }, 0).loop, null);
+});
+
+test('a ride is complete with a start and a destination, or a start and a loop', () => {
+    assert.equal(isComplete({ ...NO_POINTS, origin: A }), false);
+    assert.equal(isComplete({ ...NO_POINTS, origin: A, destination: B }), true);
+    assert.equal(isComplete({ ...NO_POINTS, origin: A, loop: { km: 12 } }), true);
+    assert.equal(isComplete({ ...NO_POINTS, destination: B, loop: { km: 12 } }), false);
+});
+
+test('swapping reverses the stops; a loop stays as it is', () => {
+    const p = { ...NO_POINTS, origin: A, destination: B, via: [C, D] };
+    const s = swapPoints(p);
+    assert.equal(s.origin, B);
+    assert.equal(s.destination, A);
+    assert.deepEqual(s.via, [D, C]);
+    const loop = setLoop({ ...NO_POINTS, origin: A }, 20);
+    assert.equal(swapPoints(loop), loop);
+});
+
+test('removing a stop keeps the others in order', () => {
+    const p = { ...NO_POINTS, origin: A, destination: B, via: [C, D, null] };
+    assert.deepEqual(removeStop(p, 0).via, [D, null]);
+});
+
+test('the same ride is recognised whatever the fields still hold', () => {
+    const route = { ...NO_POINTS, origin: A, destination: B };
+    assert.equal(sameRide(route, { ...route, via: [null] }), true);                       // an empty stop plans nothing
+    assert.equal(sameRide(route, { ...route, via: [C] }), false);
+    const loop = setLoop({ ...route }, 15);
+    assert.equal(sameRide(loop, { ...loop, destination: D }), true);                       // a round trip ignores the destination
+    assert.equal(sameRide(loop, { ...loop, via: [C] }), false);
+    assert.equal(sameRide({ ...loop, via: [C] }, { ...setLoop(loop, 16), via: [C] }), true);   // with stops the km do not count
+    assert.equal(sameRide(loop, setLoop(loop, 16)), false);
+    assert.equal(sameRide(loop, route), false);
+});
+
+test('a ride saved before stops and loops existed still reads', () => {
+    const old = { origin: { lat: 1, lng: 2 }, destination: { lat: 3, lng: 4 } };
+    const p = withDefaults(old);
+    assert.deepEqual(p.via, []);
+    assert.equal(p.loop, null);
+    assert.deepEqual(rideFields(p), { origin: { lat: 1, lon: 2 }, destination: { lat: 3, lon: 4 } });
+    assert.deepEqual(withDefaults(null), NO_POINTS);
+});
+
+test('field ids', () => {
+    assert.equal(viaIndex('via2'), 2);
+    assert.equal(viaIndex('origin'), -1);
+    const p = setPoint({ ...NO_POINTS, via: [C] }, 'destination', B);
+    assert.equal(getPoint(p, 'destination'), B);
+    assert.equal(getPoint(p, 'via0'), C);
+    assert.equal(getPoint(p, 'via1'), null);
+});

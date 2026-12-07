@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from api import loops, model_client, preference_parser, road_graph, route_search, routing
+from api import loops, model_client, preference_parser, road_graph, route_search
 from api.road_graph import Graph, NoRouteError
 from api.routing import Coordinate, RoutePlanRequest
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore

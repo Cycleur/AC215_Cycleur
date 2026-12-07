@@ -89,7 +89,7 @@ function pop(layer) {
 // scan: {key, cells, route} the cells to scan around the shortest route ([[lat, lng], ...]); a new key starts afresh.
 // values: {h3_index: match 0..1 or null}, growing as predictions arrive. heat: off | scan | settle | shown | hidden;
 // onHeatSettled(): the scan finished and the heatmap faded by itself.
-// points: {origin, destination} as {lat, lng} or null; onPick(latlng): the map was clicked.
+// points: {origin, destination, via: [...]} as {lat, lng} or null (a stop not set yet is null); onPick(latlng): the map was clicked.
 // routes: route options (GeoJSON LineStrings, [lon, lat]); selected: the pinned route (drawn on top), chosen: the route
 // the conversation is about (the others are dimmed), locked: only the selected route is shown.
 // onRouteHover(kind or null, latlng), onRouteSelect(kind, latlng): the pointer is over / clicked a route line, at the
@@ -100,14 +100,14 @@ function pop(layer) {
 // inset: {top, right, bottom, left} pixels covered by panels.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, selected, chosen, locked, onRouteHover, onRouteSelect,
-    adjustable, onPointHover, faded, basemap, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic,
+    adjustable, onPointHover, faded, basemap, reach, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic,
 }) {
     const container = useRef(null);
     const map = useRef(null);
     const layers = useRef({ base: null, labels: null });
     const field = useRef(null);
     const renderers = useRef({});
-    const markers = useRef({ group: null, origin: '', destination: '' });
+    const markers = useRef({ group: null, origin: '', destination: '', via: [] });
     const lines = useRef({ group: null, drawn: new Set(), stops: [] });
     const placed = useRef(false);               // the map has a view (set by the first fit or the first focus)
     const latest = useRef({});
@@ -237,6 +237,18 @@ export default function HexMap({
         return () => cancelAnimationFrame(frame);
     }, [insetLeft]);
 
+    // How far a loop of the chosen length usually reaches from the start: a dashed circle that follows the slider
+    useEffect(() => {
+        const m = map.current;
+        if (!m || !reach) return undefined;
+        const colour = ROUTE_LINES[(BASEMAPS[basemap] || BASEMAPS.satellite).tone].shortest;      // white on imagery, grey on light maps
+        const circle = L.circle([reach.lat, reach.lng], {
+            pane: 'routes', renderer: renderers.current.routes, radius: reach.radius_m, interactive: false,
+            color: colour, weight: 2.5, opacity: 1, dashArray: '9 8', fillColor: colour, fillOpacity: 0.08,
+        }).addTo(m);
+        return () => circle.remove();
+    }, [reach?.lat, reach?.lng, reach?.radius_m, basemap]);  // eslint-disable-line react-hooks/exhaustive-deps
+
     useEffect(() => {
         const m = map.current;
         if (!m) return;
@@ -247,17 +259,21 @@ export default function HexMap({
         });
         const origin = points?.origin && dot(points.origin, ROUTE_LINES.light.shortest);
         const destination = points?.destination && dot(points.destination, ROUTE_LINES.light.preferred);
-        // Once both points are set, a wider invisible circle over each reports the pointer (for its "Adjust" button)
-        const hits = adjustable ? [['origin', points?.origin], ['destination', points?.destination]].filter(([, p]) => p).map(([which, p]) => {
+        const stops = (points?.via || []).map(p => p && dot(p, '#f5a524'));        // an empty stop keeps its place, so indexes stay
+        // Once the ride is set, a wider invisible circle over each point reports the pointer (for its "Adjust" button)
+        const named = [['origin', points?.origin], ...(points?.via || []).map((p, i) => [`via${i}`, p]), ['destination', points?.destination]];
+        const hits = adjustable ? named.filter(([, p]) => p).map(([which, p]) => {
             const hit = L.circleMarker(p, { pane: 'markers', renderer: renderers.current.markers, radius: 15, stroke: false, fillOpacity: 0, interactive: true, bubblingMouseEvents: false });
             hit.on('mouseover click', () => latest.current.onPointHover?.(which, p));
             hit.on('mouseout', () => latest.current.onPointHover?.(null));
             return hit;
         }) : [];
-        const group = L.layerGroup([origin, destination, ...hits].filter(Boolean)).addTo(m);
+        const group = L.layerGroup([origin, destination, ...stops, ...hits].filter(Boolean)).addTo(m);
+        const stopKeys = (points?.via || []).map(p => pointKey(p));
         if (origin && pointKey(points.origin) !== previous.origin) pop(origin);
         if (destination && pointKey(points.destination) !== previous.destination) pop(destination);
-        markers.current = { group, origin: pointKey(points?.origin), destination: pointKey(points?.destination) };
+        stops.forEach((dotMarker, i) => { if (dotMarker && stopKeys[i] !== previous.via?.[i]) pop(dotMarker); });
+        markers.current = { group, origin: pointKey(points?.origin), destination: pointKey(points?.destination), via: stopKeys };
     }, [points, adjustable]);
 
     // Route lines: a solid line (the shortest route dashed) and a wide invisible line on top that catches the pointer.
