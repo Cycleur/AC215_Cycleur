@@ -18,7 +18,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
-from api import loops, model_client, network, preference_parser, regions, road_graph, route_search, score_cache, yardstick
+from api import loops, model_client, network, preference_parser, regions, road_graph, route_search, sampling, score_cache, yardstick
 from api.schemas import DIMENSION_NAMES, DimensionWeight, TileScore
 from api.logging import record_fields
 
@@ -45,6 +45,10 @@ class RoutePlanRequest(BaseModel):
     # (default route_search.MAX_DETOUR and MAX_EXTRA_M). Larger values search, and score, a larger area.
     max_detour: float | None = Field(default=None, gt=0, le=1)
     max_extra_m: float | None = Field(default=None, gt=0, le=10000)
+    # Live scores only, for a ride from one point to another: score one cell of every block of 7 first, then every cell of the
+    # blocks the routes cross, and estimate the rest from their neighbours (sampling.py). "fast" scores about 28 % of the cells
+    # and gives routes a little worse, "careful" about 64 % and gives routes as good as with every cell scored.
+    sampling: Literal["off", "fast", "careful"] = "off"
 
     @model_validator(mode="after")
     def _a_ride(self):
@@ -288,6 +292,35 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         for row, vector in zip(rows, _scores_matrix(rows)):      # the same rows again, in case the client does not report batches
             scores[row.h3_index] = vector
 
+    def predict_all(cell_ids):
+        """Predict the ride's cells: all of them, or with sampling.py (live scores of a ride from one point to another) one
+        cell of every block first and then the blocks the routes cross; the cells left are estimated from their neighbours."""
+        if not (request.sampling != "off" and request.score_source == "live" and sampling.sampled(prep)):
+            predict(cell_ids)
+            return
+        usable = network.serving(request.region_id).imagery(cell_ids)       # only cells with an aerial tile can be scored
+        first = sampling.first_pass(cell_ids, usable)
+        predict([c for c in cell_ids if c not in usable] + first)
+        preference = parsing.result().preference
+        weights, must = _vector(preference), [DIMENSION_NAMES.index(name) for name in preference.must_have]
+        sent = len(first)
+        if route_search.split_preference(weights)[1] > 0:             # a cheap look at the routes on the estimates, then score where they run
+            guess = sampling.fill(cell_ids, scores, usable)
+            X = np.array([guess.get(c, scores.get(c, np.full(len(DIMENSION_NAMES), np.nan))) for c in cell_ids]).reshape(-1, len(DIMENSION_NAMES))
+            edge_mis = route_search._measure(graph, prep, X, weights, must, reference)[2]
+            more = [c for c in sampling.whole_blocks(cell_ids, usable, graph, sampling.look(graph, prep, edge_mis, request.sampling == "careful")) if c not in scores]
+            predict(more)
+            sent += len(more)
+        estimates = sampling.fill(cell_ids, scores, usable)
+        predict([c for c in cell_ids if c not in scores and c not in estimates])      # nothing scored to estimate from: score them
+        scores.update(estimates)
+        record_fields(sampled_cells=sent, estimated_cells=len(estimates))
+        direction, intensity = route_search.split_preference(weights)
+        if estimates and intensity > 0:            # the estimated cells get their colour now (the scored ones had theirs by batch)
+            ids = list(estimates)
+            values = colours(ids, route_search.cell_mismatch(np.array([estimates[c] for c in ids]), direction, must, reference))
+            emit({"type": "cells", "values": values, "done": len(scores)})
+
     def parse():
         result = preference_parser.get_preference(text)
         preference = result.preference
@@ -302,7 +335,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         # The cells under the ellipse do not depend on the text, so the Model Service starts at once, in parallel with Gemini.
         with ThreadPoolExecutor(max_workers=2) as pool:
             parsing = pool.submit(copy_context().run, parse)
-            predicting = pool.submit(copy_context().run, predict, prep.cell_ids(graph))
+            predicting = pool.submit(copy_context().run, predict_all, prep.cell_ids(graph))
             parsed = parsing.result()
             predicting.result()
     lap("parse_and_predict")
