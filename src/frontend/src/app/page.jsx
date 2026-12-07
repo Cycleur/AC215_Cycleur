@@ -25,6 +25,7 @@ import { DEFAULT_CUSTOM, ROUTE_LABELS, makeScale } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
 import { FAILURE_TEXT, boxAround } from '@/lib/location.mjs';
+import { askPlacesOf, pickShots, routeId } from '@/lib/street-photos.mjs';
 import { NO_POINTS, addStop, effective, getPoint, isComplete, kindOf, placesOf, reachOf, removeStop, rideFields, sameRide, setLoop, setPoint,
     swapPoints, withDefaults } from '@/lib/ride-points.mjs';
 
@@ -825,6 +826,7 @@ export default function Home() {
         const route = result?.routes.find(r => r.kind === kind);
         if (!route) return;
         setSelected(kind);
+        setShotKind(kind);
         setPin({ latlng: latlng || middleOf(route), delay: 0 });
     }
 
@@ -840,6 +842,27 @@ export default function Home() {
     const convoOpen = hasConvo && !convoHidden;
     const unconfirmed = !sameRide(draft, points);
     const editing = phase !== 'idle' && unconfirmed;         // routes on screen, and the fields no longer match them
+
+    // Street photos: once a route is clicked, the best places along it that have a photo (the API lists the places that fit
+    // the preference best, most have no photo, so all are asked for and the first three with one are shown). Asked once per route.
+    const [shotKind, setShotKind] = useState(null);           // the route the rider clicked: its photos are shown
+    const [shots, setShots] = useState([]);
+    const photoCache = useRef(new Map());
+    useEffect(() => { setShotKind(null); }, [result]);
+    const shotRoute = !editing && pin && shotKind && shotKind === selected ? result?.routes.find(r => r.kind === shotKind) : null;
+    useEffect(() => {
+        if (!shotRoute?.spots?.length) { setShots([]); return undefined; }
+        const id = routeId(result.region_id, shotRoute);
+        const known = photoCache.current.get(id);
+        if (known) { setShots(pickShots(shotRoute.spots, known)); return undefined; }
+        setShots([]);
+        const abort = new AbortController();
+        DataService.StreetPhotos(askPlacesOf(shotRoute.spots), abort.signal).then(photos => {
+            photoCache.current.set(id, photos);
+            setShots(pickShots(shotRoute.spots, photos));
+        }, () => {});                                         // no photos (not set up, or Mapillary is down): the route just has none
+        return () => abort.abort();
+    }, [shotRoute]);  // eslint-disable-line react-hooks/exhaustive-deps
     const planningBusy = phase === 'planning' || phase === 'running';
     // the circle a loop's length reaches, while the length is being chosen (not over the routes once they are planned)
     const reach = useMemo(() => (phase === 'idle' || editing ? reachOf(draft) : null), [draft, phase, editing]);
@@ -890,7 +913,7 @@ export default function Home() {
             data-tone={basemap === 'satellite' || theme === 'dark' ? 'dark' : 'light'} data-base={basemap} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px` }}>
             <div className="map-area">
                 <HexMap traffic={trafficShown} scan={scan} values={values} heat={heat} colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
-                    points={mapPoints} reach={reach} me={location.me} onMeCentred={c => { meCentred.current = c; }} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
+                    points={mapPoints} reach={reach} me={location.me} onMeCentred={c => { meCentred.current = c; }} shots={shots} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
                     onRouteHover={(kind, latlng) => setHover(kind ? { kind, latlng } : null)} onRouteSelect={selectRoute}
                     adjustable={isComplete(points) && (phase === 'ready' || phase === 'done') && !adjusting && !editing} onPointHover={hoverPoint} faded={editing || phase === 'planning'}
                     basemap={basemap} labels={labels} mapColours={mapColours} areas={areas} onCentre={c => { mapCentre.current = c; }}

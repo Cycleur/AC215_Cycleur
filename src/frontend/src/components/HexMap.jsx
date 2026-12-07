@@ -95,14 +95,15 @@ function pop(layer) {
 // onRouteHover(kind or null, latlng), onRouteSelect(kind, latlng): the pointer is over / clicked a route line, at the
 // nearest point on it. me: {lat, lng, accuracy, heading} the rider's own position (a blue dot with the accuracy around it and
 // a cone for the way they face; heading null draws no cone) or null; onMeCentred(bool): the rider is (not) in the middle of the open
-// part of the map, reported whenever the map stops moving or the rider moves. overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
+// part of the map, reported whenever the map stops moving or the rider moves. shots: [{lat, lng, photo}] places on the selected
+// route with a street photo (a dot with the photo above it; photo: {thumb, link, captured_at}). overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
 // areas: [[[south, west], [north, east]], ...] outlines of the supported areas. onCentre(latlng): the map stopped moving
 // with its middle there. focus: {key, points, settle?}; the map flies to the points each time the key changes (with
 // settle, it only adjusts: it is already close).
 // inset: {top, right, bottom, left} pixels covered by panels.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, selected, chosen, locked, onRouteHover, onRouteSelect,
-    adjustable, onPointHover, faded, basemap, reach, me, onMeCentred, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic,
+    adjustable, onPointHover, faded, basemap, reach, me, onMeCentred, shots, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic,
 }) {
     const container = useRef(null);
     const map = useRef(null);
@@ -317,6 +318,54 @@ export default function HexMap({
         }
         reportCentred();
     }, [me?.lat, me?.lng, me?.accuracy, me?.heading, !me]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Street photos on the selected route: a dot on the road with the photo above it, which opens the photo on Mapillary.
+    // Built from DOM nodes (the addresses come from outside) and only for https addresses.
+    useEffect(() => {
+        const m = map.current;
+        if (!m || !shots?.length) return undefined;
+        const secure = url => typeof url === 'string' && url.startsWith('https://');
+        const markers = shots.filter(s => secure(s.photo?.thumb)).map((s, i) => {
+            const root = document.createElement('div');
+            root.className = 'shot';
+            const card = document.createElement('a');
+            card.className = 'shot-card';
+            if (secure(s.photo.link)) { card.href = s.photo.link; card.target = '_blank'; card.rel = 'noopener noreferrer'; }
+            card.title = 'Street photo from Mapillary (CC BY-SA). Open it there.';
+            const img = document.createElement('img');
+            img.src = s.photo.thumb;
+            img.alt = 'Street photo along the route';
+            img.width = 120; img.height = 80; img.draggable = false;
+            const caption = document.createElement('span');
+            caption.className = 'shot-cap';
+            const year = s.photo.captured_at ? new Date(s.photo.captured_at).getUTCFullYear() : '';
+            caption.textContent = `${year ? `${year} · ` : ''}Mapillary CC BY-SA`;
+            card.append(img, caption);
+            const dot = document.createElement('i');
+            dot.className = 'shot-dot';
+            root.append(card, dot);
+            const icon = L.divIcon({ className: 'shot-icon', iconSize: [0, 0], html: root });
+            return L.marker([s.lat, s.lng], { pane: 'markers', icon, keyboard: false, interactive: true, bubblingMouseEvents: false, zIndexOffset: 1000 - i });
+        });
+        const group = L.layerGroup(markers).addTo(m);
+        // Cards are 124 x 100 px: when zoomed out two would overlap, so a card goes below its dot when above is taken, in the order of the fit
+        const W = 124, H = 100, GAP = 13;
+        const arrange = () => {
+            const taken = [];
+            const clash = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+            markers.forEach(marker => {
+                const p = m.latLngToContainerPoint(marker.getLatLng());
+                const above = [p.x - W / 2, p.y - GAP - H, p.x + W / 2, p.y - GAP];
+                const below = [p.x - W / 2, p.y + GAP, p.x + W / 2, p.y + GAP + H];
+                const useBelow = taken.some(t => clash(above, t)) && !taken.some(t => clash(below, t));
+                taken.push(useBelow ? below : above);
+                marker.getElement()?.querySelector('.shot')?.classList.toggle('below', useBelow);
+            });
+        };
+        arrange();
+        m.on('zoomend moveend', arrange);
+        return () => { m.off('zoomend moveend', arrange); group.remove(); };
+    }, [shots]);
 
     // Route lines: a solid line (the shortest route dashed) and a wide invisible line on top that catches the pointer.
     // On the dark satellite imagery each line also gets a dark edge underneath so it stands out, as Google draws routes.

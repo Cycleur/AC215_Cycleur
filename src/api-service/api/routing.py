@@ -94,6 +94,14 @@ class RoadConditions(BaseModel):
     restricted_turns: int = Field(ge=0, description="Turns along the route that are signed as not allowed")
 
 
+class Spot(BaseModel):
+    """A place along a route that fits the preference well: where the app can show a street photo."""
+    lat: float
+    lon: float
+    match: float = Field(ge=0, le=1, description="How well the road there fits the preference (1 = fully)")
+    along_m: float = Field(ge=0, description="Metres from the start of the route")
+
+
 class RouteOption(BaseModel):
     kind: RouteKind
     geometry: RouteGeometry
@@ -108,6 +116,8 @@ class RouteOption(BaseModel):
                                                          "(for example the shortest route): it only offers other streets")
     profile: dict[str, float] = Field(description="Mean predicted score along the route for each dimension the user cares about")
     conditions: RoadConditions | None = None
+    spots: list[Spot] = Field(default=[], description="Up to SPOTS_MAX places along the route that fit the preference best, "
+                              "best first and spread out; none without a preference or without scores")
 
 
 class RouteCandidate(BaseModel):
@@ -362,6 +372,11 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     lap("search")
 
     cared = [i for i in range(len(DIMENSION_NAMES)) if weights[i] != 0]
+    edge_mis = None
+    if scored and result.intensity > 0:         # how well each road fits, to pick the places along a route worth a photo
+        cell_mis = np.full(len(graph.cell_list), np.nan)
+        cell_mis[prep.cells] = result.mismatch
+        edge_mis = route_search.edge_mismatch(graph, cell_mis)
 
     def option(kind, candidate):
         values = route_search.profile(graph, prep.cells, X, candidate.edges, cared) if scored else {}
@@ -371,7 +386,9 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
             match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()},
             conditions=graph.conditions(candidate.nodes, candidate.edges),
             close_to_self=None if candidate.close is None else round(candidate.close, 4),
-            roundness=None if candidate.roundness is None else round(candidate.roundness, 4))
+            roundness=None if candidate.roundness is None else round(candidate.roundness, 4),
+            spots=[] if edge_mis is None else [Spot(lon=round(lo, 6), lat=round(la, 6), match=round(m, 4), along_m=round(a, 1))
+                                               for lo, la, m, a in route_search.spots(graph, candidate.edges, edge_mis)])
 
     routes = [option("shortest", result.shortest)] + [option(kind, c) for kind, c in result.options.items()]
     for r in routes[1:]:        # an option that another route (the shortest one included) beats on length and on match only offers other streets

@@ -648,6 +648,38 @@ def _search_loops(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: 
     return SearchResult(shortest, options, recommend(intensity, list(options)), intensity, mismatch, list(found.values()), improved)
 
 
+SPOTS_MAX = 8                       # places offered along a route for a street photo (the app shows the best three that have one)
+SPOT_GAP_MIN_M, SPOT_GAP_MAX_M = 200.0, 600.0     # two places are at least route length / 6 apart, within these limits
+SPOT_MAX_MISMATCH = 0.5             # a stretch that fits worse than this (or is unscored: MISSING_MISMATCH) is not a place to show
+
+
+def spots(graph: Graph, edges: list[int], edge_mis: np.ndarray, k: int = SPOTS_MAX) -> list[tuple[float, float, float, float]]:
+    """The places along a route that fit the preference best: [(lon, lat, match, metres from the start)], best first, at most k.
+
+    A place is the middle of a road of the route. The roads that fit best come first; one is skipped when it is too near
+    (along the route, or as the crow flies) to a place already chosen, so the places are spread over the ride."""
+    if not len(edges):
+        return []
+    edges = np.asarray(edges)
+    length = graph.length[edges]
+    total = float(length.sum())
+    along = np.cumsum(length) - length / 2
+    mis = edge_mis[edges]
+    gap = float(np.clip(total / 6, SPOT_GAP_MIN_M, SPOT_GAP_MAX_M))
+    lon = (graph.lon[graph.u[edges]] + graph.lon[graph.v[edges]]) / 2
+    lat = (graph.lat[graph.u[edges]] + graph.lat[graph.v[edges]]) / 2
+    x, y = lon * graph.kx, lat * graph.ky
+    chosen: list[int] = []
+    for i in np.lexsort((-length, mis)):                        # lowest mismatch first, the longer road first among equals
+        if not mis[i] < SPOT_MAX_MISMATCH:                      # also false for NaN
+            break
+        if all(abs(along[i] - along[j]) >= gap and np.hypot(x[i] - x[j], y[i] - y[j]) >= gap / 2 for j in chosen):
+            chosen.append(int(i))
+            if len(chosen) == k:
+                break
+    return [(float(lon[i]), float(lat[i]), float(1 - mis[i]), float(along[i])) for i in chosen]
+
+
 def profile(graph: Graph, cells: np.ndarray, X: np.ndarray, edges: list[int], dims: list[int]) -> dict[int, float]:
     """Length-weighted mean predicted score along a route for the given dimensions (dimension index -> value).
 

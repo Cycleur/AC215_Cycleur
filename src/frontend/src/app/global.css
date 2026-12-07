@@ -212,6 +212,25 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 @media (prefers-reduced-motion: reduce) { .me-beam { transition: none; } }
 
+/* A street photo on the selected route: a dot on the road with the photo above it (HexMap.jsx, shots) */
+.shot-icon { background: none; border: 0; }
+.shot { position: relative; width: 0; height: 0; animation: shot-in 220ms ease-out backwards; }
+@keyframes shot-in { from { opacity: 0; transform: translateY(6px); } }
+.shot-dot {
+    position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box;
+    background: #2fbf71; border: 3px solid #ffffff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+.shot::before { content: ''; position: absolute; left: -1px; top: -13px; width: 2px; height: 8px; background: #ffffff; }
+.shot-card {
+    position: absolute; left: -62px; bottom: 13px; width: 124px; display: block; overflow: hidden; border-radius: 10px;
+    background: #ffffff; border: 2px solid #ffffff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); text-decoration: none; cursor: pointer;
+}
+.shot.below .shot-card { bottom: auto; top: 13px; }
+.shot.below::before { top: 5px; }
+.shot-card img { display: block; width: 120px; height: 80px; object-fit: cover; background: #d9dde2; }
+.shot-cap { display: block; padding: 2px 5px 1px; font-size: 9px; line-height: 12px; color: #4a4f57; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .shot { animation: none; } }
+
 /* ---- Message box ------------------------------------------------------------------------------------------------- */
 .dock {
     position: absolute; bottom: 20px; left: 50%; z-index: 6;
