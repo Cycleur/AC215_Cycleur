@@ -3,7 +3,7 @@ import json
 import re
 
 KEYWORDS = {
-    "water_access": ["river", "water", "waterfront", "lake", "pond", "coast", "harbor", "河", "水", "湖", "江", "海"],
+    "water_access": ["river", "water", "waterfront", "waterside", "riverside", "lakeside", "seaside", "canal", "lake", "pond", "coast", "harbor", "河", "水", "湖", "江", "海"],
     "tree_canopy": ["tree", "trees", "shade", "shady", "canopy", "树荫", "林荫", "树"],
     "grassland": ["park", "parks", "lawn", "grass", "meadow", "公园", "草坪", "草地", "绿地"],
     "open_landscape": ["open", "view", "views", "sky", "开阔", "视野", "天空"],

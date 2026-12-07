@@ -209,6 +209,40 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     transition: opacity 200ms ease, transform var(--spring-dur) var(--spring), visibility 0s linear 260ms;
 }
 
+/* The rider on the map: a blue dot with a white ring and a cone for the way they face (HexMap.jsx, useLocation.js) */
+.me-icon { background: none; border: 0; }
+.me { position: relative; width: 64px; height: 64px; }
+.me-dot {
+    position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%;
+    background: #1a73e8; border: 3px solid #ffffff; box-sizing: border-box; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+.me-beam { position: absolute; inset: 0; transform: rotate(var(--heading, 0deg)); transition: transform 220ms ease-out; }
+.me-beam[hidden] { display: none; }
+.me-beam::before {
+    content: ''; position: absolute; left: 50%; top: 0; width: 50px; height: 34px; margin-left: -25px;
+    clip-path: polygon(50% 100%, 0 0, 100% 0); background: linear-gradient(to top, rgba(26, 115, 232, 0.85), rgba(26, 115, 232, 0.12));
+}
+@media (prefers-reduced-motion: reduce) { .me-beam { transition: none; } }
+
+/* A street photo on the selected route: a dot on the road with the photo above it (HexMap.jsx, shots) */
+.shot-icon { background: none; border: 0; }
+.shot { position: relative; width: 0; height: 0; animation: shot-in 220ms ease-out backwards; }
+@keyframes shot-in { from { opacity: 0; transform: translateY(6px); } }
+.shot-dot {
+    position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box;
+    background: #2fbf71; border: 3px solid #ffffff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+.shot::before { content: ''; position: absolute; left: -1px; top: -13px; width: 2px; height: 8px; background: #ffffff; }
+.shot-card {
+    position: absolute; left: -62px; bottom: 13px; width: 124px; display: block; overflow: hidden; border-radius: 10px;
+    background: #ffffff; border: 2px solid #ffffff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); text-decoration: none; cursor: pointer;
+}
+.shot.below .shot-card { bottom: auto; top: 13px; }
+.shot.below::before { top: 5px; }
+.shot-card img { display: block; width: 120px; height: 80px; object-fit: cover; background: #d9dde2; }
+.shot-cap { display: block; padding: 2px 5px 1px; font-size: 9px; line-height: 12px; color: #4a4f57; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .shot { animation: none; } }
+
 /* ---- Message box ------------------------------------------------------------------------------------------------- */
 .dock {
     position: absolute; bottom: 20px; left: 50%; z-index: 6;
@@ -883,12 +917,33 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .rp-confirm { display: inline-flex; align-items: center; gap: 7px; background: var(--solid); color: var(--on-solid); }
 .rp-confirm:disabled { opacity: 0.35; cursor: default; }
 .rp-confirm .spinner { width: 12px; height: 12px; border-color: rgba(255, 255, 255, 0.3); border-top-color: #fff; }
+/* Stops and loops: stops make the fields a column (the swap button moves to the right edge); the tools row sits under them */
+.route-picker { flex-wrap: wrap; }
+.rp-fields { order: 1; }
+.rp-actions { order: 2; }
+.rp-tools { order: 3; flex: 1 0 100%; display: flex; align-items: center; gap: 10px; padding: 0 2px; min-width: 0; }
+.rp-fields[data-stacked] { display: flex; flex-direction: column; align-items: stretch; padding-right: 34px; }
+.rp-fields[data-stacked] > .rp-row:nth-of-type(2) { order: 0; }
+.rp-fields[data-stacked] .rp-swap { position: absolute; right: 0; top: 50%; translate: 0 -50%; rotate: 90deg; order: 0; }
+.rp-back { padding: 9px 8px; color: var(--ink-4); font-size: 13.5px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.rp-dot.via { width: 9px; height: 9px; border-color: #f5a524; }
+.rp-remove { border: 0; background: transparent; color: var(--ink-4); cursor: pointer; font: inherit; font-size: 17px; line-height: 1; padding: 2px 4px; }
+.rp-remove:hover { color: var(--ink); }
+.rp-mode { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--fill); }
+.rp-mode button { border: 0; border-radius: 6px; padding: 4px 11px; background: transparent; color: var(--ink-4); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.rp-mode button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.rp-mode button:disabled, .rp-add:disabled { opacity: 0.45; cursor: default; }
+.rp-add { border: 0; background: transparent; color: var(--ink-3, var(--ink-4)); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; padding: 4px 6px; border-radius: 7px; }
+.rp-add:hover:not(:disabled) { background: var(--line); color: var(--ink); }
+.rp-length { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12.5px; color: var(--ink-4); }
+.rp-length input { flex: 1; min-width: 80px; accent-color: var(--solid); }
+.rp-length output { min-width: 44px; text-align: right; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) {
     /* a phone: the two fields stacked again, the places listed below them (the dock is at the top) */
-    .route-picker { flex-wrap: wrap; }
-    .rp-fields { grid-template-columns: minmax(0, 1fr) auto; }
-    .rp-fields > .rp-row:nth-of-type(2) { order: 0; grid-column: 1; }
-    .rp-swap { grid-column: 2; grid-row: 1 / span 2; rotate: 90deg; }
+    .rp-fields:not([data-stacked]) { grid-template-columns: minmax(0, 1fr) auto; }
+    .rp-fields:not([data-stacked]) > .rp-row:nth-of-type(2) { order: 0; grid-column: 1; }
+    .rp-fields:not([data-stacked]) .rp-swap { grid-column: 2; grid-row: 1 / span 2; rotate: 90deg; }
+    .rp-fields { flex: 1 0 100%; }
     .rp-actions { width: 100%; justify-content: flex-end; }
     .rp-list { top: calc(100% + 4px); bottom: auto; }
     .rp-row input { font-size: 16px; }

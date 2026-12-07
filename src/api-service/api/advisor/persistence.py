@@ -49,9 +49,10 @@ def build_route(version, state):
                           "alternative": bool(route.get("alternative")),
                           "profile": dict(sorted((route.get("profile") or {}).items(), key=lambda item: -item[1])[:5]),
                           "conditions": route.get("conditions")})
+    end = points.get("destination") or points["origin"]          # a loop has no destination: it ends where it started
     return {"state": "locked" if state.get("locked") else "chosen", "region_id": result["region_id"],
             "origin": {"lat": points["origin"]["lat"], "lon": points["origin"]["lng"]},
-            "destination": {"lat": points["destination"]["lat"], "lon": points["destination"]["lng"]},
+            "destination": {"lat": end["lat"], "lon": end["lng"]},
             "shortest_m": shortest["distance_m"],
             "wish": {"text": (version.get("asked") or "")[:2000],
                      "weights": [{"dimension": w["dimension"], "weight": w["weight"]} for w in result.get("weights", [])],

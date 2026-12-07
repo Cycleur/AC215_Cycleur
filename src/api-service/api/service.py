@@ -7,7 +7,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
 from api.auth import require_user
-from api.routers import advisor, geocode, gpu, memories, profile, rag, regions, rides, route
+from api.routers import advisor, geocode, gpu, memories, profile, rag, regions, rides, route, street_photos
 from api.logging import RequestLoggingMiddleware, record_fields
 
 # Nothing is read at start-up: the road tiles, cells and scores of a ride are read when its two points are set
@@ -46,6 +46,7 @@ app.include_router(rag.router, dependencies=[Depends(require_user)])
 app.include_router(route.router, dependencies=[Depends(require_user)])
 app.include_router(advisor.router, dependencies=[Depends(require_user)])
 app.include_router(geocode.router, dependencies=[Depends(require_user)])
+app.include_router(street_photos.router, dependencies=[Depends(require_user)])
 # GPU user actions verify Firebase; the scheduler tick retains its existing boundary.
 app.include_router(gpu.router)
 

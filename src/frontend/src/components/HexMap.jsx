@@ -89,11 +89,14 @@ function pop(layer) {
 // scan: {key, cells, route} the cells to scan around the shortest route ([[lat, lng], ...]); a new key starts afresh.
 // values: {h3_index: match 0..1 or null}, growing as predictions arrive. heat: off | scan | settle | shown | hidden;
 // onHeatSettled(): the scan finished and the heatmap faded by itself.
-// points: {origin, destination} as {lat, lng} or null; onPick(latlng): the map was clicked.
+// points: {origin, destination, via: [...]} as {lat, lng} or null (a stop not set yet is null); onPick(latlng): the map was clicked.
 // routes: route options (GeoJSON LineStrings, [lon, lat]); selected: the pinned route (drawn on top), chosen: the route
 // the conversation is about (the others are dimmed), locked: only the selected route is shown.
 // onRouteHover(kind or null, latlng), onRouteSelect(kind, latlng): the pointer is over / clicked a route line, at the
-// nearest point on it. overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
+// nearest point on it. me: {lat, lng, accuracy, heading} the rider's own position (a blue dot with the accuracy around it and
+// a cone for the way they face; heading null draws no cone) or null; onMeCentred(bool): the rider is (not) in the middle of the open
+// part of the map, reported whenever the map stops moving or the rider moves. shots: [{lat, lng, photo}] places on the selected
+// route with a street photo (a dot with the photo above it; photo: {thumb, link, captured_at}). overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
 // areas: [[[lat, lng], ...], ...] outlines of the supported areas (a state's shape, or a box), one ring each. onCentre(latlng): the map stopped moving
 // with its middle there. focus: {key, points, settle?}; the map flies to the points each time the key changes (with
 // settle, it only adjusts: it is already close).
@@ -101,18 +104,19 @@ function pop(layer) {
 // Settings. zoomRef: given {zoomIn, zoomOut} for the zoom buttons in the corner.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, selected, chosen, locked, onRouteHover, onRouteSelect,
-    adjustable, onPointHover, faded, basemap, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic, routeColours, zoomRef,
+    adjustable, onPointHover, faded, basemap, reach, me, onMeCentred, shots, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic,
+    routeColours, zoomRef,
 }) {
     const container = useRef(null);
     const map = useRef(null);
     const layers = useRef({ base: null, labels: null });
     const field = useRef(null);
     const renderers = useRef({});
-    const markers = useRef({ group: null, origin: '', destination: '' });
+    const markers = useRef({ group: null, origin: '', destination: '', via: [] });
     const lines = useRef({ group: null, drawn: new Set(), stops: [] });
     const placed = useRef(false);               // the map has a view (set by the first fit or the first focus)
     const latest = useRef({});
-    latest.current = { onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointHover, onCentre, values, heat, inset, colors, labels, mapColours, areas };
+    latest.current = { me, onMeCentred, onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointHover, onCentre, values, heat, inset, colors, labels, mapColours, areas };
     const [view, setView] = useState(0);        // bumps when the map moves, so the overlay follows
     const [zooming, setZooming] = useState(false);
 
@@ -123,6 +127,15 @@ export default function HexMap({
         if (!m || placed.current || !all?.length || !container.current?.clientWidth) return;
         m.fitBounds(all.flat(), { paddingTopLeft: [i.left ?? 0, i.top ?? 0], paddingBottomRight: [i.right ?? 0, i.bottom ?? 0] });
         placed.current = true;
+    }
+
+    // Is the rider in the middle of the open part of the map (the part not covered by panels)? Reads refs only.
+    function reportCentred() {
+        const m = map.current, who = latest.current.me, size = m?.getSize();
+        if (!m || !who || !size?.x) { latest.current.onMeCentred?.(false); return; }
+        const i = latest.current.inset || {};
+        const mid = L.point((i.left ?? 0) + (size.x - (i.left ?? 0) - (i.right ?? 0)) / 2, (i.top ?? 0) + (size.y - (i.top ?? 0) - (i.bottom ?? 0)) / 2);
+        latest.current.onMeCentred?.(m.latLngToContainerPoint([who.lat, who.lng]).distanceTo(mid) <= 60);
     }
 
     useEffect(() => {
@@ -147,7 +160,7 @@ export default function HexMap({
         map.current = m;
         if (zoomRef) zoomRef.current = { zoomIn: () => m.zoomIn(), zoomOut: () => m.zoomOut() };
         m.on('click', e => latest.current.onPick?.(e.latlng));
-        m.on('moveend', () => latest.current.onCentre?.(m.getCenter()));
+        m.on('moveend', () => { latest.current.onCentre?.(m.getCenter()); reportCentred(); });
         let frame = 0;
         const bump = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; setView(v => v + 1); }); };
         m.on('move zoom viewreset resize', bump);
@@ -239,6 +252,18 @@ export default function HexMap({
         return () => cancelAnimationFrame(frame);
     }, [insetLeft]);
 
+    // How far a loop of the chosen length usually reaches from the start: a dashed circle that follows the slider
+    useEffect(() => {
+        const m = map.current;
+        if (!m || !reach) return undefined;
+        const colour = ROUTE_LINES[(BASEMAPS[basemap] || BASEMAPS.satellite).tone].shortest;      // white on imagery, grey on light maps
+        const circle = L.circle([reach.lat, reach.lng], {
+            pane: 'routes', renderer: renderers.current.routes, radius: reach.radius_m, interactive: false,
+            color: colour, weight: 2.5, opacity: 1, dashArray: '9 8', fillColor: colour, fillOpacity: 0.08,
+        }).addTo(m);
+        return () => circle.remove();
+    }, [reach?.lat, reach?.lng, reach?.radius_m, basemap]);  // eslint-disable-line react-hooks/exhaustive-deps
+
     useEffect(() => {
         const m = map.current;
         if (!m) return;
@@ -249,18 +274,101 @@ export default function HexMap({
         });
         const origin = points?.origin && dot(points.origin, ROUTE_LINES.light.shortest);
         const destination = points?.destination && dot(points.destination, ROUTE_LINES.light.preferred);
-        // Once both points are set, a wider invisible circle over each reports the pointer (for its "Adjust" button)
-        const hits = adjustable ? [['origin', points?.origin], ['destination', points?.destination]].filter(([, p]) => p).map(([which, p]) => {
+        const stops = (points?.via || []).map(p => p && dot(p, '#f5a524'));        // an empty stop keeps its place, so indexes stay
+        // Once the ride is set, a wider invisible circle over each point reports the pointer (for its "Adjust" button)
+        const named = [['origin', points?.origin], ...(points?.via || []).map((p, i) => [`via${i}`, p]), ['destination', points?.destination]];
+        const hits = adjustable ? named.filter(([, p]) => p).map(([which, p]) => {
             const hit = L.circleMarker(p, { pane: 'markers', renderer: renderers.current.markers, radius: 15, stroke: false, fillOpacity: 0, interactive: true, bubblingMouseEvents: false });
             hit.on('mouseover click', () => latest.current.onPointHover?.(which, p));
             hit.on('mouseout', () => latest.current.onPointHover?.(null));
             return hit;
         }) : [];
-        const group = L.layerGroup([origin, destination, ...hits].filter(Boolean)).addTo(m);
+        const group = L.layerGroup([origin, destination, ...stops, ...hits].filter(Boolean)).addTo(m);
+        const stopKeys = (points?.via || []).map(p => pointKey(p));
         if (origin && pointKey(points.origin) !== previous.origin) pop(origin);
         if (destination && pointKey(points.destination) !== previous.destination) pop(destination);
-        markers.current = { group, origin: pointKey(points?.origin), destination: pointKey(points?.destination) };
+        stops.forEach((dotMarker, i) => { if (dotMarker && stopKeys[i] !== previous.via?.[i]) pop(dotMarker); });
+        markers.current = { group, origin: pointKey(points?.origin), destination: pointKey(points?.destination), via: stopKeys };
     }, [points, adjustable]);
+
+    // The rider: a blue dot with a white ring, a pale circle for how far off the fix may be, and a cone for the way they face.
+    // Made once, then moved and turned in place (the cone's turn is animated by the CSS), so a fix every second costs nothing.
+    const rider = useRef(null);
+    useEffect(() => {
+        const m = map.current;
+        if (!m) return undefined;
+        if (!me) { rider.current?.group.remove(); rider.current = null; latest.current.onMeCentred?.(false); return undefined; }
+        if (!rider.current) {
+            const icon = L.divIcon({
+                className: 'me-icon', iconSize: [64, 64], iconAnchor: [32, 32],
+                html: '<div class="me"><i class="me-beam"></i><i class="me-dot"></i></div>',
+            });
+            const marker = L.marker([me.lat, me.lng], { pane: 'markers', icon, interactive: false, keyboard: false });
+            const halo = L.circle([me.lat, me.lng], {
+                pane: 'markers', renderer: renderers.current.markers, radius: me.accuracy || 1, interactive: false,
+                stroke: false, fillColor: '#1a73e8', fillOpacity: 0.14,
+            });
+            rider.current = { group: L.layerGroup([halo, marker]).addTo(m), marker, halo };
+        }
+        const { marker, halo } = rider.current;
+        marker.setLatLng([me.lat, me.lng]);
+        halo.setLatLng([me.lat, me.lng]);
+        halo.setRadius(me.accuracy || 1);
+        const beam = marker.getElement()?.querySelector('.me-beam');
+        if (beam) {
+            beam.style.setProperty('--heading', `${me.heading ?? 0}deg`);
+            beam.hidden = me.heading === null || me.heading === undefined;
+        }
+        reportCentred();
+    }, [me?.lat, me?.lng, me?.accuracy, me?.heading, !me]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Street photos on the selected route: a dot on the road with the photo above it, which opens the photo on Mapillary.
+    // Built from DOM nodes (the addresses come from outside) and only for https addresses.
+    useEffect(() => {
+        const m = map.current;
+        if (!m || !shots?.length) return undefined;
+        const secure = url => typeof url === 'string' && url.startsWith('https://');
+        const markers = shots.filter(s => secure(s.photo?.thumb)).map((s, i) => {
+            const root = document.createElement('div');
+            root.className = 'shot';
+            const card = document.createElement('a');
+            card.className = 'shot-card';
+            if (secure(s.photo.link)) { card.href = s.photo.link; card.target = '_blank'; card.rel = 'noopener noreferrer'; }
+            card.title = 'Street photo from Mapillary (CC BY-SA). Open it there.';
+            const img = document.createElement('img');
+            img.src = s.photo.thumb;
+            img.alt = 'Street photo along the route';
+            img.width = 120; img.height = 80; img.draggable = false;
+            const caption = document.createElement('span');
+            caption.className = 'shot-cap';
+            const year = s.photo.captured_at ? new Date(s.photo.captured_at).getUTCFullYear() : '';
+            caption.textContent = `${year ? `${year} · ` : ''}Mapillary CC BY-SA`;
+            card.append(img, caption);
+            const dot = document.createElement('i');
+            dot.className = 'shot-dot';
+            root.append(card, dot);
+            const icon = L.divIcon({ className: 'shot-icon', iconSize: [0, 0], html: root });
+            return L.marker([s.lat, s.lng], { pane: 'markers', icon, keyboard: false, interactive: true, bubblingMouseEvents: false, zIndexOffset: 1000 - i });
+        });
+        const group = L.layerGroup(markers).addTo(m);
+        // Cards are 124 x 100 px: when zoomed out two would overlap, so a card goes below its dot when above is taken, in the order of the fit
+        const W = 124, H = 100, GAP = 13;
+        const arrange = () => {
+            const taken = [];
+            const clash = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+            markers.forEach(marker => {
+                const p = m.latLngToContainerPoint(marker.getLatLng());
+                const above = [p.x - W / 2, p.y - GAP - H, p.x + W / 2, p.y - GAP];
+                const below = [p.x - W / 2, p.y + GAP, p.x + W / 2, p.y + GAP + H];
+                const useBelow = taken.some(t => clash(above, t)) && !taken.some(t => clash(below, t));
+                taken.push(useBelow ? below : above);
+                marker.getElement()?.querySelector('.shot')?.classList.toggle('below', useBelow);
+            });
+        };
+        arrange();
+        m.on('zoomend moveend', arrange);
+        return () => { m.off('zoomend moveend', arrange); group.remove(); };
+    }, [shots]);
 
     // Route lines: a solid line (the shortest route dashed) and a wide invisible line on top that catches the pointer.
     // On the dark satellite imagery each line also gets a dark edge underneath so it stands out, as Google draws routes.

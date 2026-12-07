@@ -40,7 +40,7 @@ import pyarrow.parquet as pq
 from google.api_core.exceptions import GoogleAPIError, NotFound
 from google.auth.exceptions import GoogleAuthError
 
-from api import regions, road_graph, route_search
+from api import loops, regions, road_graph, route_search
 from api.logging import record_fields, request_context
 from api.road_graph import Graph, NoRouteError
 from api.schemas import DIMENSION_NAMES, TileScore
@@ -282,6 +282,16 @@ class Network:
         lat = (cy + px * math.sin(angle) + py * math.cos(angle)) / ky
         return self._ring({self.tile_of(x, y) for x, y in zip(lon, lat)})
 
+    @staticmethod
+    def _base(graph, s, t, via=(), radius=None):
+        """The shortest route from s to t as a ride takes it (road_graph.walking, also at the via nodes), or None."""
+        ride = road_graph.walking(graph, s, t, radius, via=via)
+        try:
+            return road_graph.shortest_path(ride, ride.length, s, t)
+        finally:
+            if ride is not graph:
+                road_graph.release(ride)
+
     def area(self, start, end, max_detour=None, max_extra_m=None) -> Graph:
         """The graph a ride from start to end (lon, lat) is planned on: every road an allowed route can use.
         NoRouteError: outside_coverage, too_far_from_road or not_connected."""
@@ -291,19 +301,68 @@ class Network:
         wanted = self._ring(self._line(start, end)) & self.tiles
         graph = self.graph(wanted)
         s, _, t, _ = road_graph.snap_points(graph, start, end)
-        base = road_graph.shortest_path(graph, graph.length, s, t)
+        base = self._base(graph, s, t)
         for _ in range(EXTRA_RINGS):
             if base is not None:
                 break
             wanted = self._ring(wanted) & self.tiles                    # the road between them goes around: look wider
             graph = self.graph(wanted)
             s, _, t, _ = road_graph.snap_points(graph, start, end)
-            base = road_graph.shortest_path(graph, graph.length, s, t)
+            base = self._base(graph, s, t)
         if base is None:
             raise NoRouteError("No road connects the start and the destination.", "not_connected")
         length = float(graph.length[base[1]].sum())
         reach = (1 + route_search.detour_limit(length, max_detour, max_extra_m)) * length
         need = self.ellipse_tiles((graph.lon[s], graph.lat[s]), (graph.lon[t], graph.lat[t]), reach) & self.tiles
+        return graph if need <= wanted else self.graph(wanted | need)
+
+    def _covered(self, points) -> None:
+        for i, point in enumerate(points):
+            if not self._ring({self.tile_of(*point)}) & self.tiles:
+                which = "start" if i == 0 else "end" if i == len(points) - 1 else "via"
+                raise NoRouteError(f"The {which} is outside the area we cover.", "outside_coverage", which=which, index=i)
+
+    def area_through(self, points, max_detour=None, max_extra_m=None) -> Graph:
+        """The graph a ride through points (lon, lat) is planned on (route_search.prepare_through): the tiles along every leg and
+        under the ellipses in which a leg of an allowed ride lies. The ride's base route is not known yet; it is taken to be at
+        most loops.BASE_BOUND times as long as the plain legs together."""
+        self._covered(points)
+        pairs = list(zip(points[:-1], points[1:]))
+        wanted = set()
+        for a, b in pairs:
+            wanted |= self._line(a, b)
+        wanted = self._ring(wanted) & self.tiles
+        for attempt in range(EXTRA_RINGS + 1):
+            graph = self.graph(wanted)
+            nodes = loops.snap_all(graph, points)
+            bases = None
+            for step in road_graph.WALK_STEPS:                        # a start or a via point inside a one-way maze: walk farther
+                bases = [self._base(graph, a, b, nodes, step * road_graph.WALK_M) if a != b else ([a], []) for a, b in zip(nodes[:-1], nodes[1:])]
+                if all(base is not None for base in bases):
+                    break
+            if all(base is not None for base in bases):
+                break
+            if attempt == EXTRA_RINGS:
+                raise NoRouteError("No road connects these points.", "not_connected")
+            wanted = self._ring(wanted) & self.tiles                    # the road between them goes around: look wider
+        plain = [float(graph.length[base[1]].sum()) for base in bases]
+        total = sum(plain)
+        extra = (1 + route_search.detour_limit(total, max_detour, max_extra_m)) * loops.BASE_BOUND * total - total
+        need = set()
+        for (a, b), (p, q), length in zip(pairs, zip(nodes[:-1], nodes[1:]), plain):
+            if p != q:
+                need |= self.ellipse_tiles((graph.lon[p], graph.lat[p]), (graph.lon[q], graph.lat[q]), length + extra)
+        need &= self.tiles
+        return graph if need <= wanted else self.graph(wanted | need)
+
+    def area_loop(self, start, loop_m: float) -> Graph:
+        """The graph a loop of about loop_m metres from start (lon, lat) is planned on: the tiles within
+        loops.search_radius of it (route_search.prepare_loop)."""
+        self._covered([start, start])
+        wanted = self._ring({self.tile_of(*start)}) & self.tiles
+        graph = self.graph(wanted)
+        s, _, _, _ = road_graph.snap_points(graph, start, start)
+        need = self.ellipse_tiles((graph.lon[s], graph.lat[s]), (graph.lon[s], graph.lat[s]), 2 * loops.search_radius(loop_m)) & self.tiles
         return graph if need <= wanted else self.graph(wanted | need)
 
     # ---------- cells and scores ----------

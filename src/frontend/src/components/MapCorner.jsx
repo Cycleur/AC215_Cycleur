@@ -1,5 +1,5 @@
 'use client';
-// The bottom right corner of the map: a legend for the map style on screen, zoom buttons, and Help. The legend opens
+// The bottom right corner of the map: a legend for the map style on screen, My location, zoom buttons, and Help. The legend opens
 // above its button and lists what each colour means on this map: the routes, the places scored along the ride, traffic,
 // and the basemap's own colours (for the Map style, the colours chosen in Settings). It never covers the message box:
 // where the two would meet, the legend gets shorter and ends just above it.
@@ -141,7 +141,9 @@ function HelpMenu({ onClose }) {
     );
 }
 
-export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut }) {
+// locate: {status, onPress} for My location (status from hooks/useLocation.js: 'on' shows the rider, 'asking' waits for the
+// browser); without it the button is left out.
+export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate }) {
     const [open, setOpen] = useState(null);         // null | 'legend' | 'help'
     const corner = useRef(null);
     const toggle = which => setOpen(current => (current === which ? null : which));
@@ -161,6 +163,13 @@ export default function MapCorner({ basemap, labels, mapColours, routeColours, g
                 onClick={() => toggle('legend')} aria-label="Map legend" title="Map legend">
                 <Icon name="legend" size={18} />
             </button>
+            {locate && (
+                <button type="button" className={locate.status === 'on' ? 'ctl-button ctl-square on' : 'ctl-button ctl-square'} aria-pressed={locate.status === 'on'}
+                    onClick={locate.onPress} disabled={locate.status === 'asking'} aria-label={locate.status === 'asking' ? 'Locating…' : 'My location'}
+                    title={locate.status === 'on' ? 'Centre on me; press again while centred to hide my location' : 'Show where I am'}>
+                    <Icon name="locate" size={18} />
+                </button>
+            )}
             <div className="zoom-pair" role="group" aria-label="Zoom">
                 <button type="button" onClick={onZoomIn} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={18} /></button>
                 <button type="button" onClick={onZoomOut} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={18} /></button>

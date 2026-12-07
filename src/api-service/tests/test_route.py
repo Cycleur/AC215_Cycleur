@@ -210,6 +210,7 @@ def test_a_ride_without_a_route_says_why():
     assert far.status_code == 422
     body = far.json()
     assert body["code"] == "too_far_from_road" and body["which"] == "start" and body["distance_m"] > 500
+    assert len(body["nearest"]) == 2 and all(isinstance(x, float) for x in body["nearest"])        # the nearest road node, [lon, lat]
     assert body["detail"] == f"The start is {body['distance_m']:,} m from the nearest road we route on. Choose a spot closer to a road."
     outside = plan({"lon": -70.0, "lat": 42.35})
     assert outside.status_code == 422

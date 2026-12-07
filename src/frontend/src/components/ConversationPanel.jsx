@@ -292,7 +292,7 @@ export default function ConversationPanel({
                     {waiting && !asked && (
                         <>
                             <div className="msg msg-user"><p className="ask rise">{waiting}</p></div>
-                            <p className="note rise">Tap the start and the destination on the map, and I will plan this ride.</p>
+                            <p className="note rise">Set the start and the destination (or a loop) on the map, and I will plan this ride.</p>
                         </>
                     )}
                     {asked && (

@@ -16,9 +16,9 @@ from contextvars import copy_context
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from api import model_client, network, preference_parser, regions, road_graph, route_search, score_cache, yardstick
+from api import loops, model_client, network, preference_parser, regions, road_graph, route_search, sampling, score_cache, yardstick
 from api.schemas import DIMENSION_NAMES, DimensionWeight, TileScore
 from api.logging import record_fields
 
@@ -31,8 +31,13 @@ class Coordinate(BaseModel):
 
 
 class RoutePlanRequest(BaseModel):
+    """A ride from origin to destination, optionally through up to loops.MAX_VIA points in between (via). Without a destination
+    the ride goes through the via points and back to the origin: a loop. With loop_m instead of both, a loop of about that length
+    (metres) from the origin, in the directions that fit best (loops.py)."""
     origin: Coordinate
-    destination: Coordinate
+    destination: Coordinate | None = None
+    via: list[Coordinate] = Field(default_factory=list, max_length=loops.MAX_VIA)
+    loop_m: float | None = Field(default=None, ge=loops.MIN_LOOP_M, le=loops.MAX_LOOP_M)
     region_id: str = Field(max_length=100)   # the region the two points are in: no region is the default
     # precomputed: the region's scores computed in advance (instant); live: the Model Service scores the cells now
     score_source: Literal["precomputed", "live"] = "precomputed"
@@ -40,6 +45,27 @@ class RoutePlanRequest(BaseModel):
     # (default route_search.MAX_DETOUR and MAX_EXTRA_M). Larger values search, and score, a larger area.
     max_detour: float | None = Field(default=None, gt=0, le=1)
     max_extra_m: float | None = Field(default=None, gt=0, le=10000)
+    # Live scores only, for a ride from one point to another: score one cell of every block of 7 first, then every cell of the
+    # blocks the routes cross, and estimate the rest from their neighbours (sampling.py). "fast" scores about 28 % of the cells
+    # and gives routes a little worse, "careful" about 64 % and gives routes as good as with every cell scored.
+    sampling: Literal["off", "fast", "careful"] = "off"
+
+    @model_validator(mode="after")
+    def _a_ride(self):
+        if self.loop_m is not None:
+            if self.destination is not None or self.via:
+                raise ValueError("loop_m is a loop from the origin alone: leave out destination and via")
+        elif self.destination is None and not self.via:
+            raise ValueError("give a destination, via points or loop_m")
+        return self
+
+    def points(self) -> list[tuple[float, float]] | None:
+        """(lon, lat) of the start, the via points and the end of a ride through points; None for a plain ride from the origin
+        to the destination and for a loop from a length."""
+        if self.loop_m is not None or (not self.via and self.destination is not None):
+            return None
+        end = self.destination or self.origin
+        return [(p.lon, p.lat) for p in (self.origin, *self.via, end)]
 
 
 class RouteRequest(RoutePlanRequest):
@@ -64,8 +90,16 @@ class RoadConditions(BaseModel):
     unpaved: float = Field(ge=0, le=1)
     surface_mapped: float = Field(ge=0, le=1)
     traffic_lights: int = Field(ge=0)
-    against_one_way_m: int = Field(ge=0, description="Metres ridden against a one-way street (the search does not obey them)")
+    against_one_way_m: int = Field(ge=0, description="Metres ridden against a one-way street: the search keeps to them, except a short walk with the bike near the start and the end")
     restricted_turns: int = Field(ge=0, description="Turns along the route that are signed as not allowed")
+
+
+class Spot(BaseModel):
+    """A place along a route that fits the preference well: where the app can show a street photo."""
+    lat: float
+    lon: float
+    match: float = Field(ge=0, le=1, description="How well the road there fits the preference (1 = fully)")
+    along_m: float = Field(ge=0, description="Metres from the start of the route")
 
 
 class RouteOption(BaseModel):
@@ -74,10 +108,16 @@ class RouteOption(BaseModel):
     distance_m: float = Field(ge=0)
     detour: float = Field(description="Extra length over the shortest route as a fraction (0.12 = 12 % longer)")
     match: float = Field(ge=0, le=1, description="Share of the route that fits the preference (1 = all of it)")
+    close_to_self: float | None = Field(default=None, ge=0, le=1, description="A ride through points or a loop: the share of it "
+                                        "that runs within 150 m of another part of the ride (outside the points where the parts meet)")
+    roundness: float | None = Field(default=None, ge=0, description="A loop: how round it is, 4 pi area / length^2 (a circle is 1, "
+                                    "a square 0.79, an out-and-back 0)")
     alternative: bool = Field(default=False, description="True for an option that is no better than another route on both length and match "
                                                          "(for example the shortest route): it only offers other streets")
     profile: dict[str, float] = Field(description="Mean predicted score along the route for each dimension the user cares about")
     conditions: RoadConditions | None = None
+    spots: list[Spot] = Field(default=[], description="Up to SPOTS_MAX places along the route that fit the preference best, "
+                              "best first and spread out; none without a preference or without scores")
 
 
 class RouteCandidate(BaseModel):
@@ -163,8 +203,10 @@ def prepare(request: RoutePlanRequest):
     """Load the graph and compute the shortest route and the detour ellipse; raises UnknownGraphError / NoRouteError.
     A ride's later calls with the same points and limits reuse the result (PREPARED_KEEP_S)."""
     started = time.perf_counter()
-    start, end = (request.origin.lon, request.origin.lat), (request.destination.lon, request.destination.lat)
-    key = (request.region_id, start, end, request.max_detour, request.max_extra_m)
+    start = (request.origin.lon, request.origin.lat)
+    end = (request.destination.lon, request.destination.lat) if request.destination else None
+    through = request.points()
+    key = (request.region_id, start, end, tuple(through) if through else None, request.loop_m, request.max_detour, request.max_extra_m)
     with _prepared_lock:
         kept = _prepared.get(key)
         if kept and time.monotonic() - kept[0] > PREPARED_KEEP_S:
@@ -173,8 +215,17 @@ def prepare(request: RoutePlanRequest):
     if kept:
         _, graph, prep = kept
     else:
-        graph = graph_for(request.region_id, start, end, request.max_detour, request.max_extra_m)
-        prep = route_search.prepare(graph, start, end, request.max_detour, request.max_extra_m)
+        net = network.serving(request.region_id)
+        if request.loop_m is not None:
+            graph = net.area_loop(start, request.loop_m)
+            prep = route_search.prepare_loop(graph, start, request.loop_m)
+        elif through:
+            graph = net.area_through(through, request.max_detour, request.max_extra_m)
+            prep = route_search.prepare_through(graph, through, request.max_detour, request.max_extra_m)
+        else:
+            graph = graph_for(request.region_id, start, end, request.max_detour, request.max_extra_m)
+            prep = route_search.prepare(graph, start, end, request.max_detour, request.max_extra_m)
+        graph = prep.graph                      # the ride's own view of the graph (road_graph.walking)
         with _prepared_lock:
             _prepared[key] = (time.monotonic(), graph, prep)
             _prepared.move_to_end(key)
@@ -187,7 +238,9 @@ def prepare(request: RoutePlanRequest):
 
 def _shortest_option(graph, prep, match: float = 0.0) -> RouteOption:
     return RouteOption(kind="shortest", geometry=RouteGeometry(coordinates=graph.route_coords(prep.base_nodes, prep.base_edges)),
-                       distance_m=round(prep.base_length, 1), detour=0.0, match=match, profile={})
+                       distance_m=round(prep.base_length, 1), detour=0.0, match=match, profile={},
+                       close_to_self=None if not prep.anchors else round(prep.base_shape[0], 4),
+                       roundness=None if not prep.anchors or prep.base_shape[1] is None else round(prep.base_shape[1], 4))
 
 
 def plan(request: RoutePlanRequest) -> RoutePlan:
@@ -249,6 +302,35 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         for row, vector in zip(rows, _scores_matrix(rows)):      # the same rows again, in case the client does not report batches
             scores[row.h3_index] = vector
 
+    def predict_all(cell_ids):
+        """Predict the ride's cells: all of them, or with sampling.py (live scores of a ride from one point to another) one
+        cell of every block first and then the blocks the routes cross; the cells left are estimated from their neighbours."""
+        if not (request.sampling != "off" and request.score_source == "live" and sampling.sampled(prep)):
+            predict(cell_ids)
+            return
+        usable = network.serving(request.region_id).imagery(cell_ids)       # only cells with an aerial tile can be scored
+        first = sampling.first_pass(cell_ids, usable)
+        predict([c for c in cell_ids if c not in usable] + first)
+        preference = parsing.result().preference
+        weights, must = _vector(preference), [DIMENSION_NAMES.index(name) for name in preference.must_have]
+        sent = len(first)
+        if route_search.split_preference(weights)[1] > 0:             # a cheap look at the routes on the estimates, then score where they run
+            guess = sampling.fill(cell_ids, scores, usable)
+            X = np.array([guess.get(c, scores.get(c, np.full(len(DIMENSION_NAMES), np.nan))) for c in cell_ids]).reshape(-1, len(DIMENSION_NAMES))
+            edge_mis = route_search._measure(graph, prep, X, weights, must, reference)[2]
+            more = [c for c in sampling.whole_blocks(cell_ids, usable, graph, sampling.look(graph, prep, edge_mis, request.sampling == "careful")) if c not in scores]
+            predict(more)
+            sent += len(more)
+        estimates = sampling.fill(cell_ids, scores, usable)
+        predict([c for c in cell_ids if c not in scores and c not in estimates])      # nothing scored to estimate from: score them
+        scores.update(estimates)
+        record_fields(sampled_cells=sent, estimated_cells=len(estimates))
+        direction, intensity = route_search.split_preference(weights)
+        if estimates and intensity > 0:            # the estimated cells get their colour now (the scored ones had theirs by batch)
+            ids = list(estimates)
+            values = colours(ids, route_search.cell_mismatch(np.array([estimates[c] for c in ids]), direction, must, reference))
+            emit({"type": "cells", "values": values, "done": len(scores)})
+
     def parse():
         result = preference_parser.get_preference(text)
         preference = result.preference
@@ -263,7 +345,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         # The cells under the ellipse do not depend on the text, so the Model Service starts at once, in parallel with Gemini.
         with ThreadPoolExecutor(max_workers=2) as pool:
             parsing = pool.submit(copy_context().run, parse)
-            predicting = pool.submit(copy_context().run, predict, prep.cell_ids(graph))
+            predicting = pool.submit(copy_context().run, predict_all, prep.cell_ids(graph))
             parsed = parsing.result()
             predicting.result()
     lap("parse_and_predict")
@@ -290,6 +372,11 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     lap("search")
 
     cared = [i for i in range(len(DIMENSION_NAMES)) if weights[i] != 0]
+    edge_mis = None
+    if scored and result.intensity > 0:         # how well each road fits, to pick the places along a route worth a photo
+        cell_mis = np.full(len(graph.cell_list), np.nan)
+        cell_mis[prep.cells] = result.mismatch
+        edge_mis = route_search.edge_mismatch(graph, cell_mis)
 
     def option(kind, candidate):
         values = route_search.profile(graph, prep.cells, X, candidate.edges, cared) if scored else {}
@@ -297,7 +384,11 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
             kind=kind, geometry=RouteGeometry(coordinates=graph.route_coords(candidate.nodes, candidate.edges)),
             distance_m=round(candidate.length_m, 1), detour=round(candidate.length_m / prep.base_length - 1, 4),
             match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()},
-            conditions=graph.conditions(candidate.nodes, candidate.edges))
+            conditions=graph.conditions(candidate.nodes, candidate.edges),
+            close_to_self=None if candidate.close is None else round(candidate.close, 4),
+            roundness=None if candidate.roundness is None else round(candidate.roundness, 4),
+            spots=[] if edge_mis is None else [Spot(lon=round(lo, 6), lat=round(la, 6), match=round(m, 4), along_m=round(a, 1))
+                                               for lo, la, m, a in route_search.spots(graph, candidate.edges, edge_mis)])
 
     routes = [option("shortest", result.shortest)] + [option(kind, c) for kind, c in result.options.items()]
     for r in routes[1:]:        # an option that another route (the shortest one included) beats on length and on match only offers other streets

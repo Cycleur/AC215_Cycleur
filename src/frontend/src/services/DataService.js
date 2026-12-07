@@ -86,6 +86,9 @@ const DataService = {
     },
     // Places matching what has been typed, inside the region
     Geocode: async (q, regionId, signal) => (await (await post('/geocode', { q, region_id: regionId }, signal)).json()).places,
+    // The street photo nearest to each place ({lat, lon}), in order; null where there is none. Rejects with status 503 where
+    // photos are not set up or Mapillary is down.
+    StreetPhotos: async (places, signal) => (await (await post('/street-photos', { places }, signal)).json()).photos,
     // Score the places around two points before the ride is described. onEvent gets {type: 'progress', done, total}; an
     // `error` event rejects. Planning works without it, it just has to score then.
     Prescore: async (body, onEvent, signal) => {
