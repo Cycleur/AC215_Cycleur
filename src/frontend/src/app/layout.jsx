@@ -1,5 +1,10 @@
+import { Figtree } from 'next/font/google';
 import AuthProvider from '@/components/AuthProvider';
 import './global.css';
+
+// The interface font, served with the site (Next fetches it at build time; no request goes to Google from the page).
+// global.css reads it as --font-figtree, with the system fonts behind it while it loads.
+const figtree = Figtree({ subsets: ['latin'], display: 'swap', variable: '--font-figtree' });
 
 export const metadata = {
     title: 'Cycleur',
@@ -25,7 +30,7 @@ const THEME_SCRIPT = "try{if(localStorage.getItem('cycleur-theme')==='dark')docu
 
 export default function RootLayout({ children }) {
     return (
-        <html lang="en" suppressHydrationWarning>
+        <html lang="en" className={figtree.variable} suppressHydrationWarning>
             <head><script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} /></head>
             <body><AuthProvider>{children}</AuthProvider></body>
         </html>

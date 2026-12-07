@@ -64,3 +64,25 @@ export function makeScale(scheme = { id: 'aurora' }) {
 
 // The default scale, for code that does not follow the setting
 export const matchColor = makeScale().color;
+export { NO_SCORE };
+
+// ---- Route colours chosen in Settings -------------------------------------------------------------------------------
+// null keeps the built-in palette (light lines on the imagery, deeper ones on the light maps). A chosen colour is one
+// colour per route on every map; its edge on the imagery is a darker shade of it.
+export const ROUTE_KINDS = ['shortest', 'efficient', 'balanced', 'preferred'];
+
+// Mix a #rrggbb colour toward black by `amount` (0..1)
+function darken(hex, amount) {
+    return `#${toRgb(hex).map(v => Math.round(v * (1 - amount)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+// custom: {shortest, efficient, balanced, preferred} or null -> {dark, light, edges, ui} (ui: on white, in cards)
+export function routePalette(custom) {
+    if (!custom) return { dark: ROUTE_LINES.dark, light: ROUTE_LINES.light, edges: ROUTE_EDGES, ui: ROUTE_COLORS };
+    const picked = kind => (isHex(custom[kind]) ? custom[kind] : null);
+    const lines = tone => Object.fromEntries(ROUTE_KINDS.map(kind => [kind, picked(kind) || ROUTE_LINES[tone][kind]]));
+    const edges = Object.fromEntries(ROUTE_KINDS.map(kind => [kind,
+        picked(kind) ? darken(picked(kind), kind === 'shortest' ? 0.8 : 0.4) : ROUTE_EDGES[kind]]));
+    return { dark: lines('dark'), light: lines('light'), edges, ui: lines('light') };
+}
+export const isRouteColours = value => !!value && typeof value === 'object' && ROUTE_KINDS.every(kind => isHex(value[kind]));

@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { areaOf, areasOf, holds, rings } from '../src/lib/areas.mjs';
+
+// An L-shaped "state" (lon, lat): its box also covers the empty corner in the north-east
+const STATE = {
+    region_id: 'state_x', bbox: [-73, 41, -70, 43],
+    outline: { type: 'MultiPolygon', coordinates: [[[[-73, 41], [-70, 41], [-70, 42], [-72, 42], [-72, 43], [-73, 43], [-73, 41]]]] },
+};
+const CITY = { region_id: 'city_x', bbox: [-72.9, 41.1, -72.5, 41.5], outline: null };            // inside the state
+const NEIGHBOUR = { region_id: 'city_y', bbox: [-71.2, 42.2, -70.8, 42.8], outline: null };       // in the corner the state's box covers
+
+test('an outline is drawn as its polygons, a region without one as its box', () => {
+    assert.deepEqual(rings(STATE)[0].slice(0, 3), [[41, -73], [41, -70], [42, -70]]);
+    assert.deepEqual(rings(CITY), [[[41.1, -72.9], [41.1, -72.5], [41.5, -72.5], [41.5, -72.9]]]);
+});
+
+test('a point is covered inside the outline, not in the rest of its box', () => {
+    const [state] = areasOf([STATE]);
+    assert.equal(holds(state, { lat: 41.5, lng: -71 }), true);
+    assert.equal(holds(state, { lat: 42.5, lng: -72.5 }), true);
+    assert.equal(holds(state, { lat: 42.5, lng: -71 }), false);                                  // the empty corner
+    assert.equal(holds(state, { lat: 40.5, lng: -71 }), false);
+});
+
+test('a region inside a larger outline is left out; one in the empty corner of its box stays', () => {
+    const areas = areasOf([CITY, NEIGHBOUR, STATE]);
+    assert.deepEqual(areas.map(a => a.region_id), ['state_x', 'city_y']);
+    assert.equal(areaOf(areas, { lat: 41.2, lng: -72.8 }, { lat: 41.4, lng: -72.6 }).region_id, 'state_x');
+    assert.equal(areaOf(areas, { lat: 42.5, lng: -71 }).region_id, 'city_y');
+    assert.equal(areaOf(areas, { lat: 41.5, lng: -71 }, { lat: 42.5, lng: -71 }), undefined);     // not both in one area
+});

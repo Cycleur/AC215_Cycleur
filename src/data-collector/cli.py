@@ -2,6 +2,8 @@
 GreenPath data collector (was the 01 notebook): turns the bboxes in a config file into a dataset.
 Per cell: one NAIP aerial tile + OSM / WorldCover map features; city bboxes also get Mapillary street photos. No scoring (that is in data-labeler).
 Suburb bboxes (farm / forest / water) get street photos too with --street-view-suburbs; once a suburb has them, later runs keep them.
+A bbox with `street_cells_only: true` in the config (rural backup areas) keeps only the cells that will get street photos: the photo picking runs
+before any aerial tile is cropped, so a big box costs no tiles for cells without street view. Such a bbox always gets street photos.
 
 Usage:
   python cli.py --config configs/1026_Full_data.yaml --areas city_ma_boston_big sub_ma_hadley_farm
@@ -131,7 +133,7 @@ def setup(args):
     QC_DIR = f"qc/{datetime.datetime.now():%Y%m%d-%H%M%S}"    # QC figures: keep a local copy, then upload to {DS}/qc/ in the bucket
     catalog = pystac_client.Client.open(STAC_URL, modifier=planetary_computer.sign_inplace)
     STREET_SUBURBS = bool(getattr(args, "street_view_suburbs", False))
-    TOKEN = mapillary_token() if any(a["area_type"] == "city" or STREET_SUBURBS for a in RUN) else None
+    TOKEN = mapillary_token() if any(a["area_type"] == "city" or STREET_SUBURBS or a.get("street_cells_only") for a in RUN) else None
 
     # dataset already exists: params must be exactly the same; existing bboxes can't change, new ones can only be added at the end (so data from two configs doesn't mix in one dataset)
     rel = f"{DS}/manifest.json"
@@ -226,12 +228,49 @@ def find_naip(cells):
             mark(a["area_id"], "naip", "incomplete", f"NAIP search failed: {why(e)}")
     return items, near
 
+STREET_GRID = {}                                          # street_cells_only bboxes: all cells of the bbox before dropping (travel directions use the whole sequence)
+
+def keep_street_cells(cells):
+    # a bbox with street_cells_only: true keeps only the cells where the street view step (4) will pick at least MIN_IMAGES_PER_CELL photos:
+    # the same filter, shortlist, headings and picking, run now, before any aerial tile is cropped. Headings fetched here go into the cache,
+    # so step 4 does not ask Mapillary again. Only photos deleted on Mapillary (found when downloading) can still leave a kept cell without street view.
+    drop = []
+    for a in RUN:
+        aid = a["area_id"]
+        if not a.get("street_cells_only") or step_status(aid, "naip") == "incomplete":   # normal bbox, or the NAIP search already failed
+            continue
+        area = cells[cells.area_id == aid]
+        STREET_GRID[aid] = set(area.h3_index)
+        try:
+            df = filter_photos(load_metadata(a["bbox"]), a["bbox"])[0]
+            df = add_travel(df[df.h3_index.isin(area.h3_index)])                     # travel direction needs the whole sequence, as in step 4
+            df = df[df.groupby("h3_index").image_id.transform("size") >= MIN_IMAGES_PER_CELL]
+            naip_of = area.set_index("h3_index").naip_date
+            df, failed = add_heading(shortlist(df, naip_of))
+            if failed:
+                raise Incomplete(f"{len(failed)} photo headings could not be fetched, e.g. {next(iter(failed.values()))}")
+            keep = {h for h, g in df.groupby("h3_index") if len(pick_by_position(g, MAX_IMAGES_PER_CELL, naip_of.get(h))) >= MIN_IMAGES_PER_CELL}
+            out = area.index[~area.h3_index.isin(keep)]
+            mark(aid, "street_cells_only", "complete", box_cells=len(area), kept=len(area) - len(out))
+            log_event("collector_progress", f"{aid}: street cells only, keeping {len(area) - len(out)} of {len(area)} cells")
+        except Exception as e:                            # no street cells known yet: crop nothing for this bbox, a rerun tries again
+            out = area.index
+            mark(aid, "naip", "incomplete", f"street cells only: {why(e)}")
+        drop.extend(out)
+    return cells.drop(index=drop).reset_index(drop=True)
+
+def sign_fresh(href):
+    # the search signs every asset once (sign_inplace), and that token expires after about 45 minutes; sign() keeps a URL that already has a token as it is,
+    # so drop the old token and sign again: planetary_computer caches tokens and fetches a new one when the old one is about to expire
+    return planetary_computer.sign(href.split("?")[0])
+
+
 def crop_from(item, jobs):
     # open a NAIP image once, crop a GROUND_M square around each cell centre, resize to TILE_PX x TILE_PX; if a read fails now and then, wait a few seconds and retry (up to 3 times)
     # each job is (id, lon, lat, save path): with a path, save as PNG and return the empty fraction; if path is None, return the image itself (for seam patching)
     out = {}
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif"), \
-         rasterio.open(planetary_computer.sign(item.assets["image"].href)) as src:
+         rasterio.open(sign_fresh(item.assets["image"].href)) as src:
         to_src = Transformer.from_crs("EPSG:4326", src.crs, always_xy=True)
         win = GROUND_M / abs(src.res[0])                  # how many source pixels the tile width covers
         for key, lon, lat, rel in jobs:
@@ -577,7 +616,7 @@ def street_view(cells):
         aid = a["area_id"]
         area = cells[cells.area_id == aid]
         backfilled = fs.exists(gs(f"{DS}/streetview/{aid}.parquet"))   # a suburb that already got street photos keeps them, with or without the option
-        if a["area_type"] != "city" and not (STREET_SUBURBS or backfilled):   # suburbs: no street view unless --street-view-suburbs
+        if a["area_type"] != "city" and not (STREET_SUBURBS or backfilled or a.get("street_cells_only")):   # suburbs: no street view unless --street-view-suburbs
             mark(aid, "street_view", "not needed")
             street_reason |= dict.fromkeys(area.cell_id, "suburb")
             continue
@@ -598,9 +637,12 @@ def street_view(cells):
             log_event("collector_progress", f"\n{aid}: filter funnel")
             for name, n in funnels[aid]:
                 log_event("collector_progress", f"  {name:<28}{n:>10,}")
-            df = df[df.h3_index.isin(area.h3_index)]      # only this bbox's cells (cells given to another bbox by dedup are dropped too)
+            # only this bbox's cells (cells given to another bbox by dedup are dropped too); a street_cells_only bbox computes travel directions
+            # on all its cells, as when its cells were chosen, then keeps the chosen ones
+            df = add_travel(df[df.h3_index.isin(STREET_GRID.get(aid, set(area.h3_index)))])
+            df = df[df.h3_index.isin(area.h3_index)]
             naip_of = area.set_index("h3_index").naip_date
-            df, sfm_failed = add_heading(shortlist(add_travel(df), naip_of))
+            df, sfm_failed = add_heading(shortlist(df, naip_of))
             if sfm_failed:                                # some photo headings were not fetched (network): don't pick, don't finalize
                 raise Incomplete(f"{len(sfm_failed)} photo headings could not be fetched, e.g. {next(iter(sfm_failed.values()))}")
 
@@ -768,7 +810,7 @@ def osm_features_for(area_cells, pbf_url):
     wc_rows = {}
     for it in wc_items:
         geom = shape(it.geometry)
-        with rasterio.open(planetary_computer.sign(it.assets["map"].href)) as src:
+        with rasterio.open(sign_fresh(it.assets["map"].href)) as src:
             for cid, p, fl in zip(area_cells.cell_id, pts, foot_ll):
                 if cid in wc_rows or not geom.contains(p):
                     continue
@@ -1163,6 +1205,8 @@ def main():
     setup(args)
     cells = make_cells();                   tick("grid")
     items, near = find_naip(cells)
+    if any(a.get("street_cells_only") for a in RUN):
+        cells = keep_street_cells(cells);   tick("street cells only")
     crop_tiles(cells, items, near);         tick("aerial tiles")
     sv, funnels = street_view(cells);       tick("street view")
     map_features(cells);                    tick("OSM")

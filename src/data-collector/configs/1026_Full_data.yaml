@@ -62,3 +62,26 @@ areas:
   - {area_id: sub_fl_islamorada_water,   area_type: suburb, area_subtype: water,      bbox: [-80.619501, 24.931814, -80.605771, 24.944348]}
   - {area_id: sub_ma_brewster_water,     area_type: suburb, area_subtype: water,      bbox: [-70.054316, 41.770421, -70.000529, 41.782956]}
   - {area_id: sub_ma_cheshire_water,     area_type: suburb, area_subtype: water,      bbox: [-73.190286, 42.555923, -73.130175, 42.567065]}
+  # backup rural areas found 2026-12-06 (national Mapillary scan). street_cells_only: only the cells that will get street photos are kept
+  # (no aerial tiles for the rest of the box); each box is the rectangle in the scanned area with the most rural minus built-up street cells
+  - {area_id: sub_ca_madera_farm,          area_type: suburb, area_subtype: farm,     bbox: [-120.245000, 37.030000, -120.155000, 37.120000], street_cells_only: true}
+  - {area_id: sub_oh_marion_farm,          area_type: suburb, area_subtype: farm,     bbox: [-83.020000, 40.505000, -82.930000, 40.595000], street_cells_only: true}
+  - {area_id: sub_nd_cavalier_farm,        area_type: suburb, area_subtype: farm,     bbox: [-98.120000, 48.880000, -98.030000, 48.970000], street_cells_only: true}
+  - {area_id: sub_id_ada_farm,             area_type: suburb, area_subtype: farm,     bbox: [-116.495000, 43.512500, -116.432500, 43.575000], street_cells_only: true}
+  - {area_id: sub_co_pueblo_farm,          area_type: suburb, area_subtype: farm,     bbox: [-104.472500, 38.205000, -104.405000, 38.295000], street_cells_only: true}
+  - {area_id: sub_pa_berks_farm,           area_type: suburb, area_subtype: farm,     bbox: [-75.720000, 40.507500, -75.640000, 40.565000], street_cells_only: true}
+  - {area_id: sub_md_worcester_farm,       area_type: suburb, area_subtype: farm,     bbox: [-75.295000, 38.327500, -75.222500, 38.395000], street_cells_only: true}
+  - {area_id: sub_ks_wabaunsee_range,      area_type: suburb, area_subtype: range,    bbox: [-96.520000, 38.905000, -96.430000, 38.995000], street_cells_only: true}
+  - {area_id: sub_or_klamath_range,        area_type: suburb, area_subtype: range,    bbox: [-121.945000, 42.530000, -121.855000, 42.620000], street_cells_only: true}
+  - {area_id: sub_fl_manatee_range,        area_type: suburb, area_subtype: range,    bbox: [-82.170000, 27.530000, -82.080000, 27.620000], street_cells_only: true}
+  - {area_id: sub_ut_grand_range,          area_type: suburb, area_subtype: range,    bbox: [-109.645000, 38.505000, -109.567500, 38.595000], street_cells_only: true}
+  - {area_id: sub_nh_francestown_forest,   area_type: suburb, area_subtype: forest,   bbox: [-71.795000, 42.930000, -71.705000, 43.020000], street_cells_only: true}
+  - {area_id: sub_sc_greenville_forest,    area_type: suburb, area_subtype: forest,   bbox: [-82.367500, 35.032500, -82.315000, 35.090000], street_cells_only: true}
+  - {area_id: sub_ga_jones_forest,         area_type: suburb, area_subtype: forest,   bbox: [-83.620000, 32.930000, -83.537500, 32.977500], street_cells_only: true}
+  - {area_id: sub_ny_greene_forest,        area_type: suburb, area_subtype: forest,   bbox: [-74.160000, 42.130000, -74.080000, 42.192500], street_cells_only: true}
+  - {area_id: sub_wa_pierce_mountain,      area_type: suburb, area_subtype: mountain, bbox: [-121.645000, 46.855000, -121.555000, 46.945000], street_cells_only: true}
+  - {area_id: sub_mt_carbon_mountain,      area_type: suburb, area_subtype: mountain, bbox: [-109.470000, 45.005000, -109.380000, 45.095000], street_cells_only: true}
+  - {area_id: sub_mt_flathead_mountain,    area_type: suburb, area_subtype: mountain, bbox: [-113.820000, 48.680000, -113.730000, 48.770000], street_cells_only: true}
+  - {area_id: sub_nh_newlondon_water,      area_type: suburb, area_subtype: water,    bbox: [-72.070000, 43.355000, -71.980000, 43.427500], street_cells_only: true}
+  - {area_id: sub_wi_door_water,           area_type: suburb, area_subtype: water,    bbox: [-86.970000, 45.330000, -86.880000, 45.420000], street_cells_only: true}
+  - {area_id: sub_ut_davis_water,          area_type: suburb, area_subtype: water,    bbox: [-112.295000, 41.005000, -112.205000, 41.095000], street_cells_only: true}

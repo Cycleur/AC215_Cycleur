@@ -53,6 +53,10 @@ const DataService = {
     Remember: (turnId, rideId, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(turnId), 'PUT', { ride_id: rideId }, undefined, expectedUid),
     Forget: (id, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(id), 'DELETE', undefined, undefined, expectedUid),
     ForgetAll: expectedUid => historyRequest('/users/me/memories', 'DELETE', undefined, undefined, expectedUid),
+    // The profile picture chosen in the app: {avatar: data URL or null}
+    Avatar: (signal, expectedUid) => historyRequest('/users/me/avatar', 'GET', undefined, signal, expectedUid),
+    SetAvatar: (image, expectedUid) => historyRequest('/users/me/avatar', 'PUT', { image }, undefined, expectedUid),
+    RemoveAvatar: expectedUid => historyRequest('/users/me/avatar', 'DELETE', undefined, undefined, expectedUid),
     Rides: (signal, expectedUid) => historyRequest('/rides', 'GET', undefined, signal, expectedUid),
     GetRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'GET', undefined, signal, expectedUid),
     SaveRide: (id, body, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'PUT', body, signal, expectedUid),

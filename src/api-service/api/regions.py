@@ -1,5 +1,5 @@
 """The areas the app serves. Each is a folder made by src/region-builder in gs://<bucket>/regions/<region>/; the API reads
-its region.json (box, name, time zone). Rides are routed, and scores computed in advance read, on the region's state network
+its region.json (box, name, time zone) and, for a whole state, outline.json (the shape the map draws instead of the box). Rides are routed, and scores computed in advance read, on the region's state network
 (api/network.py), which lists the regions it serves: the region's own graph/, cells.parquet and scores/ are not read by
 the API (regression/ still reads scores/ to compare baselines). REGIONS_ROOT=<folder> reads the same layout from disk
 instead (tests).
@@ -78,9 +78,20 @@ def info(region_id: str) -> dict:
     return json.loads(read(region_id, "region.json"))
 
 
+@lru_cache(maxsize=32)
+def outline(region_id: str) -> dict | None:
+    """outline.json: the region's shape, a GeoJSON MultiPolygon (lon, lat) of about 30 KB for a state (region-builder's
+    outline.py); None for a region made from a box, which the map draws as its box."""
+    try:
+        return json.loads(read(region_id, "outline.json"))
+    except UnknownRegionError:
+        return None
+
+
 def list_regions(names) -> list[dict]:
-    """These regions (the ones the networks serve, network.served()) for the map: id, name, box, time zone."""
-    return [{"region_id": name, **{k: info(name).get(k) for k in ("name", "bbox", "timezone")}} for name in sorted(names)]
+    """These regions (the ones the networks serve, network.served()) for the map: id, name, box, time zone, outline."""
+    return [{"region_id": name, **{k: info(name).get(k) for k in ("name", "bbox", "timezone")}, "outline": outline(name)}
+            for name in sorted(names)]
 
 
 @lru_cache(maxsize=4)

@@ -400,7 +400,7 @@ The app shows an iPhone-sized map with an explanation panel beside it.
 
 | Step | What happens |
 |---|---|
-| Tap the map | Sets the start, then the end. A third tap starts over. A tap outside the dashed outline (the supported area) is refused with a hint |
+| Tap the map | Sets the start, then the end. A third tap starts over. A tap outside the dashed outline (the supported area: a state's shape, or a box) is refused with a hint |
 | Both points set | `/route/plan` returns the shortest route at once; it is drawn and the map zooms to it. The cells that will be scored are known but not drawn yet |
 | Describe the ride | The text field is enabled once the shortest route is shown |
 | Submit | The stream starts. The hint reads "Calculating your best route…" with the stage: "Understanding your ride…", "Analyzing places… k/N", "Looking further (up to +75 % longer)…", "Finding your best routes…" |
@@ -435,12 +435,13 @@ without buffering.
 ### 7.1 Regions
 
 A region is a folder `gs://<bucket>/regions/<region_id>/` made by `src/region-builder` (see its README): a box of
-coordinates, or every road cell of a state (`--network`). The API reads only its `region.json`; the rest goes to the
+coordinates, or every road cell of a state (`--network`). The API reads only its `region.json` and `outline.json`; the rest goes to the
 Model Service (the aerial tiles of its cells) and, through `network-sync`, to the state network:
 
 | File | Contents |
 |---|---|
 | `region.json` | `bbox` [west, south, east, north], `name`, `timezone` (used by the advisor and the place search), counts; `network` for a whole state |
+| `outline.json` | a whole state only: its shape (GeoJSON MultiPolygon, lon/lat, about 30 KB), given as `outline` by `GET /regions`; the map draws it and takes points only inside it. A box region has none (`outline: null`): it is drawn as its box. A region whose middle lies inside a larger outline (Greater Boston in Massachusetts) is not drawn: rides there go to the larger region (`src/frontend/src/lib/areas.mjs`) |
 | `cells.parquet` | one row per H3 cell: its aerial tile (`tile_path`, `tile_ok`) |
 | `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores of every cell with a usable tile |
 | `graph/` | a box's own road graph (none for a whole state): not read by the API; the tests compare the network's tiles with it |

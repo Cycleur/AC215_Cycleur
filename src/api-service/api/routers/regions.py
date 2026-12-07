@@ -8,7 +8,8 @@ router = APIRouter()
 
 @router.get("/regions")
 def get_regions() -> dict:
-    """The areas the app serves: region_id, name, bbox [west, south, east, north], timezone."""
+    """The areas the app serves: region_id, name, bbox [west, south, east, north], timezone, and outline (a GeoJSON
+    MultiPolygon of a whole state's shape, or null: the area is its box)."""
     try:
         return {"regions": regions.list_regions(network.served())}
     except regions.RegionLoadError as exc:

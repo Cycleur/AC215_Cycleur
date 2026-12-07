@@ -10,7 +10,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { maplibreGL } from '@maplibre/maplibre-gl-leaflet';
 import { DEFAULT_MAP_COLOURS, MAP_ATTRIBUTION, loadMapStyle, paintMap, paintStyle } from './mapStyle';
 import { HexField } from './HexField';
-import { ROUTE_EDGES, ROUTE_LINES } from './palette';
+import { ROUTE_LINES, routePalette } from './palette';
 import { spring, settleTime, springEasing, reducedMotion } from './spring';
 import { cutRoute, TRAFFIC_COLORS } from '@/lib/traffic.mjs';
 
@@ -94,13 +94,14 @@ function pop(layer) {
 // the conversation is about (the others are dimmed), locked: only the selected route is shown.
 // onRouteHover(kind or null, latlng), onRouteSelect(kind, latlng): the pointer is over / clicked a route line, at the
 // nearest point on it. overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
-// areas: [[[south, west], [north, east]], ...] outlines of the supported areas. onCentre(latlng): the map stopped moving
+// areas: [[[lat, lng], ...], ...] outlines of the supported areas (a state's shape, or a box), one ring each. onCentre(latlng): the map stopped moving
 // with its middle there. focus: {key, points, settle?}; the map flies to the points each time the key changes (with
 // settle, it only adjusts: it is already close).
-// inset: {top, right, bottom, left} pixels covered by panels.
+// inset: {top, right, bottom, left} pixels covered by panels. routeColours: routePalette() of the colours chosen in
+// Settings. zoomRef: given {zoomIn, zoomOut} for the zoom buttons in the corner.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, selected, chosen, locked, onRouteHover, onRouteSelect,
-    adjustable, onPointHover, faded, basemap, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic,
+    adjustable, onPointHover, faded, basemap, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic, routeColours, zoomRef,
 }) {
     const container = useRef(null);
     const map = useRef(null);
@@ -144,6 +145,7 @@ export default function HexMap({
         };
         field.current = new HexField({ pane: 'hexes', onSettled: () => latest.current.onHeatSettled?.(), ...(latest.current.colors && { colorFor: latest.current.colors }) }).addTo(m);
         map.current = m;
+        if (zoomRef) zoomRef.current = { zoomIn: () => m.zoomIn(), zoomOut: () => m.zoomOut() };
         m.on('click', e => latest.current.onPick?.(e.latlng));
         m.on('moveend', () => latest.current.onCentre?.(m.getCenter()));
         let frame = 0;
@@ -165,8 +167,8 @@ export default function HexMap({
     useEffect(() => {
         const m = map.current;
         if (!m || !areas?.length) return undefined;
-        const outlines = L.layerGroup(areas.map(a => L.rectangle(a, {
-            color: '#ffffff', weight: 1.5, opacity: 0.7, dashArray: '6 8', fill: false, interactive: false,
+        const outlines = L.layerGroup(areas.map(ring => L.polygon(ring, {
+            color: '#ffffff', weight: 1.5, opacity: 0.7, dashArray: '6 8', fill: false, interactive: false, className: 'area-outline',
         }))).addTo(m);
         showAreas();
         return () => outlines.remove();
@@ -273,7 +275,8 @@ export default function HexMap({
         state.group = null;
         if (!routes?.length) { state.drawn.clear(); return; }
         const tone = (BASEMAPS[basemap] || BASEMAPS.satellite).tone;
-        const palette = ROUTE_LINES[tone];
+        const look = routeColours || routePalette(null);
+        const palette = look[tone];
         const shown = locked ? routes.filter(r => r.kind === selected) : routes;
         const ordered = [...shown].sort((a, b) => (a.kind === selected) - (b.kind === selected));
         const group = L.layerGroup().addTo(m);
@@ -286,7 +289,7 @@ export default function HexMap({
             const dashed = r.kind === 'shortest';     // the base route: plain square-ended dashes
             const edge = tone === 'dark' && L.polyline(path, {
                 pane: 'routes', renderer: renderers.current.routes, lineCap: 'round', lineJoin: 'round', interactive: false,
-                color: ROUTE_EDGES[r.kind], weight: weight + 3.5, opacity: dim ? 0.25 : r.kind === 'shortest' ? 0.6 : 0.95,
+                color: look.edges[r.kind], weight: weight + 3.5, opacity: dim ? 0.25 : r.kind === 'shortest' ? 0.6 : 0.95,
             }).addTo(group);
             const line = L.polyline(path, {
                 pane: 'routes', renderer: renderers.current.routes, lineCap: dashed ? 'butt' : 'round', lineJoin: dashed ? 'miter' : 'round', interactive: false,
@@ -326,7 +329,7 @@ export default function HexMap({
             state.drawn.add(routeKey(r));
         });
         state.group = group;
-    }, [routes, selected, chosen, locked, basemap, faded, traffic]);
+    }, [routes, selected, chosen, locked, basemap, faded, traffic, routeColours]);
 
     // Fly to the routes, keeping them clear of the panels
     useEffect(() => {

@@ -7,7 +7,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
 from api.auth import require_user
-from api.routers import advisor, geocode, gpu, memories, rag, regions, rides, route
+from api.routers import advisor, geocode, gpu, memories, profile, rag, regions, rides, route
 from api.logging import RequestLoggingMiddleware, record_fields
 
 # Nothing is read at start-up: the road tiles, cells and scores of a ride are read when its two points are set
@@ -58,3 +58,4 @@ def get_identity(user=Depends(require_user)):
 
 app.include_router(rides.router)
 app.include_router(memories.router)
+app.include_router(profile.router)

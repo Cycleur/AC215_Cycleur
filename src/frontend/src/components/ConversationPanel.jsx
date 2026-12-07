@@ -6,7 +6,8 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Icon } from './icons';
-import { ROUTE_COLORS, ROUTE_LABELS } from './palette';
+import { ROUTE_LABELS } from './palette';
+import { useRouteColours } from './routeColours';
 import MemoryCard from '@/components/MemoryCard';
 
 const pretty = name => name.replace(/_/g, ' ');
@@ -127,6 +128,7 @@ function Result({ result, selected, chosen, locked, onSelect, onQuote, onRetry, 
     const route = result.routes.find(r => r.kind === selected) || shortest;
     const name = ROUTE_LABELS[route.kind];
     const noBetter = result.weights.length > 0 && !result.improved;
+    const colours = useRouteColours().ui;
     let i = 0;
     const rise = () => ({ '--i': i++ });
 
@@ -164,7 +166,7 @@ function Result({ result, selected, chosen, locked, onSelect, onQuote, onRetry, 
                 {result.routes.map(r => (
                     <li key={r.kind}>
                         <button type="button" aria-pressed={r.kind === selected} onClick={() => onSelect(r.kind)}>
-                            <span className={r.kind === 'shortest' ? 'route-name dashed' : 'route-name'} style={{ '--c': ROUTE_COLORS[r.kind] }}>{ROUTE_LABELS[r.kind]}</span>
+                            <span className={r.kind === 'shortest' ? 'route-name dashed' : 'route-name'} style={{ '--c': colours[r.kind] }}>{ROUTE_LABELS[r.kind]}</span>
                             <span>{km(r.distance_m)}{r.kind !== 'shortest' && ` · +${pct(r.detour)}`} · {pct(r.match)} match</span>
                         </button>
                     </li>

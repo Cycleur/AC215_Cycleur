@@ -2,16 +2,18 @@
 GreenPath region builder: prepares one area for the app from a box of coordinates, in steps that can run separately:
   prepare  the road graph from OpenStreetMap, then the plan: every cell to crop (in the box and under its roads), in chunks.
            With --network instead of --bbox: a whole state, every cell under the roads of its network (built by
-           network-build) and no graph of its own: the API routes it on the network's tiles (network-sync)
+           network-build) and no graph of its own: the API routes it on the network's tiles (network-sync); its outline
+           (outline.json, the shape of its road cells) is what the map draws instead of the box
   crop     an aerial tile per cell, chunk by chunk (data-collector's code, shared cache). A finished chunk is saved and
            skipped next time, so after an interruption just run crop again. On Cloud Run each task takes its own chunks.
   finish   joins the chunks into cells.parquet, completes region.json, then scores every cell with the Model Service
   all      the three in a row;   score: only the scores again (e.g. after a new model)
+  outline  only the outline of a whole-state region again (prepare --network writes it)
   webp     a WebP copy of every usable tile (a quarter of the bytes, for the Model Service), beside the PNG; a run over the
            whole region then lists them in cells.parquet (tile_path_webp). Again after finish, which writes cells.parquet anew.
            With --training-id instead of --region: the tiles of training/<id>/dataset.parquet, which training then reads
-Everything goes to gs://<bucket>/regions/<region>/: region.json, plan.parquet, graph/, chunks/, cells.parquet,
-scores/<model_run_id>.parquet
+Everything goes to gs://<bucket>/regions/<region>/: region.json, plan.parquet, graph/ (or outline.json), chunks/,
+cells.parquet, scores/<model_run_id>.parquet
 
 A state's roads, as one network cut into tiles that the API reads as needed (routing-graph/tiles.py), in
 gs://<bucket>/networks/<network>/:
@@ -21,6 +23,7 @@ gs://<bucket>/networks/<network>/:
   python cli.py all --region city_ma_cambridge --bbox -71.16 42.35 -71.06 42.40
   python cli.py all --region state_ma --network us_ma
   python cli.py crop --region city_ma_cambridge
+  python cli.py outline --region state_ma
   python cli.py webp --region city_ma_cambridge
   python cli.py webp --training-id full_v2
   python cli.py network-build --network us_ma
@@ -45,6 +48,7 @@ c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)
 sys.path.insert(0, str(SRC / "routing-graph"))
 import build_graph, tiles  # noqa: E402
+import outline  # noqa: E402
 import webp  # noqa: E402
 
 load_dotenv(find_dotenv(usecwd=True))                     # locally from .env; in the container from --env-file
@@ -157,6 +161,19 @@ def prepare_network(region, network):
                         "osm": meta.get("source"), "cells": len(plan), "chunks": int(plan.chunk.nunique()),
                         "road_cells": len(plan), "graph": meta["graph"], "prepared_at": c.now()})
     print(f"{region}: the roads of {network} ({meta['graph']['km']:,} km); {len(plan):,} cells in {plan.chunk.nunique()} chunks", flush=True)
+    write_outline(region, plan.h3_index)
+
+
+def write_outline(region, cells=None):
+    # outline.json: the shape of the region's road cells (outline.py), which the map draws instead of the box
+    if cells is None:
+        assert read_info(region).get("network"), f"{region} is made from a box: the map draws the box, it has no outline"
+        cells = pd.read_parquet(out(region, "plan.parquet"), columns=["h3_index"]).h3_index
+    geometry = outline.outline(cells)
+    with c.fs.open(out(region, "outline.json"), "w") as f:
+        json.dump(geometry, f)
+    print(f"{region}: outline of {len(geometry['coordinates'])} polygon(s), "
+          f"{sum(len(p[0]) for p in geometry['coordinates']):,} points -> {out(region, 'outline.json')}", flush=True)
 
 
 # ---------- crop ----------
@@ -277,7 +294,7 @@ def score(region):
 
 # ---------- networks ----------
 
-NETWORK_OSM = {"us_ma": "massachusetts"}          # network -> its OpenStreetMap extract (Geofabrik, north-america/us/)
+NETWORK_OSM = {"us_ma": "massachusetts", "us_ny": "new-york", "us_wa": "washington"}   # network -> its OpenStreetMap extract (Geofabrik, north-america/us/)
 network_out = lambda network: f"gs://{BUCKET}/networks/{network}"
 
 
@@ -322,7 +339,7 @@ def network_sync(network, regions=None, out=None, regions_root=None, resample=Fa
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("step", choices=["prepare", "crop", "finish", "all", "score", "webp", "network-build", "network-sync"])
+    p.add_argument("step", choices=["prepare", "crop", "finish", "all", "score", "outline", "webp", "network-build", "network-sync"])
     p.add_argument("--region", help="area name: lowercase letters, digits and _, e.g. city_ma_cambridge")
     p.add_argument("--training-id", help="webp: a training set (training/<id>/) instead of a region")
     p.add_argument("--bbox", nargs=4, type=float, metavar=("WEST", "SOUTH", "EAST", "NORTH"), help="for prepare and all")
@@ -362,6 +379,8 @@ def main():
         finish(a.region)
     if a.step == "score":
         score(a.region)
+    if a.step == "outline":
+        write_outline(a.region)
     if a.step == "webp":         # on Cloud Run each task converts its own share; one task also writes tile_path_webp
         webp.convert(f"gs://{BUCKET}", a.region, *task, log=lambda line: print(line, flush=True))
 

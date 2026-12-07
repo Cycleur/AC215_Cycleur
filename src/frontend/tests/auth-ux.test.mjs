@@ -218,32 +218,47 @@ test('sidebar deletion needs confirmation and targets only the chosen conversati
             const i = cursor++;
             if (!(i in slots)) slots[i] = initial;
             return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
-        } },
+        }, useRef: () => ({ current: null }), useCallback: callback => callback, useEffect() {}, useLayoutEffect() {} },
+        'react-dom': { createPortal: node => node },
         './AuthProvider': { useAuth: () => ({ user: { uid: 'owner' }, openAccount() {} }) },
-        './icons': { Icon: 'Icon' }, './Wordmark': 'Wordmark',
-        './mapStyle': { DEFAULT_MAP_COLOURS: {}, MAP_COLOURS: [] },
-        '@/services/DataService': {},
+        './icons': { Icon: 'Icon' }, './Wordmark': 'Wordmark', './AccountMenu': 'AccountMenu',
+        './Avatar': { default: 'Avatar', displayName: () => 'Owner' }, './LegalDialog': 'LegalDialog', './SettingsDialog': 'SettingsDialog',
     });
     const removed = [];
     const props = { rides: [{ id: 'ride-1', text: 'Quiet roads' }, { id: 'ride-2', text: 'Waterfront' }],
         onDeleteRide: async id => removed.push(id) };
-    function buttons() {
+    // Every element of the rendered sidebar, its menu and dialog components included (not rendered themselves)
+    function render() {
         cursor = 0;
-        const result = [];
+        const found = [];
         function visit(node) {
             if (!node || typeof node !== 'object') return;
             if (Array.isArray(node)) { node.forEach(visit); return; }
-            if (node.type === 'button' && node.props.className === 'side-icon side-delete') result.push(node);
+            found.push(node);
             visit(node.props?.children);
         }
         visit(Sidebar(props));
-        return result;
+        return found;
     }
-    await buttons()[0].props.onClick();
+    const byName = name => render().find(node => typeof node.type === 'function' && node.type.name === name);
+    // "⋯" on the first ride opens its menu; Delete there only asks
+    const more = render().filter(node => node.type === 'button' && node.props.className === 'side-more');
+    assert.equal(more.length, 2);
+    more[0].props.onClick({ currentTarget: {} });
+    byName('RideMenu').props.onDelete();
     assert.deepEqual(removed, []);
-    assert.equal(buttons()[0].props['aria-label'], 'Confirm delete ride and conversation');
-    await buttons()[0].props.onClick();
+    assert.equal(byName('RideMenu'), undefined);
+    const dialog = byName('ConfirmDelete');
+    assert.equal(dialog.props.ride.id, 'ride-1');
+    // Cancel deletes nothing; confirming deletes that ride alone
+    dialog.props.onCancel();
+    assert.equal(byName('ConfirmDelete'), undefined);
+    assert.deepEqual(removed, []);
+    render().filter(node => node.type === 'button' && node.props.className === 'side-more')[0].props.onClick({ currentTarget: {} });
+    byName('RideMenu').props.onDelete();
+    await byName('ConfirmDelete').props.onConfirm();
     assert.deepEqual(removed, ['ride-1']);
+    assert.equal(byName('ConfirmDelete'), undefined);
 });
 
 

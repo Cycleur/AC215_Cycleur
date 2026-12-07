@@ -105,6 +105,11 @@ python cli.py network-sync --network us_ma --regions city_ma_greater_boston  # c
 python cli.py network-sync --network us_ma                                   # again after a region was scored by a new model
 ```
 
+- Networks: `us_ma`, `us_ny`, `us_wa` (`NETWORK_OSM` in [`cli.py`](cli.py): each network's Geofabrik extract). Another
+  state is one more entry there, then a new image (`sh docker-build-push.sh`, `sh cloud-run.sh setup`) so the Cloud Run
+  jobs take it too.
+- `network-build` needs more memory than Docker Desktop usually has: run it with the local environment
+  (`uv run python cli.py network-build --network us_wa`).
 - `network-build` reads the whole state's OpenStreetMap file and keeps the largest connected part (islands without a bridge
   drop out). Massachusetts: 6.1 million nodes, 6.4 million edges, 691 tiles, 374 MB, about 5 minutes and 13 GB of memory
   on a laptop. It keeps the regions the network served, with their cells and scores. A new graph numbers the nodes anew:
@@ -132,6 +137,10 @@ python cli.py network-sync --network us_ma --regions city_ma_greater_boston stat
   the scores of each answer (float32).
 - Tiles already cut for another region (Greater Boston) come from the shared cache, not from NAIP again.
 - `region.json` has `"network"`, the network's name ("Massachusetts") and the box of the cells' centres.
+- `outline.json` is the state's shape on the map instead of that box ([`outline.py`](outline.py)): the road cells as their
+  resolution-8 parents, merged, holes filled (lakes, forests), widened and simplified by 300 m. Massachusetts: one polygon of
+  1,363 points, 28 KB, without the islands (no bridge to their roads). `prepare --network` writes it;
+  `python cli.py outline --region state_ma` writes it again. The API passes it on in `GET /regions` (read once per process).
 
 ## When something fails
 
@@ -151,6 +160,7 @@ python cli.py network-sync --network us_ma --regions city_ma_greater_boston stat
 | `region.json` | the box, name and time zone (for the advisor), settings, OSM file, NAIP years, counts, dates |
 | `plan.parquet` | every cell to crop and its chunk |
 | `graph/nodes.parquet`, `edges.parquet`, `restrictions.parquet` | the road graph of the box (none for `--network`: the network's) |
+| `outline.json` | `--network` only: the region's shape, a GeoJSON MultiPolygon (lon, lat) that the map draws instead of the box |
 | `chunks/<chunk>.parquet` | the result of one chunk (also the resume point) |
 | `cells.parquet` | one row per cell: `h3_index, lat, lon, tile_path, tile_ok, tile_reason, naip_item, naip_date, naip_year, nodata_frac`; after `webp` also `tile_path_webp` |
 | `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores (0-1), copied to the network by `network-sync` (the Precomputed mode) |

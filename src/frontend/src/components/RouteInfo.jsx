@@ -5,7 +5,8 @@
 // a lock (only this route stays on the map) and a check (choose this route; the conversation follows it).
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
-import { ROUTE_COLORS, ROUTE_LABELS } from './palette';
+import { ROUTE_LABELS } from './palette';
+import { useRouteColours } from './routeColours';
 
 const EXIT_MS = 200;
 
@@ -14,6 +15,7 @@ const EXIT_MS = 200;
 export default function RouteInfo({ route, show, point, pinned, chosen, locked, delay = 0, onChoose, onLock }) {
     const [mounted, setMounted] = useState(show);
     const [open, setOpen] = useState(false);            // actions out (hover with a mouse, tap on touch)
+    const colours = useRouteColours().ui;
     const last = useRef(point);
     if (point) last.current = point;
 
@@ -31,7 +33,7 @@ export default function RouteInfo({ route, show, point, pinned, chosen, locked, 
     const cls = ['route-info', show ? 'in' : 'out', pinned && 'pinned', open && 'open'].filter(Boolean).join(' ');
 
     return (
-        <div className={cls} style={{ transform: `translate(${x}px, ${y}px)`, '--c': ROUTE_COLORS[route.kind], '--delay': `${delay}ms` }}>
+        <div className={cls} style={{ transform: `translate(${x}px, ${y}px)`, '--c': colours[route.kind], '--delay': `${delay}ms` }}>
             <span className="ri-anchor" aria-hidden="true" />
             <div className="ri-pop">
                 <div className="ri-body"

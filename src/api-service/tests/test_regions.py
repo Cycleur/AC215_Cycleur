@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -11,8 +12,24 @@ def test_the_regions_served_are_the_ones_the_networks_list():
     assert network.served() == ["city_ma_boston_big"]                  # tests/data/networks/boston lists it
     assert regions.list_regions(network.served()) == [{"region_id": "city_ma_boston_big", "name": "Boston, Massachusetts",
                                                        "bbox": [-71.122398, 42.330881, -71.052189, 42.381498],
-                                                       "timezone": "America/New_York"}]
+                                                       "timezone": "America/New_York", "outline": None}]
     assert regions.baseline("city_ma_boston_big").shape == (2009, len(DIMENSION_NAMES))
+
+
+def test_a_whole_state_comes_with_its_outline(tmp_path, monkeypatch):
+    shape = {"type": "MultiPolygon", "coordinates": [[[[-71.5, 42.0], [-71.0, 42.0], [-71.0, 42.5], [-71.5, 42.0]]]]}
+    (tmp_path / "state_ma").mkdir()
+    (tmp_path / "state_ma" / "region.json").write_text('{"name": "Massachusetts", "bbox": [-71.5, 42.0, -71.0, 42.5]}')
+    (tmp_path / "state_ma" / "outline.json").write_text(json.dumps(shape))
+    monkeypatch.setattr(regions, "ROOT", str(tmp_path))
+    regions.info.cache_clear()
+    regions.outline.cache_clear()
+    try:
+        assert regions.list_regions(["state_ma"]) == [{"region_id": "state_ma", "name": "Massachusetts", "bbox": [-71.5, 42.0, -71.0, 42.5],
+                                                       "timezone": None, "outline": shape}]
+    finally:
+        regions.info.cache_clear()
+        regions.outline.cache_clear()
 
 
 @pytest.mark.parametrize("region_id", ["../other", "Boston", "nowhere"])

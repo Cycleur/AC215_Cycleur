@@ -217,7 +217,7 @@ def predict(model, dl, device, use_amp, amp_dtype):
     model.eval()                              # switch to "exam mode"
     out = []
     for xb, _ in dl:
-        with torch.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+        with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
             out.append(model(xb.to(device, non_blocking=True)).float().cpu().numpy())
     return np.concatenate(out)
 
@@ -259,18 +259,21 @@ def main(argv=None):
     experiment = N.EXPERIMENT
     out_prefix = f"gs://{a.bucket}/results/{MODEL_VERSION}/{experiment}/{'dry' if a.dry_run else 'final'}"
 
-    # Device: use the GPU if there is an NVIDIA GPU, and turn on mixed precision (some math in 16-bit floats, faster and uses less GPU memory; T4 has no fast bfloat16, so float16)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    use_amp = device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.get_device_capability()[0] >= 8) else torch.float16
+    # Device: an NVIDIA GPU (Vertex), else an Apple GPU (local run on a Mac, "mps"), and turn on mixed precision (some math in 16-bit floats,
+    # faster and uses less GPU memory). L4 and Apple GPUs use bfloat16; T4 has no fast bfloat16, so float16
+    device = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+    use_amp = device.type in ("cuda", "mps")
+    amp_dtype = torch.bfloat16 if device.type == "mps" or (device.type == "cuda" and torch.cuda.get_device_capability()[0] >= 8) else torch.float16
     log_event("training_started", "Training started", training_id=a.training_id, experiment=experiment,
               backbone=a.backbone, head_type=a.head_type, unfreeze_blocks=a.unfreeze_blocks,
               dry_run=a.dry_run, device=str(device))
 
     # Real training but no GPU: stop right away (one epoch on CPU takes hours, wasted money)
     if not use_amp and not a.dry_run:
-        raise RuntimeError("No NVIDIA GPU found. A real run needs a GPU; use --dry-run to check the plumbing on a CPU.")
-    num_workers = 2 if (sys.platform == "linux" and not a.dry_run) else 0    # in real training use 2 subprocesses to read images, so the GPU doesn't wait
+        raise RuntimeError("No GPU found (NVIDIA or Apple). A real run needs a GPU; use --dry-run to check the plumbing on a CPU.")
+    # in real training, subprocesses read images so the GPU doesn't wait: 2 on Vertex (4 CPUs); 8 on a Mac, kept alive across epochs (starting them takes seconds on macOS)
+    num_workers = 0 if a.dry_run else (8 if device.type == "mps" else 2 if sys.platform == "linux" else 0)
+    keep_workers = num_workers > 0 and device.type == "mps"
 
     # Steps 1-2: read the training set, download images; preprocessing is the same one deployment uses (network.eval_transform)
     dims, frames, data_version = load_training_set(fs, a.bucket, a.training_id, a.dry_run)
@@ -278,7 +281,7 @@ def main(argv=None):
     local = download_tiles(fs, a.bucket, files["train"] + files["val"])
     # Seed before constructing the pretrained encoder and task heads.
     random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
-    if use_amp:
+    if device.type == "cuda":
         torch.cuda.manual_seed_all(SEED)
     model = N.build_multitask_model().to(device)
     tf = N.eval_transform(model.encoder)
@@ -291,7 +294,7 @@ def main(argv=None):
         g.manual_seed(SEED)                   # shuffling also uses a fixed seed, so it's reproducible
         f = frames[split]
         return DataLoader(Tiles([local(p) for p in files[split]], f[dims].to_numpy(dtype=np.float32), tf, augment=augment), batch_size=BATCH_SIZE, shuffle=augment,
-                          num_workers=num_workers, pin_memory=use_amp, generator=g if augment else None)
+                          num_workers=num_workers, persistent_workers=keep_workers, pin_memory=device.type == "cuda", generator=g if augment else None)
 
     # All the settings of this run: written into config.json and best_model.pt, so later we can see how the model was trained
     # Include the architecture and ordered targets in the run settings and hash.
@@ -299,7 +302,7 @@ def main(argv=None):
                     initialization=f"pretrained {a.backbone}", loss="sv Smooth L1 + sat Smooth L1 (beta=0.1)",
                     checkpoint_selection="val_loss", data=data_version, backbone=a.backbone, source=N.SOURCE,
                     head_type=a.head_type, unfreeze_blocks=a.unfreeze_blocks, feature_dim=model.encoder.num_features,
-                    accelerator=torch.cuda.get_device_name() if use_amp else "cpu",
+                    accelerator=torch.cuda.get_device_name() if device.type == "cuda" else "Apple GPU (mps)" if device.type == "mps" else "cpu",
                     unfrozen="last 2 transformer blocks + final norm",
                     head=f"two independent {a.head_type} + sigmoid (15 street, 14 satellite)", seed=SEED,
                     batch_size=BATCH_SIZE, epochs=a.epochs, patience=a.patience, head_lr=HEAD_LR, encoder_lr=ENCODER_LR, weight_decay=WEIGHT_DECAY, clip_norm=CLIP_NORM,
@@ -351,7 +354,7 @@ def main(argv=None):
         for xb, yb in tl:
             xb, yb = xb.to(device, non_blocking=True), yb.to(device, non_blocking=True)
             opt.zero_grad(set_to_none=True)   # clear the gradients from the last step
-            with torch.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+            with torch.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
                 out = model(xb)               # predict: 16 images x 29 scores
             sv_loss, sat_loss = head_losses(out.float(), yb)
             loss = sv_loss + sat_loss
