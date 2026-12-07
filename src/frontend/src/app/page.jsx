@@ -10,6 +10,7 @@ import DataService from '@/services/DataService';
 import useRideHistory from '@/hooks/useRideHistory';
 import useMemories from '@/hooks/useMemories';
 import useGpuWarm from '@/hooks/useGpuWarm';
+import useLocation from '@/hooks/useLocation';
 import TrafficLegend from '@/components/TrafficLegend';
 import Composer from '@/components/Composer';
 import ConversationPanel, { resultSummary } from '@/components/ConversationPanel';
@@ -23,6 +24,7 @@ import { Icon } from '@/components/icons';
 import { DEFAULT_CUSTOM, ROUTE_LABELS, makeScale } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
+import { FAILURE_TEXT, boxAround } from '@/lib/location.mjs';
 import { NO_POINTS, addStop, effective, getPoint, isComplete, kindOf, placesOf, reachOf, removeStop, rideFields, sameRide, setLoop, setPoint,
     swapPoints, withDefaults } from '@/lib/ride-points.mjs';
 
@@ -135,6 +137,31 @@ export default function Home() {
     const [labels, setLabels] = useState(true);
     const [regions, setRegions] = useState([]);              // the areas we cover, each outlined on the map
     const mapCentre = useRef(null);                          // the middle of the map, for searching typed places
+    // The rider's own position: the first press asks for it and flies there, the next ones fly back when the map has moved
+    // away, and a press while the map is on the rider turns it off
+    const location = useLocation();
+    const flyToMe = useRef(false);                           // the next position fix centres the map
+    const meCentred = useRef(false);                         // the rider is in the middle of the open part of the map (HexMap tells)
+    const pressLocate = () => {
+        if (location.status === 'on' && location.me) {
+            if (meCentred.current) location.stop();
+            else setFocus({ key: `me-${Date.now()}`, points: boxAround(location.me) });
+            return;
+        }
+        if (location.status === 'asking') return;
+        flyToMe.current = true;
+        setMessage('');
+        location.start();
+    };
+    useEffect(() => {
+        if (location.me && flyToMe.current) {
+            flyToMe.current = false;
+            setFocus({ key: `me-${Date.now()}`, points: boxAround(location.me) });
+        }
+    }, [!!location.me]);  // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => {
+        if (FAILURE_TEXT[location.status]) { flyToMe.current = false; setMessage(FAILURE_TEXT[location.status]); }
+    }, [location.status]);
     const [scoreSource, setScoreSource] = useState('precomputed');   // precomputed (scores made in advance, fast) | live (by the model, now)
     const [liveScores, setLiveScores] = useState(true);       // false where the deployment offers precomputed scores only (GKE)
     // How much longer than the shortest route the options may be: {detour: share of it, km}, the smaller one wins; one of
@@ -863,7 +890,7 @@ export default function Home() {
             data-tone={basemap === 'satellite' || theme === 'dark' ? 'dark' : 'light'} data-base={basemap} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px` }}>
             <div className="map-area">
                 <HexMap traffic={trafficShown} scan={scan} values={values} heat={heat} colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
-                    points={mapPoints} reach={reach} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
+                    points={mapPoints} reach={reach} me={location.me} onMeCentred={c => { meCentred.current = c; }} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
                     onRouteHover={(kind, latlng) => setHover(kind ? { kind, latlng } : null)} onRouteSelect={selectRoute}
                     adjustable={isComplete(points) && (phase === 'ready' || phase === 'done') && !adjusting && !editing} onPointHover={hoverPoint} faded={editing || phase === 'planning'}
                     basemap={basemap} labels={labels} mapColours={mapColours} areas={areas} onCentre={c => { mapCentre.current = c; }}
@@ -894,6 +921,11 @@ export default function Home() {
                     <button type="button" className={labels ? 'ctl-button on' : 'ctl-button'} aria-pressed={labels} onClick={() => setLabels(v => !v)}
                         title={labels ? 'Hide place names' : 'Show place names'}>
                         <Icon name="labels" size={18} />Place names
+                    </button>
+                    <button type="button" className={location.status === 'on' ? 'ctl-button on' : 'ctl-button'} aria-pressed={location.status === 'on'}
+                        onClick={pressLocate} disabled={location.status === 'asking'}
+                        title={location.status === 'on' ? 'Centre on me; press again while centred to hide my location' : 'Show where I am'}>
+                        <Icon name="locate" size={18} />{location.status === 'asking' ? 'Locating…' : 'My location'}
                     </button>
                     {heatToggle && (
                         <button type="button" className={heat === 'shown' ? 'ctl-button pop on' : 'ctl-button pop'}

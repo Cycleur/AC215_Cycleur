@@ -197,6 +197,21 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     transition: opacity 200ms ease, transform var(--spring-dur) var(--spring), visibility 0s linear 260ms;
 }
 
+/* The rider on the map: a blue dot with a white ring and a cone for the way they face (HexMap.jsx, useLocation.js) */
+.me-icon { background: none; border: 0; }
+.me { position: relative; width: 64px; height: 64px; }
+.me-dot {
+    position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%;
+    background: #1a73e8; border: 3px solid #ffffff; box-sizing: border-box; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+.me-beam { position: absolute; inset: 0; transform: rotate(var(--heading, 0deg)); transition: transform 220ms ease-out; }
+.me-beam[hidden] { display: none; }
+.me-beam::before {
+    content: ''; position: absolute; left: 50%; top: 0; width: 50px; height: 34px; margin-left: -25px;
+    clip-path: polygon(50% 100%, 0 0, 100% 0); background: linear-gradient(to top, rgba(26, 115, 232, 0.85), rgba(26, 115, 232, 0.12));
+}
+@media (prefers-reduced-motion: reduce) { .me-beam { transition: none; } }
+
 /* ---- Message box ------------------------------------------------------------------------------------------------- */
 .dock {
     position: absolute; bottom: 20px; left: 50%; z-index: 6;
