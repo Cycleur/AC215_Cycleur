@@ -21,7 +21,7 @@ import h3
 import numpy as np
 from scipy.spatial import cKDTree
 
-from api import loops, road_graph, score_math
+from api import attractors, loops, road_graph, score_math
 from api.road_graph import Graph, NoRouteError
 
 # Large values matter for sparse preferences (water, farmland): few places fit, so a detour only pays off at a high s.
@@ -45,6 +45,7 @@ PENALTIES = (1.1, 1.2, 1.35, 1.5, 2.0, 3.0, 5.0, 10.0)   # cost factor per route
 MISSING_MISMATCH = 0.5      # cells without a prediction count as neither good nor bad
 RIDE_SENSITIVITIES = SENSITIVITIES[::2]        # a ride through points tries every other s (the sweep's bisection needs one s -> t route)
 LOOP_SENSITIVITIES = (1.0, 8.0, 64.0)          # a loop from a length: per heading, besides s = 0
+USE_ATTRACTORS = True       # also offer routes through the stretches of road that fit the preference (api/attractors.py)
 MAX_SNAP_M = road_graph.COVERAGE_MARGIN_M   # a point farther than this from every road gets no route (too_far_from_road)
 
 
@@ -394,7 +395,7 @@ def _select(graph: Graph, shortest: Candidate, improving: list[Candidate], base_
                 and all((c.length_m - o.length_m) * (c.match - o.match) > 0 and abs(c.length_m - o.length_m) >= MIN_LENGTH_STEP * base_length
                         for o in chosen))
 
-    for fraction in TIER_FRACTIONS:             # the best route within each budget
+    for fraction in reversed(TIER_FRACTIONS):   # the best route within each budget, the largest budget first: the best route is never shut out by a similar, worse one
         limit = (1 + fraction * max_detour) * base_length + 1e-6
         pool = [c for c in improving if c.length_m <= limit and fits(c)]
         if pool:
@@ -539,6 +540,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
     found = {tuple(shortest.edges): shortest}
     path_fn = legs_of = accept = None
     too_close = np.inf
+    limit = (1 + prep.max_detour) * prep.base_length + 1e-6
     if prep.anchors:        # a ride through points: its legs one after the other (loops.ride_path), no bisection
         network = prep.network or road_graph.Network(graph, prep.allowed, keep=prep.anchors)
         pricer = (prep.pricer or loops.Pricer(graph, prep.allowed)).for_anchors(prep.anchors)
@@ -569,10 +571,15 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
         for s, path in zip(SENSITIVITIES, _sweep(graph, network, prep, edge_mis, [shortest.edges])):
             if path is not None and tuple(path[1]) not in found:
                 found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
+        if USE_ATTRACTORS:
+            # The sweep minimises the metres that do not fit, so it never goes out of its way to a few roads that do: routes
+            # through those roads are made apart (see attractors.py)
+            for nodes, edges, s in attractors.routes(graph, prep.s, prep.t, prep.allowed, edge_mis, limit):
+                if tuple(edges) not in found:
+                    found[tuple(edges)] = _candidate(graph, (nodes, edges), edge_mis, s)
 
     # The ellipse keeps every road within reach of a route inside the limit, not every way of joining them: at a high s a
     # route can wander from road to road and end up longer than the limit. Such routes are never offered.
-    limit = (1 + prep.max_detour) * prep.base_length + 1e-6
     improving = [c for c in found.values() if c.match > shortest.match + MIN_GAIN and c.length_m <= limit and (c.close or 0.0) <= too_close]
     chosen = _select(graph, shortest, improving, prep.base_length, prep.max_detour)
     candidates = list(found.values())
