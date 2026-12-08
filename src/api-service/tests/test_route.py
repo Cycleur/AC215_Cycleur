@@ -1,6 +1,7 @@
 """POST /route: preference parsing and model prediction are replaced by fakes; the road graph is a toy or the real Boston
 one (on its test network)."""
 import asyncio
+import base64
 import json
 import random
 import zlib
@@ -143,6 +144,29 @@ def test_without_text_nothing_is_parsed_or_predicted(toy, monkeypatch):
     monkeypatch.setattr(model_client, "predict", lambda tiles, on_batch=None: pytest.fail("the model must not be called"))
     data = client.post("/route", json={**BODY, "text": "  "}).json()
     assert [r["kind"] for r in data["routes"]] == ["shortest"] and data["recommended"] == "shortest" and data["weights"] == []
+
+
+# A photo of a place: a tiny JPEG is enough for the checks (preference_parser.read_image)
+PHOTO = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + bytes(16)).decode()
+
+
+def test_a_photo_alone_describes_the_ride(toy, monkeypatch):
+    """A photo without words is a description too: it goes to the parser with the (empty) text, and the routes are planned."""
+    seen = []
+    monkeypatch.setattr(preference_parser, "get_preference", lambda text, image=None: seen.append((text, image)) or preference())
+    data = client.post("/route", json={**BODY, "text": "", "image": PHOTO}).json()
+    assert seen == [("", PHOTO)] and data["recommended"] == "preferred" and data["weights"][0]["dimension"] == "tree_canopy"
+    client.post("/route", json={**BODY, "text": "not like this", "image": PHOTO})
+    assert seen[-1] == ("not like this", PHOTO)
+
+
+@pytest.mark.parametrize("image", ["data:image/gif;base64,R0lGODlh", "data:image/png;base64," + base64.b64encode(b"\xff\xd8\xff").decode(),
+                                   "data:image/jpeg;base64,not base64!", "data:image/jpeg;base64," + "A" * preference_parser.IMAGE_MAX_CHARS])
+def test_a_photo_that_is_not_a_jpeg_png_or_webp_is_refused(toy, monkeypatch, image):
+    monkeypatch.setattr(preference_parser, "get_preference", lambda text, image=None: pytest.fail("Gemini must not be called"))
+    assert client.post("/route", json={**BODY, "image": image}).status_code == 422
+    with client.stream("POST", "/route/stream", json={**BODY, "image": image}) as response:
+        assert response.status_code == 422
 
 
 def test_a_place_without_scores_gets_the_shortest_route_only(toy, monkeypatch):
@@ -392,6 +416,19 @@ def test_stream_preserves_request_id_across_workers(toy, monkeypatch, capsys):
     assert set(log["timings_ms"]) == {"prepare", "parse_and_predict", "search", "response"}
     assert log["score_source"] == "precomputed" and log["cells_precomputed"] == 0
     assert BODY["text"] not in output and "weights" not in output
+
+
+def test_route_mode_is_standard_unless_scenic_is_asked_for_and_the_log_says_which(toy, monkeypatch, capsys):
+    seen = []
+    real = route_search.search
+    monkeypatch.setattr(route_search, "search", lambda *a, **k: seen.append(k.get("scenic")) or real(*a, **k))
+    for mode, scenic in ((None, False), ("standard", False), ("scenic", True)):
+        capsys.readouterr()
+        body = BODY if mode is None else {**BODY, "route_mode": mode}
+        assert client.post("/route/stream", json=body).status_code == 200
+        assert seen.pop() is scenic
+        assert json.loads(capsys.readouterr().out)["route_mode"] == (mode or "standard")
+    assert client.post("/route/stream", json={**BODY, "route_mode": "expert"}).status_code == 422
 
 
 def test_live_scores_always_ask_the_model_and_never_use_the_cache(toy):

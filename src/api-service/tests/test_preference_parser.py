@@ -1,6 +1,7 @@
 # Unit tests for preference_parser.py (the harness around Gemini) and fake_llm.py: all use a fake LLM, so no Gemini calls, no key, no cost.
 # The test ideas come from teammate Zhu's version of test_agent.py (bad input, retries, running out of attempts), changed to our format:
 # our harness does not raise on failure, it falls back to all 0 instead (used_fallback=True).
+import base64
 import json
 
 import pytest
@@ -103,3 +104,51 @@ def test_llm_switch_to_mock(monkeypatch):
     raw = llm.ask("User description:\n想看水", "", Preference)
     assert Preference.model_validate_json(raw).as_vector()["water_access"] == 1.0
     assert llm._client is None
+
+
+# ---------- a photo with the description ----------
+JPEG = b"\xff\xd8\xff\xe0" + bytes(16)
+PHOTO = "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
+
+
+def test_read_image_checks_the_type_and_the_bytes():
+    assert preference_parser.read_image(PHOTO) == ("image/jpeg", JPEG)
+    webp = b"RIFF" + bytes(4) + b"WEBPVP8 "
+    assert preference_parser.read_image("data:image/webp;base64," + base64.b64encode(webp).decode()) == ("image/webp", webp)
+    for bad in ["data:image/gif;base64,R0lGODlh",                                         # a type we do not take
+                "data:image/png;base64," + base64.b64encode(JPEG).decode(),                 # says PNG, is a JPEG
+                "data:image/jpeg;base64,@@@@",                                               # not base64
+                "data:image/jpeg;base64," + "A" * preference_parser.IMAGE_MAX_CHARS,         # too big
+                "https://example.com/photo.jpg", None]:
+        with pytest.raises(ValueError):
+            preference_parser.read_image(bad)
+
+
+# The photo goes with every ask (retries too); the prompt says so and keeps the words, or says there are none
+def test_the_photo_goes_with_every_ask():
+    calls = []
+
+    def fake(user_prompt, system_instruction, response_schema, image=None):
+        calls.append((user_prompt, image))
+        return "not json" if len(calls) == 1 else reply("tree_canopy", 1.0, "photo: trees")
+    result = preference_parser.get_preference("我不想去这种地方", ask=fake, image=PHOTO)
+    assert not result.used_fallback and len(calls) == 2
+    assert all(image == ("image/jpeg", JPEG) for _, image in calls)
+    assert "photo" in calls[0][0] and calls[0][0].endswith("User description:\n我不想去这种地方") and "rejected" in calls[1][0]
+    preference_parser.get_preference("", ask=fake, image=PHOTO)
+    assert "(none, only the photo)" in calls[-1][0]
+    assert "P2." in preference_parser.SYSTEM_INSTRUCTION           # the photo rules are part of the instruction
+
+
+# Without a photo the ask is the same as before (fakes and Gemini get no image argument)
+def test_without_a_photo_no_image_is_sent():
+    fake = ScriptedLLM(reply("water_access", 1.0))
+    preference_parser.get_preference("想看水", ask=fake)
+    assert fake.prompts == ["User description:\n想看水"]
+
+
+# The offline substitute reads only the words: a photo alone gives no weights, the words still count
+def test_mock_llm_reads_the_words_next_to_a_photo(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    assert not any(preference_parser.get_preference("", image=PHOTO).preference.as_vector().values())
+    assert preference_parser.get_preference("想看水", image=PHOTO).preference.as_vector()["water_access"] == 1.0

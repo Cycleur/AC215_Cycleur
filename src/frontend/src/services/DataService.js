@@ -89,6 +89,10 @@ const DataService = {
     // The street photo nearest to each place ({lat, lon}), in order; null where there is none. Rejects with status 503 where
     // photos are not set up or Mapillary is down.
     StreetPhotos: async (places, signal) => (await (await post('/street-photos', { places }, signal)).json()).photos,
+    // The photos taken just before and after one (its Mapillary sequence), to step along the street: {sequence_id, total, start,
+    // index, images: [{id, at, lat, lon, compass, captured_at, is_pano, thumb, large, pano, creator, link}]}; pano: a 360-degree
+    // panorama's whole picture (2048 px), null for a flat photo
+    StreetSequence: (imageId, around, signal) => historyRequest(`/street-photos/${encodeURIComponent(imageId)}/sequence?around=${around}`, 'GET', undefined, signal),
     // Score the places around two points before the ride is described. onEvent gets {type: 'progress', done, total}; an
     // `error` event rejects. Planning works without it, it just has to score then.
     Prescore: async (body, onEvent, signal) => {

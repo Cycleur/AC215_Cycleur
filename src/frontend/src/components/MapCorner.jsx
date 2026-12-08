@@ -130,20 +130,24 @@ function HelpMenu({ onClose }) {
     useEffect(() => { box.current?.querySelector('a, button')?.focus({ preventScroll: true }); }, []);
     return (
         <div className="help-menu" role="menu" aria-label="Cycleur Help" ref={box}>
-            <div className="help-head">Cycleur Help</div>
-            {HELP_LINKS.map((item, i) => {
-                if (!item) return <hr key={`line-${i}`} />;
-                return item.href
-                    ? <a key={item.label} role="menuitem" href={item.href} target="_blank" rel="noopener noreferrer" onClick={onClose}>{item.label}</a>
-                    : <button key={item.label} type="button" role="menuitem" onClick={onClose}>{item.label}</button>;
-            })}
+            {/* one clip for the dark header and the white below it, so no white shows round the header's corners */}
+            <div className="help-card">
+                <div className="help-head">Cycleur Help</div>
+                {HELP_LINKS.map((item, i) => {
+                    if (!item) return <hr key={`line-${i}`} />;
+                    return item.href
+                        ? <a key={item.label} role="menuitem" href={item.href} target="_blank" rel="noopener noreferrer" onClick={onClose}>{item.label}</a>
+                        : <button key={item.label} type="button" role="menuitem" onClick={onClose}>{item.label}</button>;
+                })}
+            </div>
         </div>
     );
 }
 
 // locate: {status, onPress} for My location (status from hooks/useLocation.js: 'on' shows the rider, 'asking' waits for the
-// browser); without it the button is left out.
-export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate }) {
+// browser); without it the button is left out. photos: {on, onToggle} while a route has street photos: a quick switch for
+// them (the same as the Street photos layer), so they can be put away when they cover the route; null hides it.
+export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate, photos }) {
     const [open, setOpen] = useState(null);         // null | 'legend' | 'help'
     const corner = useRef(null);
     const toggle = which => setOpen(current => (current === which ? null : which));
@@ -163,6 +167,13 @@ export default function MapCorner({ basemap, labels, mapColours, routeColours, g
                 onClick={() => toggle('legend')} aria-label="Map legend" title="Map legend">
                 <Icon name="legend" size={18} />
             </button>
+            {photos && (
+                <button type="button" className={photos.on ? 'ctl-button ctl-square pop on' : 'ctl-button ctl-square pop'} aria-pressed={photos.on}
+                    onClick={photos.onToggle} aria-label={photos.on ? 'Hide street photos' : 'Show street photos'}
+                    title={photos.on ? 'Hide street photos' : 'Show street photos'}>
+                    <Icon name="camera" size={18} />
+                </button>
+            )}
             {locate && (
                 <button type="button" className={locate.status === 'on' ? 'ctl-button ctl-square on' : 'ctl-button ctl-square'} aria-pressed={locate.status === 'on'}
                     onClick={locate.onPress} disabled={locate.status === 'asking'} aria-label={locate.status === 'asking' ? 'Locating…' : 'My location'}

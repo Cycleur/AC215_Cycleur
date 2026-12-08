@@ -27,6 +27,7 @@
 #   python tiles.py sync --out <networks>/us_ma --region-dir <regions>/city_ma_greater_boston [--region-dir ...]
 import argparse
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +42,10 @@ import pyarrow.parquet as pq
 
 TILE_RES = 6
 SAMPLE_SIZE = 2000        # baseline cells: 2,000 give the colours of the whole region (docs/routing/baseline-experiment.md)
+WRITERS = 16              # files written at once: on gs:// a file is a request, and one at a time a state's 10,000 took an hour
+TRIES = 3                 # a file that fails is written again (after 5 s, then 10 s) before the error is raised
+GS_TIMEOUT = (300, 60)    # seconds a request to gs:// may take in all, and may wait for an answer: a request on a connection
+                          # the network dropped fails instead of waiting for ever (it once stopped a sync for hours)
 
 
 def node_tiles(lat, lon, res=TILE_RES) -> np.ndarray:
@@ -78,21 +83,46 @@ def _path(root, *parts) -> str:
     return "/".join([str(root).rstrip("/"), *parts])
 
 
+def _write_bytes(data: bytes, path: str) -> None:
+    """To a local path, or to gs:// in one request, tried TRIES times."""
+    if "://" not in path:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(data)
+        return
+    fs, p = _fs(path)
+    for attempt in range(1, TRIES + 1):
+        try:
+            fs.pipe_file(p, data)
+            return
+        except Exception as e:
+            if attempt == TRIES:
+                raise
+            print(f"writing {path} failed ({type(e).__name__}: {e}); trying again", flush=True)
+            time.sleep(5 * attempt)
+
+
 def _write_parquet(table, path: str) -> None:
     """A pyarrow Table or a DataFrame, to a local path or gs:// (with gcsfs)."""
     table = table if isinstance(table, pa.Table) else pa.Table.from_pandas(table, preserve_index=False)
-    if "://" in path:
-        import fsspec
-        with fsspec.open(path, "wb") as f:
-            pq.write_table(table, f, compression="zstd")
-    else:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        pq.write_table(table, path, compression="zstd")
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink, compression="zstd")
+    _write_bytes(sink.getvalue().to_pybytes(), path)
+
+
+def _write_parquets(tables: dict) -> None:
+    """{path: table}, WRITERS files at a time. The first error is raised once the files already started are done."""
+    with ThreadPoolExecutor(WRITERS) as ex:
+        list(ex.map(lambda item: _write_parquet(item[1], item[0]), tables.items()))
 
 
 def _fs(path):
-    """(filesystem, path inside it) for a local path or gs://."""
-    return fsspec.core.url_to_fs(str(path))
+    """(filesystem, path inside it) for a local path or gs:// (whose requests give up after GS_TIMEOUT)."""
+    path = str(path)
+    if not path.startswith("gs://"):
+        return fsspec.core.url_to_fs(path)
+    import aiohttp
+    total, answer = GS_TIMEOUT
+    return fsspec.core.url_to_fs(path, requests_timeout=aiohttp.ClientTimeout(total=total, sock_read=answer))
 
 
 def _read_json(path: str) -> dict:
@@ -110,13 +140,7 @@ def _remove_others(folder: str, keep: set) -> None:
 
 
 def _write_json(data: dict, path: str) -> None:
-    if "://" in path:
-        import fsspec
-        with fsspec.open(path, "w") as f:
-            json.dump(data, f, indent=2)
-    else:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(json.dumps(data, indent=2))
+    _write_bytes(json.dumps(data, indent=2).encode(), path)
 
 
 def write_graph(out, network: str, nodes: pd.DataFrame, edges: pd.DataFrame, restrictions: pd.DataFrame, regions=(),
@@ -124,9 +148,8 @@ def write_graph(out, network: str, nodes: pd.DataFrame, edges: pd.DataFrame, res
     """Write the graph tiles, the restrictions and network.json (tiles of an earlier graph are removed). Returns
     network.json's content. A new graph numbers nodes and edges anew: the API must start again to read it."""
     parts = split(nodes, edges, res)
-    for tile, (n, e) in parts.items():
-        _write_parquet(n, _path(out, "graph", tile, "nodes.parquet"))
-        _write_parquet(e, _path(out, "graph", tile, "edges.parquet"))
+    _write_parquets({_path(out, "graph", tile, name): table for tile, (n, e) in parts.items()
+                     for name, table in (("nodes.parquet", n), ("edges.parquet", e))})
     _remove_others(_path(out, "graph"), set(parts))
     _write_parquet(restrictions, _path(out, "restrictions.parquet"))
     info = {"network": network, "name": name or network, "tile_res": res, "regions": sorted(regions), "source": source,
@@ -144,8 +167,8 @@ def write_cells(out, cells: pd.DataFrame, res=TILE_RES) -> dict:
     of the ones written before. Returns {tile: cells}."""
     ok = cells.loc[cells["tile_ok"].astype(bool), ["h3_index"]].drop_duplicates("h3_index").reset_index(drop=True)
     groups = pd.DataFrame({"tile": cell_tiles(ok["h3_index"], res)}).groupby("tile").indices
-    for tile, rows in groups.items():
-        _write_parquet(ok.iloc[np.sort(rows)].reset_index(drop=True), _path(out, "cells", f"{tile}.parquet"))
+    _write_parquets({_path(out, "cells", f"{tile}.parquet"): ok.iloc[np.sort(rows)].reset_index(drop=True)
+                     for tile, rows in groups.items()})
     _remove_others(_path(out, "cells"), {f"{tile}.parquet" for tile in groups})
     return {tile: len(rows) for tile, rows in sorted(groups.items())}
 
@@ -155,8 +178,8 @@ def write_scores(out, model_run_id: str, scores: pd.DataFrame, res=TILE_RES) -> 
     ones written before for this model. Returns {tile: cells}."""
     scores = scores.drop_duplicates("h3_index").reset_index(drop=True)
     groups = pd.DataFrame({"tile": cell_tiles(scores["h3_index"], res)}).groupby("tile").indices
-    for tile, rows in groups.items():
-        _write_parquet(scores.iloc[np.sort(rows)].reset_index(drop=True), _path(out, "scores", model_run_id, f"{tile}.parquet"))
+    _write_parquets({_path(out, "scores", model_run_id, f"{tile}.parquet"): scores.iloc[np.sort(rows)].reset_index(drop=True)
+                     for tile, rows in groups.items()})
     _remove_others(_path(out, "scores", model_run_id), {f"{tile}.parquet" for tile in groups})
     return {tile: len(rows) for tile, rows in sorted(groups.items())}
 

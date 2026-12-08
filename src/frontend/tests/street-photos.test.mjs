@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SHOTS_MAX, pickShots, askPlacesOf, routeId, yearOf } from '../src/lib/street-photos.mjs';
+import { SHOTS_MAX, pickShots, askPlacesOf, routeId, yearOf, mergeSequence, edgeToLoad, dayOf } from '../src/lib/street-photos.mjs';
 
 const spot = (n, match = 0.9) => ({ lat: 42 + n / 100, lon: -71 - n / 100, match, along_m: n * 300 });
 const photo = id => ({ id, thumb: `t-${id}`, large: `l-${id}`, captured_at: Date.UTC(2021, 5, 1), distance_m: 5, link: `m-${id}` });
@@ -41,4 +41,34 @@ test('the year of a photo, empty without a date', () => {
     assert.equal(yearOf(photo('a')), '2021');
     assert.equal(yearOf({ captured_at: null }), '');
     assert.equal(yearOf(null), '');
+});
+
+const step = at => ({ id: `p${at}`, at });
+const windowOf = (total, from, to) => ({ total, start: from, images: Array.from({ length: to - from + 1 }, (_, i) => step(from + i)) });
+
+test('windows of a sequence are kept in order, without repeats', () => {
+    const first = mergeSequence(null, windowOf(100, 40, 60));
+    assert.equal(first.total, 100);
+    assert.equal(first.images.length, 21);
+    const both = mergeSequence(first, windowOf(100, 55, 75));
+    assert.deepEqual(both.images.map(i => i.at), Array.from({ length: 36 }, (_, i) => 40 + i));
+    const before = mergeSequence(both, { total: 100, images: [step(30), step(39)] });      // a gap where a photo was left out
+    assert.deepEqual(before.images.slice(0, 3).map(i => i.at), [30, 39, 40]);
+});
+
+test('a new window is asked for near an end of what is known, unless the sequence ends there', () => {
+    const seq = mergeSequence(null, windowOf(100, 40, 60));     // positions 0..20
+    assert.equal(edgeToLoad(seq, 10), null);
+    assert.equal(edgeToLoad(seq, 17), 'p60');
+    assert.equal(edgeToLoad(seq, 3), 'p40');
+    const start = mergeSequence(null, windowOf(30, 0, 10));
+    assert.equal(edgeToLoad(start, 0), null);                    // the first photo of the sequence
+    const end = mergeSequence(null, windowOf(11, 0, 10));
+    assert.equal(edgeToLoad(end, 10), null);                     // and the last
+    assert.equal(edgeToLoad(null, 0), null);
+});
+
+test('a photo date reads like Mar 21, 2024', () => {
+    assert.equal(dayOf({ captured_at: Date.UTC(2024, 2, 21, 15) }), 'Mar 21, 2024');
+    assert.equal(dayOf({}), '');
 });

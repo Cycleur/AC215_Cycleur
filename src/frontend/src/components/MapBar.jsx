@@ -4,7 +4,7 @@
 // what its colours mean; and the heatmap of how well each place matches the ride. One menu is open at a time, under the
 // row, with a small notch pointing at its button.
 import { useEffect, useRef, useState } from 'react';
-import { Icon } from './icons';
+import { Icon, Spinner } from './icons';
 import { Rows } from './MapCorner';
 import { NO_SCORE, ROUTE_KINDS, ROUTE_LABELS, ROUTE_LINES, SCHEMES, makeScale } from './palette';
 import { Toggle } from './SettingsDialog';
@@ -35,7 +35,7 @@ function MapStyle({ basemap, onPick }) {
 
 // The areas we cover, by name; the one the middle of the map is in has a check mark
 function Areas({ areas, here, onPick }) {
-    if (!areas.length) return <p className="mb-empty">Loading the areas we cover…</p>;
+    if (!areas.length) return <p className="mb-empty"><Spinner />Loading the areas we cover…</p>;
     const sorted = [...areas].sort((a, b) => (a.name || a.region_id).localeCompare(b.name || b.region_id));
     return (
         <ul className="mb-options" role="listbox" aria-label="Areas we cover">
@@ -72,19 +72,23 @@ function Layer({ icon, name, about, note, on, onChange, disabled, children }) {
     );
 }
 
-function Layers({ layers, onLayer, routeColours, basemap }) {
+function Layers({ layers, onLayer, routeColours, basemap, gradient }) {
     const tone = basemap === 'satellite' ? 'dark' : 'light';
     const lines = routeColours?.[tone] || ROUTE_LINES[tone];
     const routes = ROUTE_KINDS.map(kind => ['route', ROUTE_LABELS[kind], lines[kind], tone === 'dark' ? routeColours?.edges?.[kind] : null, kind === 'shortest']);
     const set = key => value => onLayer(key, value);
     return (
         <div className="mb-layers">
-            <Layer icon="route" name="Routes" about="Tap a route on the map to see it." on={layers.routes} onChange={set('routes')}>
+            <Layer icon="route" name="Routes" about="The selected route is coloured from its weakest stretch to its best. Tap a route for its card."
+                on={layers.routes} onChange={set('routes')}>
+                <div className="lg-scale"><i style={{ background: gradient }} /><span>Weakest stretch</span><span>Best stretch</span></div>
                 <Rows short rows={routes} />
             </Layer>
             <Layer icon="pin" name="Start and destination" about="Always shown while you choose them." on={layers.points} onChange={set('points')}>
                 <Rows short rows={[['dot', 'Start', ROUTE_LINES.light.shortest], ['dot', 'Destination', ROUTE_LINES.light.preferred]]} />
             </Layer>
+            <Layer icon="camera" name="Street photos" on={layers.photos} onChange={set('photos')}
+                about="Photos of the best places along a route you tap. Open one to walk along the street." />
             <Layer icon="labels" name="Place names" about="Towns, streets and water, written on the map." on={layers.labels} onChange={set('labels')} />
             <Layer icon="outline" name="Area we cover" on={layers.areas} onChange={set('areas')}>
                 <Rows short rows={[['outline', 'Rides are planned inside this outline']]} />
@@ -178,7 +182,7 @@ export default function MapBar({ basemap, setBasemap, layers, onLayer, heat, sch
                     <div className="mb-scroll">
                         {open.id === 'areas' && <Areas areas={areas} here={open.here} onPick={area => { onArea?.(area); close(); }} />}
                         {open.id === 'style' && <MapStyle basemap={basemap} onPick={id => { setBasemap(id); close(); }} />}
-                        {open.id === 'layers' && <Layers layers={layers} onLayer={onLayer} routeColours={routeColours} basemap={basemap} />}
+                        {open.id === 'layers' && <Layers layers={layers} onLayer={onLayer} routeColours={routeColours} basemap={basemap} gradient={makeScale(scheme).gradient} />}
                         {open.id === 'heat' && <Heatmaps heat={heat} scheme={scheme} setScheme={setScheme} />}
                     </div>
                 </div>

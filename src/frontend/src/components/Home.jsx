@@ -5,8 +5,13 @@
 // Clicking into the box drops a list of ideas below it, like a search box's suggestions: they narrow as you type,
 // ↑/↓ pick one, Enter or a click starts it, Esc closes the list.
 // Each time the scanning light fades out in the distance, the box catches it (catchLight.js).
-import { useEffect, useRef, useState } from 'react';
+// Top right, as on Google's home page: About and Contact, and the rider's picture, which opens the account card (or Sign in).
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useAuth } from './AuthProvider';
+import AccountMenu from './AccountMenu';
+import Avatar from './Avatar';
+import LegalDialog from './LegalDialog';
 import { passedCue, playCatch } from './catchLight';
 import Composer from './Composer';
 import AuthCallout from './AuthCallout';
@@ -28,7 +33,13 @@ function CatchLayer({ kind }) {
 }
 
 export default function Home({ open, value, onChange, onStart, onExplore }) {
-    const { user } = useAuth();
+    const { user, openAccount, logout } = useAuth();
+    const [account, setAccount] = useState(false);
+    const [legal, setLegal] = useState(null);
+    const accountButton = useRef(null);
+    const closeAccount = useCallback(() => setAccount(false), []);
+    const closeLegal = useCallback(() => setLegal(null), []);
+    useEffect(() => { if (!open) setAccount(false); }, [open]);
     const input = useRef(null);
     const video = useRef(null);
     const search = useRef(null);
@@ -115,6 +126,27 @@ export default function Home({ open, value, onChange, onStart, onExplore }) {
     return (
         <section className="home" data-open={open} aria-label="Start a ride" inert={!open || undefined}>
             <HomeLandscape running={open} videoRef={video} />
+            <nav className="home-top" aria-label="Cycleur">
+                <Link href="/about">About</Link>
+                <Link href="/contact">Contact</Link>
+                {user ? (
+                    <button type="button" ref={accountButton} className="home-avatar" aria-haspopup="dialog" aria-expanded={account}
+                        onClick={() => setAccount(a => !a)} aria-label="Account" title={user.isAnonymous ? 'Guest account' : user.email || 'Account'}>
+                        <Avatar user={user} size={32} />
+                    </button>
+                ) : (
+                    <button type="button" className="home-signin" onClick={() => openAccount()}>Sign in</button>
+                )}
+            </nav>
+            {account && user && (
+                <AccountMenu below user={user} anchorRef={accountButton} onClose={closeAccount}
+                    onManage={() => { setAccount(false); openAccount('manage'); }}
+                    onAddAccount={() => { setAccount(false); openAccount('switch'); }}
+                    onSignIn={() => { setAccount(false); openAccount(); }}
+                    onSignOut={async () => { setAccount(false); await logout(); }}
+                    onLegal={which => { setAccount(false); setLegal(which); }} />
+            )}
+            {legal && <LegalDialog which={legal} onClose={closeLegal} />}
             {/* the ideas list is 40px a row plus 14px of padding; the link below moves down by that much */}
             <div className="home-center" style={listOpen ? { '--ideas-h': `${ideas.length * 40 + 14}px` } : undefined}>
                 <Wordmark height={40} />

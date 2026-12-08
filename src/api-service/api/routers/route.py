@@ -33,7 +33,7 @@ def _error(exc: Exception) -> JSONResponse:
 
 
 def _start(request: RoutePlanRequest) -> None:
-    record_fields(region=request.region_id, score_source=request.score_source)
+    record_fields(region=request.region_id, score_source=request.score_source, route_mode=request.route_mode)
     gpu_warm.touch()                # someone is using the app: warm GPUs stay on
 
 

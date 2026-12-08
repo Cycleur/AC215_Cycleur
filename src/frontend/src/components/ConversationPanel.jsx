@@ -5,7 +5,7 @@
 // actions (copy, quote into the message box, retry), shown on hover and always on the latest reply.
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { Icon } from './icons';
+import { Icon, Spinner } from './icons';
 import { ROUTE_LABELS } from './palette';
 import { useRouteColours } from './routeColours';
 import MemoryCard from '@/components/MemoryCard';
@@ -26,14 +26,14 @@ function wishes(weights) {
 }
 
 // The thinking steps so far, each with a stable key so a line keeps its place while its text updates
-function thinkingSteps({ plan, understood, progress, expand, result, running }) {
+function thinkingSteps({ plan, understood, progress, expand, result, running, photo }) {
     const steps = [];
     if (plan) steps.push({ key: 'plan', text: `Found the shortest route: ${km(plan.shortest.distance_m)} on bike-friendly roads, with ${plan.cells.length} places around it to look at.` });
     if (understood) {
         const weights = [...(understood.weights || [])].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight));
         steps.push({
             key: 'wish',
-            text: weights.length ? `You want ${wishes(weights)}.` : 'No clear wish found in your words, so only the shortest route can be offered.',
+            text: weights.length ? `You want ${wishes(weights)}.` : `No clear wish found in your ${photo ? (photo === 'only' ? 'photo' : 'words or photo') : 'words'}, so only the shortest route can be offered.`,
             // What Gemini returned: a weight per quality (−1 avoid … +1 seek), how strongly the ride should follow them,
             // and any must-haves
             scores: weights.length ? [
@@ -100,7 +100,7 @@ function Thinking({ running, steps, seconds }) {
     return (
         <section className="think rise">
             <button type="button" className="think-head" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-                {running ? <span className="shimmer">Thinking</span> : <span>Thought for {seconds}s</span>}
+                {running ? <><Spinner /><span className="shimmer">Thinking</span></> : <span>Thought for {seconds}s</span>}
                 <Icon name="chevron" size={14} />
             </button>
             <div className="think-body" data-open={open}>
@@ -175,7 +175,7 @@ function Result({ result, selected, chosen, locked, onSelect, onQuote, onRetry, 
             <p className="note rise" style={rise()}>
                 {chosen
                     ? `You chose the ${ROUTE_LABELS[chosen]} route, so I will keep the conversation on it.${locked ? ' It is locked: the other routes are hidden.' : ''}`
-                    : 'Hover a route on the map to see its details. Click it to pin the card, then choose it with ✓ and I will focus on it.'}
+                    : 'The selected route is coloured from its weakest stretch to its best. Click a route on the map for its card, then choose it with ✓ and I will focus on it.'}
             </p>
             <Actions text={plain} onQuote={onQuote} onRetry={onRetry} retryLabel="Plan the routes again" always={latest} />
         </section>
@@ -230,15 +230,19 @@ function Sources({ sources = [] }) {
     );
 }
 
+// The rider's own words, with the photo they sent above them (a ride can be described by a photo alone)
+function Asked({ text, image, onQuote, actions = true }) {
+    return (
+        <div className="msg msg-user">
+            {image && <img className="ask-photo rise" src={image} alt="The photo sent with the ride" />}
+            {text && <p className="ask rise">{text}</p>}
+            {actions && text && <Actions text={text} onQuote={onQuote} />}
+        </div>
+    );
+}
+
 function Message({ message, onRetry, onQuote, pending, latest, memories = [], onRemember }) {
-    if (message.role === 'user') {
-        return (
-            <div className="msg msg-user">
-                <p className="ask rise">{message.text}</p>
-                <Actions text={message.text} onQuote={onQuote} />
-            </div>
-        );
-    }
+    if (message.role === 'user') return <Asked text={message.text} image={message.image} onQuote={onQuote} />;
     if (message.error) {
         return (
             <p className="answer error rise" role="alert">
@@ -264,14 +268,49 @@ function Message({ message, onRetry, onQuote, pending, latest, memories = [], on
     );
 }
 
+// The layers of the panel's light (global.css): the wash and the white shine that rise through the panel as it lights up,
+// the steady light (the swells that roll round, the closed band of colour, the fine line on the edge), and the band of
+// colour that runs up the edges as it lights up
+function GlowLayers() {
+    return (
+        <>
+            <i className="cg-wash" />
+            <i className="cg-shine"><b /></i>
+            <i className="cg-lit">
+                <i className="cg-wave"><u className="w1"><b /></u><u className="w2"><b /></u></i>
+                <i className="cg-band"><b /></i>
+                <i className="cg-rim" />
+            </i>
+            <i className="cg-sweep"><b /></i>
+        </>
+    );
+}
+
 export default function ConversationPanel({
-    open, history = [], waiting, asked, phase, plan, understood, progress, expand, result, selected, chosen, locked, thinking, failure,
-    messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose, memories, onRemember,
+    open, history = [], waiting, waitingImage, asked, askedImage, phase, plan, understood, progress, expand, result, selected, chosen, locked, thinking, failure,
+    messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose, memories, onRemember, glow = 'off', pulse = 0,
 }) {
     const scroll = useRef(null);
+    // Light inside the panel's edges while the app works, as on a phone with Siri (global.css .convo-glow): glow 'on'
+    // rises from the bottom and runs round the edges, 'settle' swells once and fades; each new pulse (a route locked or
+    // chosen) sends the wash and the band once more
+    const [flash, setFlash] = useState(0);
+    useEffect(() => {
+        if (!pulse) return undefined;
+        setFlash(pulse);
+        const t = setTimeout(() => setFlash(0), 1600);
+        return () => clearTimeout(t);
+    }, [pulse]);
     const running = phase === 'running';
-    const steps = thinkingSteps({ plan, understood, progress, expand, result, running });
+    const described = !!(asked || askedImage), waits = !!(waiting || waitingImage);     // words, a photo, or both
+    const steps = thinkingSteps({ plan, understood, progress, expand, result, running, photo: askedImage ? (asked ? 'with words' : 'only') : null });
     const seconds = thinking?.end ? Math.max(1, Math.round((thinking.end - thinking.start) / 1000)) : 0;
+
+    // Trying the light outside the panel (as round the message box); ?glow=inside in the address brings back the light
+    // inside its edges, to compare (global.css)
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get('glow') === 'inside') document.documentElement.dataset.glowPlace = 'inside';
+    }, []);
 
     // Keep the newest line in view
     useEffect(() => {
@@ -285,23 +324,20 @@ export default function ConversationPanel({
             <button type="button" className="convo-close" onClick={onClose} aria-label="Hide the conversation" title="Hide">
                 <Icon name="close" size={16} />
             </button>
+            <span className="convo-glow" data-glow={glow} aria-hidden="true"><GlowLayers /></span>
+            {flash ? <span key={flash} className="convo-flash" aria-hidden="true"><GlowLayers /></span> : null}
             <div className="convo-scroll" ref={scroll}>
                 <div className="convo-text" role="log" aria-live="polite" aria-relevant="additions">
                     {history.map(m => <Message key={m.id} message={m} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember} />)}
-                    {history.length > 0 && (asked || waiting || messages.length > 0) && <hr className="turn-break" />}
-                    {waiting && !asked && (
+                    {history.length > 0 && (described || waits || messages.length > 0) && <hr className="turn-break" />}
+                    {waits && !described && (
                         <>
-                            <div className="msg msg-user"><p className="ask rise">{waiting}</p></div>
+                            <Asked text={waiting} image={waitingImage} actions={false} />
                             <p className="note rise">Set the start and the destination (or a loop) on the map, and I will plan this ride.</p>
                         </>
                     )}
-                    {asked && (
-                        <div className="msg msg-user">
-                            <p className="ask rise">{asked}</p>
-                            <Actions text={asked} onQuote={onQuote} />
-                        </div>
-                    )}
-                    {asked && <Thinking running={running} steps={steps} seconds={seconds} />}
+                    {described && <Asked text={asked} image={askedImage} onQuote={onQuote} />}
+                    {described && <Thinking running={running} steps={steps} seconds={seconds} />}
                     {failure && <p className="answer error rise" role="alert">{failure}</p>}
                     {result && <Result result={result} selected={selected} chosen={chosen} locked={locked} onSelect={onSelect}
                         onQuote={onQuote} onRetry={running ? null : onRetryRoutes} latest={!messages.length && !pending} />}
@@ -311,7 +347,7 @@ export default function ConversationPanel({
                     ))}
                     {pending && (advisorSteps.length > 0
                         ? <Thinking running steps={advisorSteps} seconds={0} />
-                        : <p className="answer shimmer rise" role="status">Finding guidance…</p>)}
+                        : <p className="answer working rise" role="status"><Spinner /><span className="shimmer">Finding guidance…</span></p>)}
                 </div>
             </div>
         </aside>

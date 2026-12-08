@@ -14,7 +14,8 @@ MAX_RAW = 8_000_000
 MAX_DOCUMENT_PAYLOAD = 800_000  # Leave room below Firestore's 1 MiB document limit.
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 META_FIELDS = {"text", "at", "points", "asked", "selected", "chosen", "locked", "current_version_id"}
-VERSION_FIELDS = {"points", "plan", "result", "values", "understood", "expand", "thinking", "asked", "progress"}
+# asked_image: a small copy (JPEG data URL) of the photo the routes were planned for, if the rider sent one
+VERSION_FIELDS = {"points", "plan", "result", "values", "understood", "expand", "thinking", "asked", "asked_image", "progress"}
 
 
 def valid_id(value):

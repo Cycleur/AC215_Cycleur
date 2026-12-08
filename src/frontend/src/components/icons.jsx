@@ -43,8 +43,27 @@ const PATHS = {
     city: <><path d="M2.75 17.25h14.5" /><path d="M4.25 17.25V9.25l4.5-2.5v10.5" /><path d="M8.75 17.25V3.75h7v13.5" /><path d="M11.25 7h2M11.25 10h2M11.25 13h2M6.5 11.5v.5M6.5 14.25v.5" /></>,
     pin: <><path d="M10 17.25s5.25-4.6 5.25-9a5.25 5.25 0 0 0-10.5 0c0 4.4 5.25 9 5.25 9Z" /><circle cx="10" cy="8.25" r="1.85" /></>,
     outline: <><path d="M3.5 6.5v-3h3M13.5 3.5h3v3M16.5 13.5v3h-3M6.5 16.5h-3v-3" /><path d="M9 3.5h2M9 16.5h2M3.5 9v2M16.5 9v2" /></>,
+    chevronLeft: <path d="m12.5 5-5 5 5 5" />,
+    play: <path d="M6.75 4.6v10.8a.6.6 0 0 0 .9.52l8.6-5.4a.6.6 0 0 0 0-1.04l-8.6-5.4a.6.6 0 0 0-.9.52Z" fill="currentColor" />,
+    pause: <><rect x="5.5" y="4.25" width="3" height="11.5" rx="0.9" fill="currentColor" stroke="none" /><rect x="11.5" y="4.25" width="3" height="11.5" rx="0.9" fill="currentColor" stroke="none" /></>,
+    expand: <path d="M11.75 3.75h4.5v4.5M8.25 16.25h-4.5v-4.5M16.25 3.75 11 9M3.75 16.25 9 11" />,
+    shrink: <path d="M15.75 8.75h-4.5v-4.5M4.25 11.25h4.5v4.5M11.25 8.75l5-5M8.75 11.25l-5 5" />,
+    external: <><path d="M11.25 3.75h5v5M16.25 3.75 9.5 10.5" /><path d="M14.25 11.75v3a1.5 1.5 0 0 1-1.5 1.5h-7.5a1.5 1.5 0 0 1-1.5-1.5v-7.5a1.5 1.5 0 0 1 1.5-1.5h3" /></>,
+    loop: <><path d="M15.5 8.25A5.75 5.75 0 1 0 15.6 12" /><path d="M16 4.5v3.75h-3.75" /></>,
     traffic: <><rect x="6.75" y="2.75" width="6.5" height="14.5" rx="3.25" /><circle cx="10" cy="6.5" r="1" /><circle cx="10" cy="10" r="1" /><circle cx="10" cy="13.5" r="1" /></>,
 };
+
+// Loading, everywhere in the app: the bicycle wheel of "New ride", turning (global.css .spinner sets its size and speed;
+// it takes the colour of the text around it)
+export function Spinner({ className }) {
+    return (
+        <span className={className ? `spinner ${className}` : 'spinner'} aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" focusable="false">
+                {PATHS.wheel}
+            </svg>
+        </span>
+    );
+}
 
 export function Icon({ name, size = 20 }) {
     return (

@@ -1,7 +1,8 @@
 'use client';
-// The rider's live position and the way they face. Nothing is asked until `start()` is called, and that must come from a
-// tap: browsers only show the location prompt (and iOS the compass prompt) for a user gesture. While started, the
-// position comes from watchPosition and the heading from the direction of travel (while moving) or the compass.
+// The rider's live position and the way they face. Nothing is asked until `start()` is called. iOS asks for the compass
+// only inside a tap: started without one (when the map opens), the compass is asked for again by the next `start()` from
+// a tap, while the position keeps coming. While started, the position comes from watchPosition and the heading from the
+// direction of travel (while moving) or the compass.
 // status: off | asking (waiting for the first fix) | on | denied | unavailable | timeout | unsupported
 // me: {lat, lng, accuracy, heading} or null; heading is degrees clockwise from north, or null when it is not known.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -47,13 +48,21 @@ export default function useLocation() {
         compass.current = { event, handler };
     }, [show]);
 
+    // iOS asks for the compass in a separate prompt, and only from inside a tap; elsewhere there is nothing to ask
+    const askCompass = useCallback(() => {
+        const ask = typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission;
+        let allowed = Promise.resolve('granted');
+        if (ask) {
+            try { allowed = Promise.resolve(DeviceOrientationEvent.requestPermission()).catch(() => 'denied'); }   // called inside the tap
+            catch { allowed = Promise.resolve('denied'); }
+        }
+        allowed.then(answer => { if (answer === 'granted' && watch.current !== null && !compass.current) listenToCompass(); });
+    }, [listenToCompass]);
+
     const start = useCallback(() => {
-        if (watch.current !== null) return;
+        if (watch.current !== null) { if (!compass.current) askCompass(); return; }
         if (!navigator.geolocation) { setStatus('unsupported'); return; }
         setStatus('asking');
-        // iOS asks for the compass in a separate prompt, and only from inside the tap; elsewhere there is nothing to ask
-        const ask = typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission;
-        const allowed = ask ? Promise.resolve(DeviceOrientationEvent.requestPermission()).catch(() => 'denied') : Promise.resolve('granted');
         watch.current = navigator.geolocation.watchPosition(position => {
             const fix = fixOf(position);
             if (!fix) return;
@@ -69,8 +78,8 @@ export default function useLocation() {
             setMe(null);
             setStatus(failureOf(error));
         }, WATCH);
-        allowed.then(answer => { if (answer === 'granted' && watch.current !== null && !compass.current) listenToCompass(); });
-    }, [listenToCompass]);
+        askCompass();
+    }, [askCompass]);
 
     useEffect(() => () => {
         if (watch.current !== null) navigator.geolocation?.clearWatch(watch.current);

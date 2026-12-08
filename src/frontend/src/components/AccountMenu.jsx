@@ -5,9 +5,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Avatar, { displayName, useAvatarPicker } from './Avatar';
-import { Icon } from './icons';
+import { Icon, Spinner } from './icons';
 
-export default function AccountMenu({ user, anchorRef, onClose, onManage, onAddAccount, onSignIn, onSignOut, onLegal }) {
+// below: open downward from a button at the top right of the screen (the home screen's picture), its right edge lined up with
+// the button's, as Google's account card does; otherwise upward from the account row.
+export default function AccountMenu({ user, anchorRef, onClose, onManage, onAddAccount, onSignIn, onSignOut, onLegal, below = false }) {
     const box = useRef(null);
     const [place, setPlace] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -20,12 +22,13 @@ export default function AccountMenu({ user, anchorRef, onClose, onManage, onAddA
             const rect = anchorRef.current?.getBoundingClientRect();
             if (!rect) return;
             const width = Math.min(340, window.innerWidth - 16);
-            setPlace({ left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), bottom: window.innerHeight - rect.top + 8, width });
+            if (below) setPlace({ right: Math.max(8, window.innerWidth - rect.right), top: rect.bottom + 8, width });
+            else setPlace({ left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), bottom: window.innerHeight - rect.top + 8, width });
         };
         measure();
         window.addEventListener('resize', measure);
         return () => window.removeEventListener('resize', measure);
-    }, [anchorRef]);
+    }, [anchorRef, below]);
 
     useEffect(() => {
         box.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -44,13 +47,13 @@ export default function AccountMenu({ user, anchorRef, onClose, onManage, onAddA
 
     if (!place) return null;
     return createPortal(
-        <section className="account-card" ref={box} role="dialog" aria-label="Account" style={{ left: place.left, bottom: place.bottom, width: place.width }}>
+        <section className={below ? 'account-card below' : 'account-card'} ref={box} role="dialog" aria-label="Account" style={place}>
             <div className="ac-head">
                 {/* Like Google's account card: the picture is the button that changes it */}
                 <button type="button" className="ac-photo" onClick={picture.pick} disabled={picture.busy}
                     aria-label={picture.custom ? 'Change your picture' : 'Choose a picture'} title={picture.custom ? 'Change your picture' : 'Choose a picture'}>
                     <Avatar user={user} size={72} />
-                    <span className="ac-camera" aria-hidden="true">{picture.busy ? <span className="spinner" /> : <Icon name="camera" size={14} />}</span>
+                    <span className="ac-camera" aria-hidden="true">{picture.busy ? <Spinner /> : <Icon name="camera" size={14} />}</span>
                 </button>
                 {picture.field}
                 <div className="ac-who">

@@ -9,6 +9,9 @@ export function describeRide(ride) {
         current_version_id: versionId });
     const data = copy(Object.fromEntries(['points', 'plan', 'result', 'values', 'understood', 'expand', 'thinking', 'asked', 'progress']
         .map(key => [key, ride[key] ?? null])));
+    // the photo the ride was described with, only when there is one: a version without it stays byte for byte as it was
+    // saved before photos existed (saved versions are compared by their hash)
+    if (ride.asked_image) data.asked_image = ride.asked_image;
     const records = [];
     function append(items, lane) {
         for (const original of items) {
@@ -18,7 +21,8 @@ export function describeRide(ride) {
         }
     }
     const route = [];
-    if (ride.asked) route.push({ id: `${versionId}-question`, role: 'user', text: ride.asked });
+    if (ride.asked || ride.asked_image) route.push({ id: `${versionId}-question`, role: 'user', text: ride.asked || '',
+        ...(ride.asked_image ? { image: ride.asked_image } : {}) });
     if (ride.result && ride.summary) route.push({ id: `${versionId}-result`, role: 'assistant', text: ride.summary });
     append(route, 'route');
     return { id: ride.id, metadata, version: { id: versionId, data }, messages: records };

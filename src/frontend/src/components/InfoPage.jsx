@@ -1,0 +1,32 @@
+// About and Contact: a plain page with the wordmark (back to the app) and the two links at the top, and the text below.
+import Link from 'next/link';
+import Wordmark from './Wordmark';
+
+export default function InfoPage({ current, title, lead, children }) {
+    return (
+        <div className="info-page">
+            <header className="info-top">
+                <Link href="/" className="info-brand" aria-label="Cycleur: back to the map"><Wordmark height={24} /></Link>
+                <nav aria-label="About Cycleur">
+                    <Link href="/about" aria-current={current === 'about' ? 'page' : undefined}>About</Link>
+                    <Link href="/contact" aria-current={current === 'contact' ? 'page' : undefined}>Contact</Link>
+                </nav>
+            </header>
+            <main className="info-main">
+                <h1>{title}</h1>
+                {lead && <p className="info-lead">{lead}</p>}
+                {children}
+            </main>
+        </div>
+    );
+}
+
+// A place kept for a diagram that comes later
+export function Figure({ caption }) {
+    return (
+        <figure className="info-figure">
+            <div aria-hidden="true">Diagram to come</div>
+            <figcaption>{caption}</figcaption>
+        </figure>
+    );
+}

@@ -1,9 +1,10 @@
 'use client';
 // The message box at the bottom, sized like the input of a chat app: grows with the text up to a few lines, Enter sends,
-// Shift+Enter starts a new line. While the app is working, light runs around its edge: only the lit side glows, as if a
+// Shift+Enter starts a new line; a photo can go with the words. While the app is working, light runs around its edge: only the lit side glows, as if a
 // light were passing by, with a soft halo behind it.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Icon } from './icons';
+import { Icon, Spinner } from './icons';
+import { firstImage } from '@/lib/photo.mjs';
 
 // glow: off | on (calculating: the glow springs in and turns) | settle (done: one last swell, then it fades)
 // inputRef: optional, lets the page focus the box (for example after quoting into it).
@@ -11,11 +12,18 @@ import { Icon } from './icons';
 // spreading out and a brief light), to say "this box now does something new".
 // secret: {placeholder, error, busy, attempt} asks for a password instead of a message: the light runs round it, the
 // typing is hidden, Enter gives it to onSecret(password), Esc to onSecretCancel(). A new `attempt` empties the field.
+// onAttach(file): a "+" on the left adds a photo (also a pasted or dropped one); attachment {thumb} or {busy} shows it
+// above the text with a button to take it off (onDetach). canAttach false greys the "+" out, attachHint says why.
 export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmit, placeholder, disabled, canSend, running, glow, failed,
-    secret, onSecret, onSecretCancel }) {
+    secret, onSecret, onSecretCancel, onAttach, onDetach, attachment, canAttach = true, attachHint }) {
     const own = useRef(null);
     const input = inputRef || own;
+    const picker = useRef(null);
     const [rippling, setRippling] = useState(0);
+    const [dropping, setDropping] = useState(false);
+    const attaching = !!onAttach && !secret;
+    const takes = attaching && canAttach;
+    const hasFiles = e => Array.from(e.dataTransfer?.types || []).includes('Files');
     const [pass, setPass] = useState('');
     useEffect(() => { setPass(''); }, [secret?.attempt, !!secret]);
     useEffect(() => {
@@ -36,7 +44,16 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
 
     return (
         <div className={['composer-shell', secret && 'secret', (secret || glow === 'on') && 'thinking', !secret && glow === 'settle' && 'settle',
-            rippling && 'activate'].filter(Boolean).join(' ')}>
+            rippling && 'activate', dropping && 'dropping'].filter(Boolean).join(' ')}
+            onDragOver={takes ? e => { if (hasFiles(e)) { e.preventDefault(); setDropping(true); } } : undefined}
+            onDragLeave={takes ? e => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); } : undefined}
+            onDrop={takes ? e => {
+                if (!hasFiles(e)) return;
+                e.preventDefault();
+                setDropping(false);
+                const file = firstImage(e.dataTransfer.files);
+                if (file) onAttach(file);
+            } : undefined}>
             {rippling ? <span key={rippling} className="ripple" aria-hidden="true" /> : null}
             <span className="glow glow-halo" aria-hidden="true" />
             {secret ? (
@@ -46,28 +63,54 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
                         onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); onSecretCancel(); } }} />
                     <button type="button" className="secret-cancel" onClick={onSecretCancel}>Cancel</button>
                     <button type="submit" className="send" aria-label="Start" disabled={!pass || secret.busy}>
-                        {secret.busy ? <span className="spinner" /> : <Icon name="enter" size={20} />}
+                        {secret.busy ? <Spinner /> : <Icon name="enter" size={20} />}
                     </button>
                 </form>
             ) : (
-                <form className={failed ? 'composer failed' : 'composer'} onSubmit={onSubmit}>
-                    <textarea
-                        ref={input}
-                        rows={1}
-                        value={value}
-                        onChange={e => onChange(e.target.value)}
-                        onKeyDown={e => {
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                                e.preventDefault();
-                                e.currentTarget.form.requestSubmit();
-                            }
-                        }}
-                        placeholder={placeholder}
-                        aria-label="Message"
-                        disabled={disabled}
-                    />
+                <form className={['composer', failed && 'failed', attaching && 'with-attach'].filter(Boolean).join(' ')} onSubmit={onSubmit}>
+                    {attaching && (
+                        <>
+                            <button type="button" className="attach" onClick={() => picker.current?.click()} disabled={!canAttach}
+                                aria-label="Add a photo" title={canAttach ? 'Add a photo of a place you like (or want to avoid)' : attachHint}>
+                                <Icon name="plus" size={20} />
+                            </button>
+                            <input ref={picker} type="file" accept="image/*" hidden tabIndex={-1}
+                                onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) onAttach(file); }} />
+                        </>
+                    )}
+                    <div className="composer-field">
+                        {attaching && attachment && (
+                            <div className="attachment">
+                                {attachment.busy
+                                    ? <span className="attachment-busy" role="status" aria-label="Reading the photo"><Spinner /></span>
+                                    : <img src={attachment.thumb} alt="The attached photo" />}
+                                <button type="button" className="attachment-remove" onClick={onDetach} aria-label="Remove the photo" title="Remove">
+                                    <Icon name="close" size={12} />
+                                </button>
+                            </div>
+                        )}
+                        <textarea
+                            ref={input}
+                            rows={1}
+                            value={value}
+                            onChange={e => onChange(e.target.value)}
+                            onKeyDown={e => {
+                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                                    e.preventDefault();
+                                    e.currentTarget.form.requestSubmit();
+                                }
+                            }}
+                            onPaste={takes ? e => {
+                                const file = firstImage(e.clipboardData?.files);
+                                if (file) { e.preventDefault(); onAttach(file); }
+                            } : undefined}
+                            placeholder={placeholder}
+                            aria-label="Message"
+                            disabled={disabled}
+                        />
+                    </div>
                     <button type="submit" className="send" aria-label="Send" disabled={!canSend}>
-                        {running ? <span className="spinner" /> : <Icon name="enter" size={20} />}
+                        {running ? <Spinner /> : <Icon name="enter" size={20} />}
                     </button>
                 </form>
             )}

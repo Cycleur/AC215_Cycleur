@@ -2,7 +2,7 @@
 GreenPath data collector (was the 01 notebook): turns the bboxes in a config file into a dataset.
 Per cell: one NAIP aerial tile + OSM / WorldCover map features; city bboxes also get Mapillary street photos. No scoring (that is in data-labeler).
 Suburb bboxes (farm / forest / water) get street photos too with --street-view-suburbs; once a suburb has them, later runs keep them.
-A bbox with `street_cells_only: true` in the config (rural backup areas) keeps only the cells that will get street photos: the photo picking runs
+A bbox with `street_cells_only: true` in the config (rural backup areas, small cities added 12-06) keeps only the cells that will get street photos: the photo picking runs
 before any aerial tile is cropped, so a big box costs no tiles for cells without street view. Such a bbox always gets street photos.
 
 Usage:
@@ -600,6 +600,8 @@ def download_image(image_id):
         if not url:
             return "deleted"                              # this photo has no downloadable version
         img = get(url)                                    # image links expire, so ask for a new one every time
+        if img.status_code in (400, 404, 410):            # the link is new, so a 4xx here means Mapillary lists the photo but its file is broken (seen 12-06, same on every retry): pick the next one
+            return "deleted"
         img.raise_for_status()
         Image.open(io.BytesIO(img.content)).load()        # fully decode once: error pages or half-downloaded files fail here
         with fs.open(gs(path), "wb") as f:

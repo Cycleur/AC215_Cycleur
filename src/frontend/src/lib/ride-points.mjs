@@ -40,6 +40,24 @@ export function swapPoints(points) {
     return { ...points, origin: points.destination, destination: points.origin, via: [...points.via].reverse() };
 }
 
+// The points in riding order: the start, the stops, then the destination (a round trip has none: it comes back)
+export function orderOf(points) {
+    const p = withDefaults(points);
+    return p.loop ? [p.origin, ...p.via] : [p.origin, ...p.via, p.destination];
+}
+
+// The point at place `from` in riding order moved to place `to` (dragged in the fields): whatever ends up first is the
+// start, last the destination, and the rest are the stops in order. Out of range or the same place: unchanged.
+export function movePoint(points, from, to) {
+    const order = orderOf(points);
+    if (from === to || !(from >= 0 && from < order.length) || !(to >= 0 && to < order.length)) return points;
+    const [moved] = order.splice(from, 1);
+    order.splice(to, 0, moved);
+    const p = withDefaults(points);
+    if (p.loop) return { ...p, origin: order[0], via: order.slice(1) };
+    return { ...p, origin: order[0], via: order.slice(1, -1), destination: order[order.length - 1] };
+}
+
 // A round trip without stops: its length is asked for. With stops they decide the length and the km are not used.
 export const hasLength = points => { const p = effective(points); return !!p.loop && p.via.length === 0; };
 

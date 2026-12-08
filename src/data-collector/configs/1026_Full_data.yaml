@@ -85,3 +85,17 @@ areas:
   - {area_id: sub_nh_newlondon_water,      area_type: suburb, area_subtype: water,    bbox: [-72.070000, 43.355000, -71.980000, 43.427500], street_cells_only: true}
   - {area_id: sub_wi_door_water,           area_type: suburb, area_subtype: water,    bbox: [-86.970000, 45.330000, -86.880000, 45.420000], street_cells_only: true}
   - {area_id: sub_ut_davis_water,          area_type: suburb, area_subtype: water,    bbox: [-112.295000, 41.005000, -112.205000, 41.095000], street_cells_only: true}
+  # small cities found 2026-12-06 (national Mapillary scan): standalone towns with a historic or main-street downtown, in regions with no
+  # small city yet, >= 50 km from the Test areas. street_cells_only; each box sits on downtown and holds about 330 street cells (no town dominates)
+  - {area_id: city_me_portland_mid,        area_type: city,   area_subtype: small_city, bbox: [-70.330500, 43.649000, -70.258000, 43.701500], street_cells_only: true}
+  - {area_id: city_md_frederick_mid,       area_type: city,   area_subtype: small_city, bbox: [-77.447500, 39.376500, -77.412500, 39.421500], street_cells_only: true}
+  - {area_id: city_wv_huntington_mid,      area_type: city,   area_subtype: small_city, bbox: [-82.472500, 38.400000, -82.427500, 38.420000], street_cells_only: true}
+  - {area_id: city_nc_asheville_mid,       area_type: city,   area_subtype: small_city, bbox: [-82.593000, 35.575000, -82.538000, 35.600000], street_cells_only: true}
+  - {area_id: city_ga_savannah_mid,        area_type: city,   area_subtype: small_city, bbox: [-81.100500, 32.054500, -81.080500, 32.079500], street_cells_only: true}
+  - {area_id: city_ms_hattiesburg_mid,     area_type: city,   area_subtype: small_city, bbox: [-89.332500, 31.307500, -89.287500, 31.337500], street_cells_only: true}
+  - {area_id: city_il_bloomington_mid,     area_type: city,   area_subtype: small_city, bbox: [-89.002500, 40.462500, -88.970000, 40.485000], street_cells_only: true}
+  - {area_id: city_mn_duluth_mid,          area_type: city,   area_subtype: small_city, bbox: [-92.122500, 46.770000, -92.077500, 46.825000], street_cells_only: true}
+  - {area_id: city_ks_lawrence_mid,        area_type: city,   area_subtype: small_city, bbox: [-95.252500, 38.942500, -95.230000, 38.972500], street_cells_only: true}
+  - {area_id: city_co_pueblo_mid,          area_type: city,   area_subtype: small_city, bbox: [-104.649200, 38.241500, -104.579200, 38.294000], street_cells_only: true}
+  - {area_id: city_or_bend_mid,            area_type: city,   area_subtype: small_city, bbox: [-121.327500, 44.037500, -121.292500, 44.065000], street_cells_only: true}
+  - {area_id: city_ca_santabarbara_mid,    area_type: city,   area_subtype: small_city, bbox: [-119.737500, 34.415000, -119.695000, 34.435000], street_cells_only: true}

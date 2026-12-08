@@ -10,7 +10,8 @@ GENERATIVE_MODEL = "gemini-3.1-flash-lite"
 _client = None
 
 
-def ask(user_prompt: str, system_instruction: str, response_schema) -> str:
+def ask(user_prompt: str, system_instruction: str, response_schema, image: tuple[str, bytes] | None = None) -> str:
+    """image: (mime type, bytes) of a photo Gemini sees before the prompt. The offline substitute reads the words only."""
     if os.getenv("LLM_PROVIDER", "gemini") == "mock":
         return fake_llm.fake_ask(user_prompt, system_instruction, response_schema)
 
@@ -22,7 +23,7 @@ def ask(user_prompt: str, system_instruction: str, response_schema) -> str:
                                http_options=types.HttpOptions(timeout=60000))
     response = _client.models.generate_content(
         model=os.getenv("GEMINI_MODEL", GENERATIVE_MODEL),
-        contents=user_prompt,
+        contents=user_prompt if image is None else [types.Part.from_bytes(data=image[1], mime_type=image[0]), user_prompt],
         config=types.GenerateContentConfig(
             system_instruction=system_instruction,
             temperature=0,

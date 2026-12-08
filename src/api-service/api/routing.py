@@ -16,7 +16,7 @@ from contextvars import copy_context
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api import loops, model_client, network, preference_parser, regions, road_graph, route_search, sampling, score_cache, yardstick
 from api.schemas import DIMENSION_NAMES, DimensionWeight, TileScore
@@ -49,6 +49,11 @@ class RoutePlanRequest(BaseModel):
     # blocks the routes cross, and estimate the rest from their neighbours (sampling.py). "fast" scores about 28 % of the cells
     # and gives routes a little worse, "careful" about 64 % and gives routes as good as with every cell scored.
     sampling: Literal["off", "fast", "careful"] = "off"
+    # How hard the search looks for roads that fit, for a ride from one point to another (rides through points and loops
+    # are the same either way). standard: the cheapest route at each sensitivity (fast). scenic: also routes that go out of
+    # their way to the stretches of road that fit best (api/attractors.py), so the best option is often much longer, and
+    # the search takes several times as long.
+    route_mode: Literal["standard", "scenic"] = "standard"
 
     @model_validator(mode="after")
     def _a_ride(self):
@@ -70,6 +75,17 @@ class RoutePlanRequest(BaseModel):
 
 class RouteRequest(RoutePlanRequest):
     text: str = Field(default="", max_length=2000)
+    # A photo of a place: by default the rider wants places like it, the text can say otherwise ("not like this") or add to
+    # it. A data URL of a JPEG, PNG or WebP image (preference_parser.read_image). Gemini reads it with the text into the
+    # same weights; the cells are still scored from aerial imagery alone.
+    image: str | None = Field(default=None, max_length=preference_parser.IMAGE_MAX_CHARS)
+
+    @field_validator("image")
+    @classmethod
+    def _a_photo(cls, value):
+        if value is not None:
+            preference_parser.read_image(value)         # a ValueError is a 422 that says what is wrong
+        return value
 
 
 class RouteGeometry(BaseModel):
@@ -270,6 +286,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     # It does not depend on the place or the ride, so each batch is coloured once, as soon as it is back.
     reference = yardstick.current()
     text = request.text.strip()
+    image = request.image
     scores: dict[str, np.ndarray] = {}      # raw scores of every cell asked for so far (NaN row = no prediction)
     parsing, streamed = None, False
 
@@ -332,7 +349,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
             emit({"type": "cells", "values": values, "done": len(scores)})
 
     def parse():
-        result = preference_parser.get_preference(text)
+        result = preference_parser.get_preference(text, image=image) if image else preference_parser.get_preference(text)
         preference = result.preference
         emit({"type": "preference", "weights": [w.model_dump() for w in preference.weights if w.weight != 0],
               "must_have": list(preference.must_have), "intensity": round(route_search.split_preference(_vector(preference))[1], 3),
@@ -340,7 +357,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         return result
 
     parsed = None
-    if text:
+    if text or image:
         emit({"type": "start", "cells_total": len(prep.cells)})
         # The cells under the ellipse do not depend on the text, so the Model Service starts at once, in parallel with Gemini.
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -365,7 +382,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     if too_few_scores:          # nothing to tell routes apart: the shortest route, measured, and no search
         result = route_search.shortest_only(graph, prep, X, weights, must_have, reference)
     else:
-        result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True)
+        result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True,
+                                     scenic=request.route_mode == "scenic")
     if scored and not streamed and result.intensity > 0:
         # Colours that were not sent while scoring (a client that does not report batches): every cell at once
         emit({"type": "cells", "values": colours([graph.cell_list[i] for i in prep.cells], result.mismatch), "done": len(scores)})

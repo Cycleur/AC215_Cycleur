@@ -115,6 +115,7 @@ FastAPI also publishes the schemas at `/docs` (OpenAPI).
 | `text` | Up to 2,000 characters. Optional for `/route` and `/route/stream`: without text only the shortest route is returned, and neither Gemini nor the Model Service is called. Not used by `/route/plan` |
 | `region_id` | A region of `GET /regions`, required: no region is the default. Selects the road graph, the precomputed scores and the baseline |
 | `score_source` | `precomputed` (default) or `live`, see [7.2](#72-precomputed-and-live-scores) |
+| `route_mode` | `standard` (default) or `scenic`, for a ride from one point to another (rides through points and loops are the same either way). `scenic` also offers routes that go out of their way to the stretches of road that fit best (`api/attractors.py`): on the 29 Greater Boston regression rides the preferred option was matched better in about a third of them, but it was a median 69 % longer than the shortest route (31 % with `standard`), and the search took about 11 times as long. The app's Search menu offers it as Routes › Scenic; the log line has `route_mode` |
 | `max_detour`, `max_extra_m` | How much longer than the shortest route the options may be: a share of it (0–1, default 0.5) and metres (up to 10,000, default 2,000); the smaller one wins. The app's settings offer +50/75/100 % and +2/5/10 km. A wider limit searches and scores more cells. Send the same values to `/route/plan`, `/route/prescore` and `/route/stream`, since they decide the cells |
 
 ### 3.3 Response of `/route` (and the `result` event)

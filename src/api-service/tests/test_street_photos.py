@@ -2,6 +2,7 @@
 import time
 
 import h3
+import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -53,16 +54,26 @@ def test_a_road_ridden_twice_is_not_a_second_spot():
 def image(id, dlat_m=0.0, dlon_m=0.0, years=0.0, pano=False, thumb=True):
     return {"id": id, "computed_geometry": {"coordinates": [-71.10 + dlon_m / KX, 42.35 + dlat_m / KY]}, "is_pano": pano,
             "captured_at": int((time.time() - years * 365.25 * 86400) * 1000), "thumb_256_url": f"https://x/{id}-256" if thumb else None,
-            "thumb_1024_url": f"https://x/{id}-1024"}
+            "thumb_1024_url": f"https://x/{id}-1024", "thumb_2048_url": f"https://x/{id}-2048", "compass_angle": 370.0}
 
 
-def test_the_photo_is_a_near_one_that_is_not_a_panorama():
-    photos = [image("pano", 1, pano=True), image("far", 80), image("blank", 2, thumb=False), image("ok", 12)]
+def test_the_photo_is_a_near_one_with_a_picture():
+    photos = [image("far", 80), image("blank", 2, thumb=False), image("ok", 12)]
     best = street_photos.pick(photos, 42.35, -71.10)
     assert best["id"] == "ok" and best["thumb"] == "https://x/ok-256" and best["large"] == "https://x/ok-1024"
     assert best["link"] == "https://www.mapillary.com/app/?pKey=ok" and 11 < best["distance_m"] < 13
-    assert street_photos.pick([image("far", 80), image("pano", 1, pano=True)], 42.35, -71.10) is None
+    assert best["is_pano"] is False and best["pano"] is None and best["compass"] == 10.0
+    assert street_photos.pick([image("far", 80)], 42.35, -71.10) is None
     assert street_photos.pick([], 42.35, -71.10) is None
+
+
+def test_a_panorama_about_as_near_is_preferred_and_brings_its_whole_picture():
+    best = street_photos.pick([image("flat", 12), image("pano", 25, pano=True)], 42.35, -71.10)
+    assert best["id"] == "pano" and best["is_pano"] is True and best["pano"] == "https://x/pano-2048"
+    assert street_photos.pick([image("flat", 3), image("pano", 30, pano=True)], 42.35, -71.10)["id"] == "flat"
+    assert street_photos.pick([image("flat", 12), image("pano", 45, pano=True)], 42.35, -71.10)["id"] == "flat"   # too far
+    small = dict(image("pano", 5, pano=True), thumb_2048_url=None)
+    assert street_photos.pick([small], 42.35, -71.10)["pano"] == "https://x/pano-1024"
 
 
 def test_a_newer_photo_beats_an_older_one_about_as_near():
@@ -132,3 +143,138 @@ def test_without_a_token_there_are_no_photos_and_the_service_says_so(monkeypatch
 def test_too_many_places_or_a_bad_place_is_refused():
     assert ask(*[(42.35, -71.10)] * 13).status_code == 422
     assert ask((95.0, -71.10)).status_code == 422
+
+
+SEQUENCE = [str(i) for i in range(100, 120)]          # one Mapillary sequence of 20 photos, in the order they were taken
+
+
+def detail(image_id):
+    k = int(image_id) - 100
+    return {"id": image_id, "computed_geometry": {"type": "Point", "coordinates": [-71.10 + 10 * k / KX, 42.35]},
+            "captured_at": 1700000000000 + 2000 * k, "compass_angle": 90.0, "is_pano": False,
+            "thumb_256_url": f"https://x/{image_id}-256", "thumb_1024_url": f"https://x/{image_id}-1024",
+            "creator": {"username": "rider", "id": "7"}}
+
+
+@pytest.fixture
+def graph(monkeypatch):
+    """Mapillary's Graph API as far as sequences go, with every request it gets recorded; never the network."""
+    monkeypatch.setenv("MAPILLARY_TOKEN", "test-token")
+    for cache in (street_photos._sequence_of, street_photos._sequences, street_photos._details):
+        cache.clear()
+    fake = {"asked": [], "broken": set(), "blank": set(), "pano": set(), "down": False, "garbled": False}
+
+    def get(url, params=None, headers=None, timeout=None):
+        path = url.removeprefix(street_photos.GRAPH + "/")
+        fake["asked"].append((path, dict(params or {})))
+        request = httpx.Request("GET", url)
+        if fake["down"]:
+            return httpx.Response(500, request=request)
+        if fake["garbled"]:
+            return httpx.Response(200, content=b"<html>", request=request)
+        if path == "image_ids":
+            assert params == {"sequence_id": "seq-1"}
+            return httpx.Response(200, json={"data": [{"id": i} for i in SEQUENCE]}, request=request)
+        if path not in SEQUENCE:
+            return httpx.Response(400, json={"error": {"message": "Object does not exist", "type": "GraphMethodException",
+                                                       "code": 100}}, request=request)
+        if params["fields"] == "sequence":
+            return httpx.Response(200, json={"id": path, "sequence": "seq-1"}, request=request)
+        if path in fake["broken"]:
+            return httpx.Response(502, request=request)
+        image = detail(path)
+        if path in fake["blank"]:
+            image["thumb_256_url"] = None
+        if path in fake["pano"]:
+            image.update(is_pano=True, thumb_2048_url=f"https://x/{path}-2048")
+        return httpx.Response(200, json=image, request=request)
+
+    monkeypatch.setattr(street_photos.httpx, "get", get)
+    return fake
+
+
+def walk(image_id, around=None):
+    return client.get(f"/street-photos/{image_id}/sequence", params={} if around is None else {"around": around})
+
+
+def test_the_sequence_is_the_photos_either_side_in_order(graph):
+    answer = walk("110", around=3)
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["sequence_id"] == "seq-1" and body["total"] == 20 and body["start"] == 7 and body["index"] == 3
+    assert [p["id"] for p in body["images"]] == ["107", "108", "109", "110", "111", "112", "113"]
+    assert [p["at"] for p in body["images"]] == list(range(7, 14))
+    assert body["images"][3] == {"id": "110", "at": 10, "lat": pytest.approx(42.35), "lon": pytest.approx(-71.10 + 100 / KX),
+                                 "compass": 90.0, "captured_at": 1700000020000, "is_pano": False,
+                                 "thumb": "https://x/110-256", "large": "https://x/110-1024", "pano": None, "creator": "rider",
+                                 "link": "https://www.mapillary.com/app/?pKey=110"}
+
+
+def test_a_panorama_in_the_sequence_brings_its_whole_picture(graph):
+    graph["pano"] = {"111"}
+    images = walk("110", around=1).json()["images"]
+    assert [(p["id"], p["is_pano"], p["pano"]) for p in images] == [("109", False, None), ("110", False, None),
+                                                                  ("111", True, "https://x/111-2048")]
+
+
+def test_the_window_is_cut_at_either_end_of_the_sequence(graph):
+    body = walk("102", around=5).json()
+    assert body["start"] == 0 and body["index"] == 2 and body["total"] == 20
+    assert [p["at"] for p in body["images"]] == list(range(0, 8))
+    body = walk("118", around=5).json()
+    assert body["start"] == 13 and body["index"] == 5
+    assert [p["id"] for p in body["images"]] == [str(i) for i in range(113, 120)]
+    assert len(walk("110").json()["images"]) == 20          # 12 either side by default: the whole sequence here
+
+
+def test_a_neighbour_mapillary_cannot_give_is_left_out_and_the_gaps_show(graph):
+    graph["broken"] = {"107", "111"}
+    graph["blank"] = {"112"}
+    body = walk("110", around=3).json()
+    assert [p["at"] for p in body["images"]] == [8, 9, 10, 13]
+    assert body["start"] == 8 and body["index"] == 2 and body["images"][body["index"]]["id"] == "110"
+
+
+def test_the_photo_asked_for_failing_is_unavailable_and_one_without_a_picture_is_not_found(graph):
+    graph["broken"] = {"110"}
+    answer = walk("110", around=3)
+    assert answer.status_code == 503 and answer.json()["detail"] == "Street photos could not be loaded."
+    graph["blank"] = {"105"}
+    assert walk("105", around=3).status_code == 404
+
+
+def test_an_unknown_photo_is_not_found(graph):
+    answer = walk("999", around=3)
+    assert answer.status_code == 404 and "no such" in answer.json()["detail"]
+
+
+def test_a_bad_id_or_window_is_refused_before_mapillary_is_asked(graph):
+    for bad in ("abc", "12a", "-1", "1" * 21, "1.5", "110%0A", "110%20"):
+        assert walk(bad).status_code == 422, bad
+    assert walk("110", around=0).status_code == 422
+    assert walk("110", around=31).status_code == 422
+    assert graph["asked"] == []
+
+
+def test_without_a_token_the_sequence_is_unavailable(graph, monkeypatch):
+    monkeypatch.delenv("MAPILLARY_TOKEN")
+    answer = walk("110")
+    assert answer.status_code == 503 and "not set up" in answer.json()["detail"]
+    assert graph["asked"] == []
+
+
+def test_when_mapillary_fails_or_garbles_the_sequence_is_unavailable(graph):
+    graph["down"] = True
+    assert walk("110").status_code == 503
+    graph["down"], graph["garbled"] = False, True
+    assert walk("110").status_code == 503
+
+
+def test_a_repeat_is_not_asked_again_and_a_moved_window_asks_only_for_the_new_photos(graph):
+    first = walk("110", around=3).json()
+    asked = len(graph["asked"])
+    assert asked == 2 + 7                                 # the photo's sequence, the sequence's photos, one per photo
+    assert walk("110", around=3).json() == first
+    assert len(graph["asked"]) == asked
+    walk("111", around=3)
+    assert graph["asked"][asked:] == [("111", {"fields": "sequence"}), ("114", {"fields": street_photos.DETAIL_FIELDS})]

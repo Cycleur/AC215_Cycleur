@@ -94,16 +94,21 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     --left: var(--side-w, 272px);
     --convo: 0px;
     --panel-w: clamp(340px, 28vw, 420px);
+    --panel-gap: 20px;      /* the panel floats this far from the sidebar: room for its glow (PANEL_GAP in page.jsx) */
 }
 .app[data-side="closed"] { --left: 60px; }
-.app[data-convo="open"] { --convo: calc(var(--panel-w) + 12px); }
+.app[data-convo="open"] { --convo: calc(var(--panel-w) + var(--panel-gap)); }
 
 /* The map spans the whole window under the sidebar; when the sidebar or the conversation opens, the map slides by
    half the change (HexMap) instead of being resized, which would make it jitter */
 .map-area { position: absolute; inset: 0; }
 .map-wrap, .map { position: absolute; inset: 0; }
-.app[data-resizing] .sidebar, .app[data-resizing] .side-resizer, .app[data-resizing] .convo, .app[data-resizing] .status,
-.app[data-resizing] .dock, .app[data-resizing] .convo-tab, .app[data-resizing] .home { transition: none; }
+/* While the sidebar's edge is dragged everything follows the pointer as it is (no transition); the one step into or out of
+   the icon rail (data-resizing="snap") glides, quickly and without overshoot */
+.app[data-resizing="true"] :is(.sidebar, .side-resizer, .convo, .status, .dock, .convo-tab, .home) { transition: none; }
+.app[data-resizing="snap"] :is(.sidebar, .side-resizer, .convo, .status, .dock, .convo-tab) {
+    transition-duration: 280ms; transition-timing-function: var(--press);
+}
 .app[data-resizing], .app[data-resizing] * { cursor: col-resize !important; user-select: none; }
 .map { isolation: isolate; background: var(--page); }
 .map-overlay { position: absolute; inset: 0; z-index: 2; pointer-events: none; transition: opacity 140ms ease; }
@@ -144,13 +149,10 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .app[data-tone="light"] .status.warn { color: #b4232a; }
 @keyframes status-in { from { opacity: 0; transform: translateX(calc(-50% + (var(--left) + var(--convo)) / 2)) translateY(8px) scale(0.96); filter: blur(2px); } }
 
-.spinner {
-    width: 16px; height: 16px; flex: none; border-radius: var(--r-pill);
-    border: 2px solid rgba(255, 255, 255, 0.4); border-top-color: #ffffff;
-    animation: spin 0.7s linear infinite;
-}
-.status .spinner { width: 14px; height: 14px; }
-.app[data-tone="light"] .status .spinner { border-color: rgba(0, 0, 0, 0.14); border-top-color: var(--ink-2); }
+/* Loading, everywhere: the bicycle wheel of "New ride" turning (icons.jsx Spinner), in the colour of the text beside it */
+.spinner { display: inline-block; flex: none; width: 16px; height: 16px; vertical-align: -3px; animation: spin 0.9s linear infinite; }
+.spinner svg { display: block; width: 100%; height: 100%; }
+.status .spinner { width: 15px; height: 15px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---- Map controls (top right of the map area) -------------------------------------------------------------------- */
@@ -191,16 +193,17 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .segmented.small button { padding: 4px 10px; font-size: 12px; }
 
 .legend {
-    width: 176px; padding: 8px 12px 7px; border-radius: var(--r-ctl);
-    display: grid; grid-template-columns: 1fr 1fr; gap: 5px; font-size: 11px; color: var(--ink-3);
+    width: max-content; min-width: 176px; padding: 8px 12px 7px; border-radius: var(--r-ctl);
+    display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 5px 16px; font-size: 11px; color: var(--ink-3);
     transition: opacity 260ms ease, transform var(--spring-dur) var(--spring), visibility 0s;
 }
 .legend i { grid-column: 1 / 3; height: 6px; border-radius: 3px; }
+.legend span { white-space: nowrap; }
 .legend span:last-child { text-align: right; }
 /* One line above the message box, out of the way of the routes */
 .legend.traffic-legend {
     position: absolute; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 88px); z-index: 6;
-    width: auto; max-width: calc(100% - 32px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+    width: auto; min-width: 0; max-width: calc(100% - 32px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
 }
 .traffic-legend b { font-weight: 600; color: var(--ink-2); }
 .legend.traffic-legend i { display: inline-block; width: 14px; height: 5px; margin-right: 6px; vertical-align: middle; }
@@ -240,8 +243,89 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .shot.below .shot-card { bottom: auto; top: 13px; }
 .shot.below::before { top: 5px; }
 .shot-card img { display: block; width: 120px; height: 80px; object-fit: cover; background: #d9dde2; }
+.shot-pano { position: relative; display: block; width: 120px; height: 80px; overflow: hidden; background: #d9dde2; }
+.shot-pano img { position: absolute; left: 50%; top: 50%; width: 480px; height: 240px; max-width: none; translate: -50% -50%; object-fit: fill; }
+.shot-pano b {
+    position: absolute; left: 4px; bottom: 4px; padding: 0 4px; border-radius: 4px; background: rgba(0, 0, 0, 0.5);
+    color: #fff; font-size: 9px; font-weight: 600; line-height: 14px;
+}
 .shot-cap { display: block; padding: 2px 5px 1px; font-size: 9px; line-height: 12px; color: #4a4f57; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .shot { animation: none; } }
+
+/* A street photo opened from the map: a small dark viewer under the map's menus, like Mapillary's (StreetViewer.jsx) */
+.street-viewer {
+    position: relative; width: 340px; max-width: calc(100vw - 32px); border-radius: var(--r-md); outline: none;
+    background: #101012; box-shadow: var(--hairline), var(--float-lg); overflow: hidden;
+    transform-origin: 100% 0; animation: sv-in 260ms var(--press) backwards;
+    transition: width var(--spring-dur) var(--spring);
+}
+.street-viewer.big { width: 560px; }
+.street-viewer:focus-visible { box-shadow: 0 0 0 2px var(--blue), var(--float-lg); }
+@keyframes sv-in { from { opacity: 0; transform: translateY(-6px) scale(0.97); } }
+.sv-frame { position: relative; aspect-ratio: 4 / 3; background: #1b1b1e; }
+.sv-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; user-select: none; }
+.sv-photo { opacity: 0; transition: opacity 160ms ease; }
+.sv-photo.in { opacity: 1; }
+.sv-wait { position: absolute; left: 50%; top: 50%; translate: -50% -50%; color: rgba(255, 255, 255, 0.85); }
+.sv-wait .spinner { width: 22px; height: 22px; }
+.sv-badge {
+    position: absolute; left: 10px; bottom: 34px; padding: 1px 6px; border-radius: 5px;
+    background: rgba(0, 0, 0, 0.5); color: #fff; font-size: 11px; font-weight: 600;
+}
+/* the controls float over the photo, on a soft shade so they read on a bright sky */
+/* A panorama to turn around in (PanoView): drags go through the bars at the top and foot to it, but not their buttons */
+.sv-pano { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.sv-pano:active { cursor: grabbing; }
+.sv-frame.pano .sv-top, .sv-frame.pano .sv-foot, .sv-frame.pano .sv-badge { pointer-events: none; }
+.sv-frame.pano .sv-top > *, .sv-frame.pano .sv-foot a { pointer-events: auto; }
+.sv-top, .sv-foot { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 8px; color: #fff; }
+.sv-top { top: 0; justify-content: space-between; padding: 8px; background: linear-gradient(rgba(0, 0, 0, 0.42), transparent); }
+.sv-foot {
+    bottom: 0; padding: 14px 10px 7px; font-size: 12px; font-weight: 550; letter-spacing: var(--track);
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.55)); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.sv-foot span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-foot span:nth-child(2) { flex: none; font-variant-numeric: tabular-nums; }
+.sv-foot a { flex: none; display: grid; color: rgba(255, 255, 255, 0.8); }
+.sv-icon, .sv-nav button {
+    display: grid; place-items: center; border: 0; color: #fff; cursor: pointer;
+    transition: background 140ms ease, transform 160ms var(--press), opacity 140ms ease;
+}
+.sv-icon { width: 30px; height: 30px; border-radius: 8px; background: rgba(0, 0, 0, 0.38); }
+.sv-nav { position: relative; display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; background: rgba(0, 0, 0, 0.42); }
+.sv-nav button { width: 30px; height: 28px; border-radius: 7px; background: transparent; }
+.sv-nav button:disabled { opacity: 0.35; cursor: default; }
+.sv-nav button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.18); }
+.sv-icon:active, .sv-nav button:active:not(:disabled) { transform: scale(0.92); }
+.sv-nav-wait { position: absolute; right: -22px; top: 50%; translate: 0 -50%; width: 14px; height: 14px; color: rgba(255, 255, 255, 0.85); }
+.sv-note { margin: 0; padding: 8px 12px 9px; font-size: 12.5px; line-height: var(--lead-tight); color: #c9c9ce; background: #101012; }
+@media (hover: hover) and (pointer: fine) {
+    .sv-icon:hover { background: rgba(0, 0, 0, 0.6); }
+    .sv-nav button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+    .sv-foot a:hover { color: #fff; }
+}
+@media (max-width: 600px) { .street-viewer, .street-viewer.big { width: calc(100vw - 32px); } }
+@media (prefers-reduced-motion: reduce) { .street-viewer { animation: none; transition: none; } }
+/* Where the photo on screen was taken, on the map: a dot with a cone for the way the camera faced */
+.sv-mark-icon { background: none; border: 0; }
+.sv-mark { position: relative; width: 56px; height: 56px; }
+.sv-mark i:first-child { position: absolute; inset: 0; transform: rotate(var(--heading, 0deg)); transition: transform 260ms var(--press); }
+.sv-mark i:first-child::before {
+    content: ''; position: absolute; left: 50%; top: 0; width: 44px; height: 30px; margin-left: -22px;
+    clip-path: polygon(50% 100%, 0 0, 100% 0); background: linear-gradient(to top, rgba(47, 191, 113, 0.95), rgba(47, 191, 113, 0.1));
+}
+.sv-mark i:first-child[hidden] { display: none; }
+.sv-mark i:last-child {
+    position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; box-sizing: border-box;
+    background: #2fbf71; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* The selected route in the heatmap's colours (HexMap): a new route grows in as its casing and the colours follow; later
+   redraws (another route picked) just fade them in */
+.route-heat { animation: route-heat-in 160ms ease-out backwards; }
+.route-heat.fresh { animation: route-heat-in 420ms ease-out 900ms backwards; }
+@keyframes route-heat-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .route-heat, .route-heat.fresh { animation: none; } }
 
 /* ---- Message box ------------------------------------------------------------------------------------------------- */
 .dock {
@@ -275,27 +359,50 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 .send:active:not(:disabled) { transform: scale(0.88); }
 .send:disabled { color: var(--ink-5); cursor: default; }
-.send .spinner { width: 15px; height: 15px; border-color: rgba(0, 0, 0, 0.14); border-top-color: var(--ink); }
+.send .spinner { width: 18px; height: 18px; color: var(--ink-2); }
+/* A photo with the words: the "+" on the left (Composer), the photo above the text with a button to take it off, and a
+   blue edge while a file is dragged over the box */
+.composer.with-attach { padding-left: 10px; }
+.attach {
+    flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-ctl); display: grid; place-items: center;
+    background: transparent; color: var(--ink-3);
+    transition: transform 160ms var(--press), color 200ms ease, background 200ms ease;
+}
+.attach:active:not(:disabled) { transform: scale(0.88); }
+.attach:disabled { color: var(--ink-5); cursor: default; }
+.composer-field { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.attachment { position: relative; align-self: flex-start; margin: 4px 0 2px; animation: attach-in 220ms var(--spring) both; }
+.attachment img, .attachment-busy { display: block; width: 56px; height: 56px; border-radius: var(--r-md); object-fit: cover; box-shadow: var(--hairline); }
+.attachment-busy { display: grid; place-items: center; background: var(--fill); }
+.attachment-busy .spinner { width: 18px; height: 18px; color: var(--ink-3); }
+.attachment-remove {
+    position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%;
+    display: grid; place-items: center; background: var(--ink); color: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    cursor: pointer; transition: transform 160ms var(--press);
+}
+.attachment-remove:active { transform: scale(0.88); }
+@keyframes attach-in { from { opacity: 0; transform: scale(0.9); } }
+.composer-shell.dropping .composer { box-shadow: var(--bevel), 0 0 0 2px #5b7cff, var(--float-lg); }
 
 /* Light passing round the box while the app works: only the lit stretch of the edge shines (a crisp rim on top of
    the box) with a soft halo behind it; the rest of the edge stays plain. */
 .glow {
     position: absolute; pointer-events: none; opacity: 0;
+    /* one long arc of the colours (a short gap) turning round the box, as strong as the panel's light beside it */
     background: conic-gradient(from var(--spin),
-        transparent 0deg, transparent 120deg, #7f8cff 165deg, #b78cff 195deg, transparent 235deg,
-        transparent 270deg, #ff73b5 305deg, #ffad6b 335deg, transparent 360deg);
+        transparent 0deg, transparent 45deg, #5b7cff 105deg, #a98bff 160deg, #f27fc0 225deg, #ff8a3d 295deg, transparent 350deg);
 }
-.glow-halo { inset: -4px; z-index: 0; border-radius: calc(var(--r-lg) + 4px); filter: blur(14px); }
+.glow-halo { inset: -5px; z-index: 0; border-radius: calc(var(--r-lg) + 5px); filter: blur(15px); }
 .glow-rim {
     inset: -1px; z-index: 2; padding: 1.5px; border-radius: calc(var(--r-lg) + 1px);
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 .composer-shell.thinking .composer { animation: box-pop var(--spring-bounce-dur) var(--spring-bounce); }
-.composer-shell.thinking .glow-rim { animation: rim-in var(--spring-dur) var(--spring) forwards, glow-spin 5s linear infinite; }
-.composer-shell.thinking .glow-halo { animation: halo-in var(--spring-soft-dur) var(--spring) forwards, glow-spin 5s linear infinite; }
-.composer-shell.settle .glow-rim { animation: rim-out 0.8s var(--press) forwards, glow-spin 5s linear infinite; }
-.composer-shell.settle .glow-halo { animation: halo-out 0.85s var(--press) forwards, glow-spin 5s linear infinite; }
+.composer-shell.thinking .glow-rim { animation: rim-in var(--spring-dur) var(--spring) forwards, glow-spin 3.4s linear infinite; }
+.composer-shell.thinking .glow-halo { animation: halo-in var(--spring-soft-dur) var(--spring) forwards, glow-spin 3.4s linear infinite; }
+.composer-shell.settle .glow-rim { animation: rim-out 0.8s var(--press) forwards, glow-spin 3.4s linear infinite; }
+.composer-shell.settle .glow-halo { animation: halo-out 0.85s var(--press) forwards, glow-spin 3.4s linear infinite; }
 @keyframes glow-spin { to { --spin: 360deg; } }
 /* Asking for the GPU password: the same soft light as while the app works (Composer adds "thinking") */
 .composer-secret {
@@ -347,10 +454,6 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .sm-sub > .icon { color: var(--ink-4); }
 .sm-side { position: absolute; left: calc(100% + 8px); z-index: 1; width: 236px; box-sizing: border-box; }
 .sm-side.left { left: auto; right: calc(100% + 8px); }
-.sm-title { margin: 4px 10px 8px; font-size: 14px; font-weight: 600; letter-spacing: var(--track-head); }
-.sm-side dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin: 0 10px 8px; font-size: 13px; }
-.sm-side dt { color: var(--ink-4); }
-.sm-side dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
 .sm-note { margin: 4px 10px 8px; font-size: 12.5px; line-height: var(--lead-tight); color: var(--ink-4); }
 .sm-side .sm-item small { margin-left: auto; font-size: 12px; color: var(--ink-4); font-variant-numeric: tabular-nums; }
 .sm-side em {
@@ -380,9 +483,9 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 @keyframes drop-flash { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes box-pop { from { transform: scale(0.985); } }
 @keyframes rim-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes halo-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 0.95; transform: scale(1); } }
+@keyframes halo-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
 @keyframes rim-out { 0% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes halo-out { 0% { opacity: 0.95; transform: scale(1); } 30% { opacity: 1; transform: scale(1.03); } 100% { opacity: 0; transform: scale(1.02); } }
+@keyframes halo-out { 0% { opacity: 1; transform: scale(1); } 30% { opacity: 1; transform: scale(1.03); } 100% { opacity: 0; transform: scale(1.02); } }
 
 /* ---- "Adjust start / end" above a point, and the map while a point is being moved ---------------------------------- */
 .point-menu { position: absolute; left: 0; top: 0; width: 0; height: 0; }
@@ -450,7 +553,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 
 /* ---- Conversation: a floating panel next to the sidebar, plain text on frosted white ---------------------------- */
 .convo {
-    position: absolute; top: 12px; bottom: 12px; left: calc(var(--left) + 12px); z-index: 8; width: var(--panel-w);
+    position: absolute; top: 12px; bottom: 12px; left: calc(var(--left) + var(--panel-gap)); z-index: 8; width: var(--panel-w);
     overflow: hidden; isolation: isolate; border-radius: var(--r-lg);
     background: var(--frost);
     -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%);
@@ -470,7 +573,201 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 .convo-close:active { transform: scale(0.92); }
 .app[data-tone="dark"] .convo { background: var(--frost-strong); }      /* stays white over the dark imagery */
-.convo-tab { position: absolute; top: 12px; left: calc(var(--left) + 12px); z-index: 6; transition: left var(--spring-soft-dur) var(--spring-soft); }
+/* The conversation lights up inside its edges while the app works, like a phone's screen with Siri: soft colours of the home
+   cover (blue, lavender, orange, pale yellow) run all the way round as one closed band and turn. The band's width rolls
+   like a wave: a thin line everywhere (.cg-band), and a wider glow of the same colours (.cg-wave) that shows only in
+   swells, which travel round at their own pace (two sets, one each way, so the swells change shape as they pass). Every
+   layer shows the colour of the band at that point, so they never mix into a muddy colour. When it starts, a pale wash
+   rises from the bottom over the panel and the light gathers into the edges. 'settle' swells once and fades; a locked or
+   chosen route sends the wash and the band once more (.convo-flash).
+   The soft bands are masks of a blurred rounded outline (SVG, rx = --r-lg = 16px), so every edge and corner is the same
+   width; everything turns as whole layers (rotate), which the compositor does without repainting. The colours turn once
+   in 7s: a swell layer turning at another pace carries its colours the other way (b), so they still turn in 7s. */
+.convo-glow, .convo-flash {
+    position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit; overflow: hidden;
+    container-type: size; opacity: 0;
+}
+.convo-glow > i, .convo-flash > i { position: absolute; inset: 0; border-radius: inherit; }
+/* the steady light (line, band, swells) is one layer, so lighting up can reveal it as a whole; it reaches --lit past the
+   panel (room for the glow outside) and its layers sit back on the panel */
+.convo-glow, .convo-flash { --lit: 40px; }
+.convo-glow > .cg-lit, .convo-flash > .cg-lit { inset: calc(-1 * var(--lit)); border-radius: 0; }
+.cg-lit > i { position: absolute; inset: var(--lit); border-radius: var(--r-lg); }
+.cg-band, .cg-wave, .cg-sweep { -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+.cg-band { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Cfilter id='b' x='-20%25' y='-20%25' width='140%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' rx='16' fill='none' stroke='%23000' stroke-width='10' filter='url(%23b)'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Cfilter id='b' x='-20%25' y='-20%25' width='140%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' rx='16' fill='none' stroke='%23000' stroke-width='10' filter='url(%23b)'/%3E%3C/svg%3E"); opacity: 0.8; }
+.cg-wave { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Cfilter id='b' x='-20%25' y='-20%25' width='140%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='8'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' rx='16' fill='none' stroke='%23000' stroke-width='28' filter='url(%23b)'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Cfilter id='b' x='-20%25' y='-20%25' width='140%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='8'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' rx='16' fill='none' stroke='%23000' stroke-width='28' filter='url(%23b)'/%3E%3C/svg%3E"); opacity: 0.85; }
+/* the colours: big squares turning round the middle, so each point of the edge changes colour as they turn */
+.cg-band b, .cg-wave u, .cg-wave b {
+    position: absolute; left: 50%; top: 50%; width: 160cqmax; height: 160cqmax; margin: -80cqmax 0 0 -80cqmax;
+}
+.cg-wave b { inset: 0; margin: 0; width: auto; height: auto; }
+.cg-band b, .cg-wave b {
+    background: conic-gradient(#6f95ff, #a993ff, #f39ad0, #ffa66e, #ffd36e, #ffa66e, #f39ad0, #a993ff, #6f95ff);
+    background: conic-gradient(in oklab, #6f95ff, #a993ff 14%, #f39ad0 27%, #ffa66e 40%, #ffd36e 52%, #ffa66e 63%, #f39ad0 75%,
+        #a993ff 87%, #6f95ff);
+}
+/* where the swells are: three round one way, two the other */
+.cg-wave u.w1 {
+    -webkit-mask-image: conic-gradient(#000, transparent 55deg, transparent 70deg, #000 120deg, transparent 175deg, transparent 190deg,
+        #000 240deg, transparent 295deg, transparent 310deg, #000);
+    mask-image: conic-gradient(#000, transparent 55deg, transparent 70deg, #000 120deg, transparent 175deg, transparent 190deg,
+        #000 240deg, transparent 295deg, transparent 310deg, #000);
+}
+.cg-wave u.w2 {
+    opacity: 0.7;
+    -webkit-mask-image: conic-gradient(from 40deg, #000, transparent 80deg, transparent 100deg, #000 180deg, transparent 260deg,
+        transparent 280deg, #000);
+    mask-image: conic-gradient(from 40deg, #000, transparent 80deg, transparent 100deg, #000 180deg, transparent 260deg,
+        transparent 280deg, #000);
+}
+.convo-glow > .cg-wash, .convo-flash > .cg-wash {
+    inset: 0 0 auto; height: 170%; border-radius: 0; opacity: 0; transform: translateY(70%);
+    background: linear-gradient(to top, transparent, rgba(111, 149, 255, 0.16) 18%, rgba(169, 147, 255, 0.13) 32%,
+        rgba(255, 166, 110, 0.1) 46%, rgba(255, 211, 110, 0.08) 60%, transparent 76%);
+}
+.cg-rim {
+    padding: 1.5px; opacity: 0.6;
+    background: conic-gradient(from var(--spin), #6f95ff, #a993ff 14%, #f39ad0 27%, #ffa66e 40%, #ffd36e 52%, #ffa66e 63%, #f39ad0 75%,
+        #a993ff 87%, #6f95ff);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* while it shows: the colours turn once in 7s; the swells go round in 5s one way and 9s the other, each carrying its
+   colours back by the difference (17.5s back, 3.94s on), so every layer's colours stay where the band's are */
+.convo-glow:not([data-glow="off"]) .cg-band b, .convo-flash .cg-band b { animation: cg-turn 7s linear infinite; }
+.convo-glow:not([data-glow="off"]) .cg-rim, .convo-flash .cg-rim { animation: glow-spin 7s linear infinite; }
+.convo-glow:not([data-glow="off"]) .w1, .convo-flash .w1 { animation: cg-turn 5s linear infinite; }
+.convo-glow:not([data-glow="off"]) .w1 b, .convo-flash .w1 b { animation: cg-turn 17.5s linear infinite reverse; }
+.convo-glow:not([data-glow="off"]) .w2, .convo-flash .w2 { animation: cg-turn 9s linear infinite reverse; }
+.convo-glow:not([data-glow="off"]) .w2 b, .convo-flash .w2 b { animation: cg-turn 3.9375s linear infinite; }
+/* Lighting up (a question asked, a route chosen), like Siri: a soft band of the colours runs up from the bottom edge,
+   along both sides to the top, and the light fills in behind it (the reveal follows just under the band's head: both go
+   190cqh with the same timing). The band is masked like the swells, so it runs along the edges; it fades in as it starts.
+   With its head, a soft white light rises through the conversation, over the text (.cg-shine). */
+.cg-sweep { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Cfilter id='b' x='-20%25' y='-20%25' width='140%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='8'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' rx='16' fill='none' stroke='%23000' stroke-width='28' filter='url(%23b)'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Cfilter id='b' x='-20%25' y='-20%25' width='140%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='8'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' rx='16' fill='none' stroke='%23000' stroke-width='28' filter='url(%23b)'/%3E%3C/svg%3E"); }
+.cg-sweep b {
+    position: absolute; left: 0; right: 0; top: 0; height: 60cqh; opacity: 0;
+    background: linear-gradient(to top, transparent, #6f95ff 15%, #a993ff 32%, #f39ad0 48%, #ffa66e 64%, #ffd36e 78%, #ffe9b8 86%, transparent);
+}
+.convo-glow[data-glow="on"] .cg-sweep b, .convo-flash .cg-sweep b { animation: cg-sweep 1.2s cubic-bezier(0.45, 0.1, 0.25, 1) both; }
+@keyframes cg-sweep { from { opacity: 0; transform: translateY(100cqh); } 28% { opacity: 0.6; } 75% { opacity: 0.6; } to { opacity: 0; transform: translateY(-90cqh); } }
+.convo-glow > .cg-shine, .convo-flash > .cg-shine { overflow: hidden; }
+.cg-shine b {
+    position: absolute; left: 0; right: 0; top: 0; height: 64cqh; opacity: 0;
+    background: linear-gradient(to top, transparent, rgba(255, 244, 224, 0.04) 14%, rgba(255, 248, 236, 0.12) 28%,
+        rgba(255, 255, 255, 0.26) 50%, rgba(238, 234, 255, 0.12) 72%, rgba(232, 228, 255, 0.04) 86%, transparent);
+}
+.convo-glow[data-glow="on"] .cg-shine b, .convo-flash .cg-shine b { animation: cg-shine 1.2s cubic-bezier(0.45, 0.1, 0.25, 1) both; }
+@keyframes cg-shine { from { opacity: 0; transform: translateY(100cqh); } 22% { opacity: 1; } 72% { opacity: 1; } to { opacity: 0; transform: translateY(-96cqh); } }
+/* the reveal: a soft-edged mask on the steady light whose edge rises with --rise (the variable is what is animated:
+   an animated clip-path on the masked layers left a bright seam across the panel in Chrome) */
+@property --rise { syntax: '<percentage>'; inherits: true; initial-value: -78%; }
+@keyframes cg-rise { from { --rise: 112%; } to { --rise: -78%; } }
+.convo-glow[data-glow="on"] > .cg-lit, .convo-flash > .cg-lit {
+    -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--rise) - 20px), #000 calc(var(--rise) + 70px));
+    mask-image: linear-gradient(to bottom, transparent calc(var(--rise) - 20px), #000 calc(var(--rise) + 70px));
+}
+/* starting: the wash rises from the bottom and the light gathers into the edges, the swells fuller at first */
+.convo-glow[data-glow="on"] { animation: cg-in 0.25s ease-out forwards, cg-rise 1.2s cubic-bezier(0.45, 0.1, 0.25, 1) both; }
+.convo-glow[data-glow="on"] .cg-wash, .convo-flash .cg-wash { animation: cg-wash 1s cubic-bezier(0.3, 0.7, 0.2, 1) forwards; }
+.convo-glow[data-glow="on"] .cg-wave { animation: cg-gather 1.2s ease-out both, cg-breathe 2.6s ease-in-out 1.2s infinite alternate; }
+/* done: the band swells once and fades */
+.convo-glow[data-glow="settle"] { animation: cg-out 0.9s var(--press) forwards; }
+.convo-glow[data-glow="settle"] .cg-wave { animation: cg-swell 0.9s ease-out forwards; }
+/* a route locked or chosen: the wash and the band once, then gone */
+.convo-flash { animation: cg-flash 1.6s ease-out forwards, cg-rise 1.2s cubic-bezier(0.45, 0.1, 0.25, 1) both; }
+.convo-flash .cg-wave { animation: cg-gather 1.2s ease-out both; }
+@keyframes cg-turn { to { rotate: 360deg; } }
+@keyframes cg-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cg-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes cg-wash { 0% { opacity: 0; transform: translateY(70%); } 22% { opacity: 1; } 100% { opacity: 0; transform: translateY(-80%); } }
+@keyframes cg-gather { 0% { opacity: 0; } 35% { opacity: 1; } 100% { opacity: 0.6; } }
+@keyframes cg-breathe { from { opacity: 0.55; } to { opacity: 1; } }
+@keyframes cg-swell { 0% { opacity: 0.7; } 30% { opacity: 1; } 100% { opacity: 1; } }
+@keyframes cg-flash { 0% { opacity: 0; } 12% { opacity: 1; } 55% { opacity: 1; } 100% { opacity: 0; } }
+/* Trying the light outside the panel instead, as round the message box: the same colours, the same thin line and swells
+   turning round, but just beyond the edge (?glow=inside in the address brings back the light inside its edges). The
+   panel lets its glow spill out; each layer is the panel's outline widened by its width, masked to a soft band that
+   starts at the edge and fades outward (four straight pieces and four quarter rings, so the corners match the sides),
+   and nothing of it falls inside the panel. The thin line on the edge stays; the wash inside is left out. */
+:root:not([data-glow-place="inside"]) .convo { overflow: visible; }
+:root:not([data-glow-place="inside"]) :is(.convo-glow, .convo-flash) { overflow: visible; }
+:root:not([data-glow-place="inside"]) :is(.convo-glow, .convo-flash) > .cg-wash { display: none; }
+:root:not([data-glow-place="inside"]) :is(.convo-glow, .convo-flash) .cg-band {
+    inset: calc(var(--lit) - 8px); border-radius: 24px;
+    -webkit-mask-image:
+        radial-gradient(circle at 100% 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 17.2px, rgba(0,0,0,0.5) 18.8px, rgba(0,0,0,0.25) 20.4px, rgba(0,0,0,0.09) 22.0px, transparent 24px),
+        radial-gradient(circle at 0 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 17.2px, rgba(0,0,0,0.5) 18.8px, rgba(0,0,0,0.25) 20.4px, rgba(0,0,0,0.09) 22.0px, transparent 24px),
+        radial-gradient(circle at 100% 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 17.2px, rgba(0,0,0,0.5) 18.8px, rgba(0,0,0,0.25) 20.4px, rgba(0,0,0,0.09) 22.0px, transparent 24px),
+        radial-gradient(circle at 0 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 17.2px, rgba(0,0,0,0.5) 18.8px, rgba(0,0,0,0.25) 20.4px, rgba(0,0,0,0.09) 22.0px, transparent 24px),
+        linear-gradient(to top, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to left, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to right, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%);
+    mask-image:
+        radial-gradient(circle at 100% 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 17.2px, rgba(0,0,0,0.5) 18.8px, rgba(0,0,0,0.25) 20.4px, rgba(0,0,0,0.09) 22.0px, transparent 24px),
+        radial-gradient(circle at 0 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 17.2px, rgba(0,0,0,0.5) 18.8px, rgba(0,0,0,0.25) 20.4px, rgba(0,0,0,0.09) 22.0px, transparent 24px),
+        radial-gradient(circle at 100% 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 17.2px, rgba(0,0,0,0.5) 18.8px, rgba(0,0,0,0.25) 20.4px, rgba(0,0,0,0.09) 22.0px, transparent 24px),
+        radial-gradient(circle at 0 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 17.2px, rgba(0,0,0,0.5) 18.8px, rgba(0,0,0,0.25) 20.4px, rgba(0,0,0,0.09) 22.0px, transparent 24px),
+        linear-gradient(to top, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to left, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to right, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%);
+    -webkit-mask-size: 24px 24px, 24px 24px, 24px 24px, 24px 24px, calc(100% - 48px) 8px, calc(100% - 48px) 8px, 8px calc(100% - 48px), 8px calc(100% - 48px); mask-size: 24px 24px, 24px 24px, 24px 24px, 24px 24px, calc(100% - 48px) 8px, calc(100% - 48px) 8px, 8px calc(100% - 48px), 8px calc(100% - 48px);
+    -webkit-mask-position: 0 0, 100% 0, 0 100%, 100% 100%, 24px 0, 24px 100%, 0 24px, 100% 24px; mask-position: 0 0, 100% 0, 0 100%, 100% 100%, 24px 0, 24px 100%, 0 24px, 100% 24px;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+    opacity: 0.95;
+}
+:root:not([data-glow-place="inside"]) :is(.convo-glow, .convo-flash) .cg-wave {
+    inset: calc(var(--lit) - 22px); border-radius: 38px;
+    -webkit-mask-image:
+        radial-gradient(circle at 100% 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.3px, rgba(0,0,0,0.5) 23.7px, rgba(0,0,0,0.25) 28.1px, rgba(0,0,0,0.09) 32.5px, transparent 38px),
+        radial-gradient(circle at 0 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.3px, rgba(0,0,0,0.5) 23.7px, rgba(0,0,0,0.25) 28.1px, rgba(0,0,0,0.09) 32.5px, transparent 38px),
+        radial-gradient(circle at 100% 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.3px, rgba(0,0,0,0.5) 23.7px, rgba(0,0,0,0.25) 28.1px, rgba(0,0,0,0.09) 32.5px, transparent 38px),
+        radial-gradient(circle at 0 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.3px, rgba(0,0,0,0.5) 23.7px, rgba(0,0,0,0.25) 28.1px, rgba(0,0,0,0.09) 32.5px, transparent 38px),
+        linear-gradient(to top, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to left, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to right, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%);
+    mask-image:
+        radial-gradient(circle at 100% 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.3px, rgba(0,0,0,0.5) 23.7px, rgba(0,0,0,0.25) 28.1px, rgba(0,0,0,0.09) 32.5px, transparent 38px),
+        radial-gradient(circle at 0 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.3px, rgba(0,0,0,0.5) 23.7px, rgba(0,0,0,0.25) 28.1px, rgba(0,0,0,0.09) 32.5px, transparent 38px),
+        radial-gradient(circle at 100% 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.3px, rgba(0,0,0,0.5) 23.7px, rgba(0,0,0,0.25) 28.1px, rgba(0,0,0,0.09) 32.5px, transparent 38px),
+        radial-gradient(circle at 0 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.3px, rgba(0,0,0,0.5) 23.7px, rgba(0,0,0,0.25) 28.1px, rgba(0,0,0,0.09) 32.5px, transparent 38px),
+        linear-gradient(to top, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to left, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to right, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%);
+    -webkit-mask-size: 38px 38px, 38px 38px, 38px 38px, 38px 38px, calc(100% - 76px) 22px, calc(100% - 76px) 22px, 22px calc(100% - 76px), 22px calc(100% - 76px); mask-size: 38px 38px, 38px 38px, 38px 38px, 38px 38px, calc(100% - 76px) 22px, calc(100% - 76px) 22px, 22px calc(100% - 76px), 22px calc(100% - 76px);
+    -webkit-mask-position: 0 0, 100% 0, 0 100%, 100% 100%, 38px 0, 38px 100%, 0 38px, 100% 38px; mask-position: 0 0, 100% 0, 0 100%, 100% 100%, 38px 0, 38px 100%, 0 38px, 100% 38px;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+}
+:root:not([data-glow-place="inside"]) :is(.convo-glow, .convo-flash) > .cg-sweep {
+    inset: -20px; border-radius: 36px;
+    -webkit-mask-image:
+        radial-gradient(circle at 100% 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.0px, rgba(0,0,0,0.5) 23.0px, rgba(0,0,0,0.25) 27.0px, rgba(0,0,0,0.09) 31.0px, transparent 36px),
+        radial-gradient(circle at 0 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.0px, rgba(0,0,0,0.5) 23.0px, rgba(0,0,0,0.25) 27.0px, rgba(0,0,0,0.09) 31.0px, transparent 36px),
+        radial-gradient(circle at 100% 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.0px, rgba(0,0,0,0.5) 23.0px, rgba(0,0,0,0.25) 27.0px, rgba(0,0,0,0.09) 31.0px, transparent 36px),
+        radial-gradient(circle at 0 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.0px, rgba(0,0,0,0.5) 23.0px, rgba(0,0,0,0.25) 27.0px, rgba(0,0,0,0.09) 31.0px, transparent 36px),
+        linear-gradient(to top, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to left, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to right, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%);
+    mask-image:
+        radial-gradient(circle at 100% 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.0px, rgba(0,0,0,0.5) 23.0px, rgba(0,0,0,0.25) 27.0px, rgba(0,0,0,0.09) 31.0px, transparent 36px),
+        radial-gradient(circle at 0 100%, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.0px, rgba(0,0,0,0.5) 23.0px, rgba(0,0,0,0.25) 27.0px, rgba(0,0,0,0.09) 31.0px, transparent 36px),
+        radial-gradient(circle at 100% 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.0px, rgba(0,0,0,0.5) 23.0px, rgba(0,0,0,0.25) 27.0px, rgba(0,0,0,0.09) 31.0px, transparent 36px),
+        radial-gradient(circle at 0 0, transparent 16px, #000 16px, rgba(0,0,0,0.8) 19.0px, rgba(0,0,0,0.5) 23.0px, rgba(0,0,0,0.25) 27.0px, rgba(0,0,0,0.09) 31.0px, transparent 36px),
+        linear-gradient(to top, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to bottom, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to left, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%),
+        linear-gradient(to right, #000 0%, rgba(0,0,0,0.8) 15%, rgba(0,0,0,0.5) 35%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0.09) 75%, transparent 100%);
+    -webkit-mask-size: 36px 36px, 36px 36px, 36px 36px, 36px 36px, calc(100% - 72px) 20px, calc(100% - 72px) 20px, 20px calc(100% - 72px), 20px calc(100% - 72px); mask-size: 36px 36px, 36px 36px, 36px 36px, 36px 36px, calc(100% - 72px) 20px, calc(100% - 72px) 20px, 20px calc(100% - 72px), 20px calc(100% - 72px);
+    -webkit-mask-position: 0 0, 100% 0, 0 100%, 100% 100%, 36px 0, 36px 100%, 0 36px, 100% 36px; mask-position: 0 0, 100% 0, 0 100%, 100% 100%, 36px 0, 36px 100%, 0 36px, 100% 36px;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+}
+:root:not([data-glow-place="inside"]) :is(.convo-glow, .convo-flash) .cg-rim { opacity: 0.85; }
+.convo-tab { position: absolute; top: 12px; left: calc(var(--left) + var(--panel-gap)); z-index: 6; transition: left var(--spring-soft-dur) var(--spring-soft); }
 .convo-scroll {
     position: absolute; inset: 0; z-index: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
     padding: 46px 30px 28px;
@@ -487,6 +784,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     font-size: 14px; line-height: var(--lead); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .msg-user .msg-actions { margin: 3px -7px 0 0; }
+/* A photo the rider sent with (or instead of) words, above them */
+.ask-photo { display: block; max-width: min(200px, 88%); max-height: 200px; margin-bottom: 4px; border-radius: var(--r-lg); object-fit: cover; box-shadow: var(--hairline); }
 .turn-break { width: 100%; height: 1px; margin: 6px 0; border: 0; background: var(--line); }
 
 /* Actions under a message (copy, quote, retry): quiet icons that show on hover, and always on the latest reply */
@@ -515,6 +814,10 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     font-size: 13px; font-weight: 550; color: var(--ink-3);
 }
 .think-head .icon { transition: transform var(--spring-dur) var(--spring); }
+.think-head .spinner { width: 15px; height: 15px; margin-right: 3px; color: var(--ink-3); }
+.answer.working { display: flex; align-items: center; gap: 7px; }
+.answer.working .spinner { color: var(--ink-3); }
+.mb-empty .spinner { margin-right: 7px; color: var(--ink-4); }
 .think-head[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .think-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--spring-soft-dur) var(--spring-soft), opacity 250ms ease; }
 .think-body[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
@@ -697,6 +1000,57 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 /* while the ideas are open (someone is typing) the box stays still */
 .home-search[data-list] .catch { display: none; }
 
+/* Top right of the home screen, as on Google's: About, Contact and the rider's picture (or Sign in) */
+.home-top {
+    position: absolute; top: max(14px, env(safe-area-inset-top, 0px)); right: 20px; z-index: 3;
+    display: flex; align-items: center; gap: 6px;
+}
+.home-top a, .home-signin {
+    display: inline-flex; align-items: center; height: 34px; padding: 0 10px; border: 0; border-radius: var(--r-ctl);
+    background: transparent; color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 550; text-decoration: none;
+    transition: background 150ms ease, color 150ms ease, transform 160ms var(--press);
+}
+.home-signin { margin-left: 4px; padding: 0 16px; background: var(--solid); color: var(--on-solid); }
+.home-avatar {
+    margin-left: 6px; padding: 3px; border: 0; border-radius: 50%; background: transparent; display: grid;
+    transition: background 150ms ease, transform 160ms var(--press);
+}
+.home-avatar[aria-expanded="true"] { background: var(--fill-2); }
+.home-top a:active, .home-signin:active, .home-avatar:active { transform: scale(0.96); }
+@media (hover: hover) and (pointer: fine) {
+    .home-top a:hover { background: var(--fill); color: var(--ink); }
+    .home-avatar:hover { background: var(--fill); }
+}
+
+/* ---- About and Contact (InfoPage) ---------------------------------------------------------------------------------- */
+.info-page { min-height: 100dvh; background: var(--home); color: var(--ink); }
+.info-top {
+    position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 24px; background: color-mix(in srgb, var(--home) 86%, transparent);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+}
+.info-brand { display: flex; color: var(--ink); }
+.info-top nav { display: flex; gap: 4px; }
+.info-top nav a { padding: 7px 10px; border-radius: var(--r-ctl); color: var(--ink-3); font-size: 14px; font-weight: 550; text-decoration: none; }
+.info-top nav a[aria-current="page"] { color: var(--ink); background: var(--fill); }
+.info-main { width: min(720px, calc(100% - 48px)); margin: 0 auto; padding: 48px 0 96px; }
+.info-main h1 { margin: 0 0 12px; font-size: clamp(30px, 4vw, 40px); font-weight: 600; line-height: 1.1; letter-spacing: -0.028em; }
+.info-lead { margin: 0 0 40px; font-size: 18px; line-height: var(--lead); color: var(--ink-3); text-wrap: pretty; }
+.info-main section { margin-bottom: 44px; }
+.info-main h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; letter-spacing: var(--track-head); }
+.info-main p { margin: 0 0 16px; font-size: 15.5px; line-height: var(--lead); color: var(--ink-2); text-wrap: pretty; }
+.info-figure { margin: 0; }
+.info-figure div {
+    display: grid; place-items: center; aspect-ratio: 16 / 7; border-radius: var(--r-lg);
+    background: var(--surface); box-shadow: var(--hairline); color: var(--ink-5); font-size: 13px; font-weight: 550;
+}
+.info-figure figcaption { margin-top: 8px; font-size: 13px; color: var(--ink-4); }
+.info-contacts { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+.info-contacts a { font-size: 16px; font-weight: 550; color: var(--ink); }
+.info-contacts span { display: block; font-size: 14px; color: var(--ink-4); }
+.info-soon { color: var(--ink-4) !important; }
+@media (hover: hover) and (pointer: fine) { .info-top nav a:hover { color: var(--ink); background: var(--fill); } }
+
 /* ---- Sidebar (left): full height, solid white ------------------------------------------------------------------- */
 .sidebar {
     position: absolute; top: 0; left: 0; bottom: 0; z-index: 10; width: var(--left);
@@ -795,6 +1149,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .side-brand:hover { background: var(--fill); }
     .msg-actions button:hover { color: var(--ink-2); background: rgba(0, 0, 0, 0.05); }
     .send:hover:not(:disabled) { color: #000000; }
+    .attach:hover:not(:disabled) { color: var(--ink); background: var(--fill); }
 }
 
 /* Collapsed to a rail of icons (wide screens only; on phones the sidebar slides away instead) */
@@ -840,6 +1195,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .composer { min-height: 52px; padding: 6px 6px 6px 16px; }
     .composer textarea { padding: 9px 0; max-height: 110px; }
     .send { width: 40px; height: 40px; }
+    .attach { width: 40px; height: 40px; }
+    .composer.with-attach { padding-left: 6px; }
 
     .status { top: calc(env(safe-area-inset-top, 0px) + 10px + var(--dock-h, 52px) + 10px); bottom: auto; max-width: calc(100% - 24px); }
     .map-controls { top: calc(env(safe-area-inset-top, 0px) + 10px + var(--dock-h, 52px) + 48px); right: 12px; transform: none; }
@@ -870,6 +1227,10 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .catch { display: none; }
     .composer-shell.thinking .glow-rim { opacity: 1; }
     .composer-shell.thinking .glow-halo { opacity: 0.8; }
+    .convo-glow[data-glow="on"] { animation: none; opacity: 1; }
+    .convo-glow :is(i, u, b), .convo-flash :is(i, u, b) { animation: none !important; }
+    .cg-wash, .cg-sweep, .cg-shine { display: none; }
+    .convo-flash { animation: cg-flash 0.8s ease-out forwards; }
     .spinner { animation-duration: 1.6s; }
 }
 @keyframes fade-in { from { opacity: 0; } }
@@ -879,29 +1240,105 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .convo { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
-/* ---- Start and destination: one row just above the message box (RoutePicker), start on the left ------------------- */
+/* ---- The points of the ride: one row of chips just above the message box (RoutePicker), in riding order ------------ */
 .route-picker {
     position: relative; z-index: 2; box-sizing: border-box; display: flex; align-items: center; gap: 6px;
-    padding: 6px; background: var(--surface); border-radius: 14px;
+    padding: 6px; background: var(--surface); border-radius: 14px; container: picker / inline-size;
     /* the message box below is the main thing: no drop shadow here, so nothing falls across the box; and the fields sit
        over the box's glow, so its light never tints them */
     box-shadow: var(--bevel), var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 .dock > .composer-shell { z-index: 1; }
-.rp-fields { position: relative; flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 4px; }
-.rp-fields > .rp-row:nth-of-type(2) { order: 2; }
-.rp-row { position: relative; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 8px; border-radius: 9px; background: var(--fill); }
-.rp-row:focus-within, .rp-row[data-armed] { background: var(--surface); box-shadow: 0 0 0 1.5px var(--ring); }
-.rp-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--ink); box-sizing: border-box; }
-.rp-dot.destination { background: #d81b60; border-color: #d81b60; }
-.rp-row input { flex: 1; min-width: 0; padding: 9px 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; }
-.rp-clear, .rp-swap { border: 0; background: transparent; color: var(--ink-4); cursor: pointer; font: inherit; }
-.rp-clear { padding: 2px 4px; font-size: 17px; line-height: 1; }
-.rp-swap { order: 1; width: 30px; height: 32px; border-radius: 8px; font-size: 16px; }
-.rp-swap:hover:not(:disabled) { background: var(--line); color: var(--ink); }
-.rp-swap:disabled { opacity: 0.35; cursor: default; }
+.rp-strip { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+/* A chip shares the row with the others (flex 1 each); the one being filled takes more, an empty destination a little
+   more (room for "Same as start"). Narrower than 76px it shows only its mark (the container query below). */
+.rp-chip {
+    position: relative; flex: 1 1 0; min-width: 34px; height: 34px; box-sizing: border-box; border-radius: 9px;
+    background: var(--fill); container: rp / inline-size;
+    transition: flex-grow 260ms var(--press), transform 220ms var(--press), background-color 150ms ease, box-shadow 150ms ease;
+}
+.rp-chip[data-open] { flex-grow: 1.6; }
+.rp-chip:focus-within, .rp-chip[data-armed] { flex-grow: 3; background: var(--surface); box-shadow: 0 0 0 1.5px var(--ring); }
+.rp-in { display: flex; align-items: center; gap: 7px; height: 100%; padding: 0 8px; }
+.rp-in input {
+    flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink);
+    font: inherit; font-size: 13.5px; text-overflow: ellipsis;
+}
+.rp-chip:focus-within .rp-in input { padding-right: 20px; }      /* the × sits over the end */
+/* the marks, as on the map: a ring for the start (the locate arrow when it is the rider), numbered stops, a pink end */
+.rp-badge {
+    flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+    font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
+}
+.rp-badge.origin::before { content: ''; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--ink); }
+.rp-badge.destination::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #d81b60; }
+.rp-badge.via { background: #f5a524; color: #fff; }
+.rp-badge.here, .rp-badge.back { color: #1a73e8; }
+.rp-badge.back { color: #d81b60; }
+/* a chip with a point can be dragged to another place (not while its field is being typed in) */
+.rp-chip[data-filled]:not(:focus-within) { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+.rp-chip[data-filled]:not(:focus-within) input { cursor: grab; }
+.rp-strip[data-sorting] .rp-chip { transition: transform 220ms var(--press), background-color 150ms ease, box-shadow 150ms ease; }
+.rp-strip[data-sorting], .rp-strip[data-sorting] .rp-chip, .rp-strip[data-sorting] input { cursor: grabbing; }
+.rp-chip[data-dragging] { z-index: 3; background: var(--surface); box-shadow: var(--hairline), 0 6px 18px rgba(0, 0, 0, 0.18); }
+/* × clears the start or the destination, or removes a stop: over the end of the chip, when the pointer is on it or it is open */
+.rp-x {
+    position: absolute; right: 4px; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 20px; height: 22px;
+    padding: 0; border: 0; border-radius: 6px; background: var(--fill); color: var(--ink-4); box-shadow: -8px 0 6px -2px var(--fill);
+    font: inherit; font-size: 16px; line-height: 1; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 120ms ease;
+}
+.rp-chip:is(:hover, :focus-within, [data-armed]) .rp-x { opacity: 1; pointer-events: auto; }
+.rp-chip:is(:focus-within, [data-armed]) .rp-x { background: var(--surface); box-shadow: -8px 0 6px -2px var(--surface); }
+.rp-x:hover { color: var(--ink); }
+.rp-strip[data-sorting] .rp-x { opacity: 0; }
+/* "Same as start" inside the empty destination: one press makes the ride a round trip */
+.rp-same {
+    flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px 0 7px; margin-right: -3px;
+    border: 0; border-radius: 7px; background: var(--surface); color: var(--ink-3); box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06);
+    font: inherit; font-size: 12px; font-weight: 550; white-space: nowrap; cursor: pointer;
+    transition: color 150ms ease, transform 160ms var(--press);
+}
+.rp-chip:is(:focus-within, [data-armed]) .rp-same { background: var(--fill); box-shadow: none; }
+.rp-same:active { transform: scale(0.96); }
+/* The round trip's end: back at the start; without stops it holds the length */
+.rp-chip.rp-back { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.rp-back-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 13.5px; }
+.rp-back[data-length] { flex: 2.2 1 0; min-width: 176px; }
+.rp-back[data-length] .rp-x { position: static; translate: none; opacity: 1; pointer-events: auto; background: transparent; box-shadow: none; margin-right: -4px; }
+.rp-length { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.rp-length input { flex: 1; min-width: 50px; accent-color: var(--solid); }
+.rp-length output { min-width: 40px; text-align: right; color: var(--ink); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* a narrow chip: only its mark; its field stays there (it can still take the focus, and then the chip widens) */
+@container rp (max-width: 76px) {
+    .rp-in { justify-content: center; padding: 0; }
+    .rp-in input { position: absolute; width: 1px; opacity: 0; }
+    .rp-x, .rp-same, .rp-back-label { display: none; }
+}
+@container rp (max-width: 200px) { .rp-same { width: 26px; padding: 0; justify-content: center; } .rp-same span { display: none; } }
+/* its name, over a chip too narrow to show it: after a moment, then at once while moving along the row */
+.rp-tip {
+    position: absolute; bottom: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 4; width: max-content; max-width: 240px;
+    padding: 6px 9px; border-radius: 8px; background: var(--solid); color: var(--on-solid); font-size: 12px; line-height: 1.35;
+    pointer-events: none; transform-origin: 50% 100%; animation: rp-tip-in 140ms var(--press) 320ms backwards;
+}
+.rp-tip[data-instant] { animation-delay: 0ms; animation-duration: 0ms; }
+.rp-tip b { display: block; font-size: 10.5px; font-weight: 600; opacity: 0.65; }
+.rp-tip small { display: block; margin-top: 2px; font-size: 11px; opacity: 0.6; }
+@keyframes rp-tip-in { from { opacity: 0; transform: translateY(2px) scale(0.97); } }
+.rp-add {
+    flex: none; display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 10px 0 8px; border: 0; border-radius: 9px;
+    background: transparent; color: var(--ink-3); font: inherit; font-size: 12.5px; font-weight: 550; white-space: nowrap; cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease, transform 160ms var(--press);
+}
+.rp-add:active:not(:disabled) { transform: scale(0.96); }
+.rp-add:disabled { opacity: 0.45; cursor: default; }
+@container picker (max-width: 520px) { .rp-add { width: 30px; padding: 0; justify-content: center; } .rp-add span { display: none; } }
+@media (hover: hover) and (pointer: fine) {
+    .rp-same:hover { color: #1a73e8; }
+    .rp-add:hover:not(:disabled) { background: var(--line); color: var(--ink); }
+}
 .rp-list {
-    position: absolute; bottom: calc(100% + 10px); left: 0; right: 0; z-index: 2; margin: 0; padding: 4px; list-style: none; background: var(--surface);
+    position: absolute; bottom: calc(100% + 10px); left: 0; right: 0; z-index: 5; margin: 0; padding: 4px; list-style: none; background: var(--surface);
     border-radius: 12px; box-shadow: var(--bevel), var(--hairline), var(--float-lg); max-height: 260px; overflow-y: auto;
 }
 .rp-list button {
@@ -916,37 +1353,30 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .rp-cancel { background: transparent; color: var(--ink-4); }
 .rp-confirm { display: inline-flex; align-items: center; gap: 7px; background: var(--solid); color: var(--on-solid); }
 .rp-confirm:disabled { opacity: 0.35; cursor: default; }
-.rp-confirm .spinner { width: 12px; height: 12px; border-color: rgba(255, 255, 255, 0.3); border-top-color: #fff; }
-/* Stops and loops: stops make the fields a column (the swap button moves to the right edge); the tools row sits under them */
-.route-picker { flex-wrap: wrap; }
-.rp-fields { order: 1; }
-.rp-actions { order: 2; }
-.rp-tools { order: 3; flex: 1 0 100%; display: flex; align-items: center; gap: 10px; padding: 0 2px; min-width: 0; }
-.rp-fields[data-stacked] { display: flex; flex-direction: column; align-items: stretch; padding-right: 34px; }
-.rp-fields[data-stacked] > .rp-row:nth-of-type(2) { order: 0; }
-.rp-fields[data-stacked] .rp-swap { position: absolute; right: 0; top: 50%; translate: 0 -50%; rotate: 90deg; order: 0; }
-.rp-back { padding: 9px 8px; color: var(--ink-4); font-size: 13.5px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
-.rp-dot.via { width: 9px; height: 9px; border-color: #f5a524; }
-.rp-remove { border: 0; background: transparent; color: var(--ink-4); cursor: pointer; font: inherit; font-size: 17px; line-height: 1; padding: 2px 4px; }
-.rp-remove:hover { color: var(--ink); }
-.rp-mode { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--fill); }
-.rp-mode button { border: 0; border-radius: 6px; padding: 4px 11px; background: transparent; color: var(--ink-4); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
-.rp-mode button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
-.rp-mode button:disabled, .rp-add:disabled { opacity: 0.45; cursor: default; }
-.rp-add { border: 0; background: transparent; color: var(--ink-3, var(--ink-4)); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; padding: 4px 6px; border-radius: 7px; }
-.rp-add:hover:not(:disabled) { background: var(--line); color: var(--ink); }
-.rp-length { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12.5px; color: var(--ink-4); }
-.rp-length input { flex: 1; min-width: 80px; accent-color: var(--solid); }
-.rp-length output { min-width: 44px; text-align: right; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rp-confirm .spinner { width: 14px; height: 14px; }
+/* the numbered stops on the map */
+/* The start and destination on the map (HexMap): a coloured dot in a white ring */
+.point-dot { display: grid; place-items: center; }
+.point-dot span { display: block; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 3px solid #fff; }
+.stop-pin { display: grid; place-items: center; }
+.stop-pin span {
+    display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: #f5a524; color: #fff;
+    font-size: 10.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
+    box-shadow: 0 0 0 2.5px #fff, 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+@media (prefers-reduced-motion: reduce) {
+    .rp-chip, .rp-strip[data-sorting] .rp-chip { transition: background-color 150ms ease, box-shadow 150ms ease; }
+    .rp-tip { animation-name: fade-in; }
+}
 @media (max-width: 600px) {
-    /* a phone: the two fields stacked again, the places listed below them (the dock is at the top) */
-    .rp-fields:not([data-stacked]) { grid-template-columns: minmax(0, 1fr) auto; }
-    .rp-fields:not([data-stacked]) > .rp-row:nth-of-type(2) { order: 0; grid-column: 1; }
-    .rp-fields:not([data-stacked]) .rp-swap { grid-column: 2; grid-row: 1 / span 2; rotate: 90deg; }
-    .rp-fields { flex: 1 0 100%; }
+    /* a phone: the chips have the whole width, Cancel and Confirm go under them, the places are listed below (the dock
+       is at the top) */
+    .route-picker { flex-wrap: wrap; }
+    .rp-strip { flex: 1 0 100%; }
     .rp-actions { width: 100%; justify-content: flex-end; }
     .rp-list { top: calc(100% + 4px); bottom: auto; }
-    .rp-row input { font-size: 16px; }
+    .rp-tip { bottom: auto; top: calc(100% + 8px); transform-origin: 50% 0; }
+    .rp-in input { font-size: 16px; }
 }
 
 /* Account controls use the same soft surface and rounded buttons as the sidebar. */
@@ -1066,6 +1496,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     transition: scale 220ms var(--press), opacity 160ms ease;
 }
 @starting-style { .account-card { scale: 0.96; opacity: 0; } }
+.account-card.below { transform-origin: calc(100% - 16px) 0; }
 .ac-head { display: flex; align-items: flex-start; gap: 16px; padding: 0 4px 16px; }
 .ac-who { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
 .ac-who b { font-size: 16px; font-weight: 600; letter-spacing: var(--track-head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1256,7 +1687,15 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 
 /* ---- Top right of the map: the Map style, Layers and Heatmaps menus in a row (MapBar) ----------------------------- */
 .map-controls:has(.mb-panel) { z-index: 7; }       /* an open menu lies over the corner buttons, not under them */
+/* The bar and the legend card below it are peers (no shadow falls across the card); only an open menu lifts the bar,
+   so the menu lies over the card */
 .map-bar { position: relative; display: flex; gap: 8px; }
+.map-bar:has(.mb-panel) { z-index: 1; }
+/* the small "Poor match … Good match" card steps away while a menu is open (the Heatmaps menu has the same scale) */
+.map-controls:has(.mb-panel) > .legend {
+    opacity: 0; visibility: hidden; transform: translateY(-6px) scale(0.97);
+    transition: opacity 150ms ease, transform 200ms var(--press), visibility 0s linear 150ms;
+}
 .map-bar > .ctl-button { position: relative; }
 .ctl-button.mb-button { gap: 6px; padding: 0 9px 0 11px; }
 .mb-chevron { display: grid; margin-left: 1px; color: var(--ink-4); transition: transform 220ms var(--press); }
@@ -1318,17 +1757,20 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .map-corner:has(.help-menu) { z-index: 8; }       /* the open menu lies over the message box */
 .ctl-button.help-button { border-radius: 50%; }
 .help-menu {
-    position: absolute; right: 0; bottom: calc(100% + 12px); z-index: 1; width: 216px; padding-bottom: 4px;
-    border-radius: var(--r-md); background: var(--surface); box-shadow: var(--hairline), var(--float-lg);
+    position: absolute; right: 0; bottom: calc(100% + 12px); z-index: 1; width: 216px;
+    border-radius: var(--r-md); box-shadow: var(--hairline), var(--float-lg);
     transform-origin: calc(100% - 18px) 100%; transition: scale 200ms var(--press), opacity 150ms ease;
 }
+/* The menu itself paints nothing (its shadow and notch only): the card inside is clipped once, header and all, so the
+   corners are one clean curve instead of the header's dark curve over a white one */
+.help-card { position: relative; overflow: hidden; padding-bottom: 4px; border-radius: inherit; background: var(--surface); }
 @starting-style { .help-menu { scale: 0.95; opacity: 0; } }
 .help-menu::after {
     content: ""; position: absolute; bottom: -6px; right: 11px; width: 14px; height: 14px; border-radius: 0 0 3px 0;
     background: var(--surface); transform: rotate(45deg); box-shadow: 0.5px 0.5px 0 0 rgba(0, 0, 0, 0.08);
 }
 .help-head {
-    margin-bottom: 4px; padding: 9px 12px; border-radius: var(--r-md) var(--r-md) 0 0;
+    margin-bottom: 4px; padding: 9px 12px;
     background: var(--graphite); color: #ffffff; font-size: 14px; font-weight: 600; letter-spacing: var(--track-head);
 }
 .help-menu a, .help-menu button {
@@ -1346,7 +1788,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     position: absolute; right: -2px; bottom: -2px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%;
     background: var(--surface); color: var(--ink-2); box-shadow: var(--hairline), 0 1px 3px rgba(0, 0, 0, 0.18);
 }
-.ac-camera .spinner { width: 12px; height: 12px; border-color: rgba(0, 0, 0, 0.14); border-top-color: var(--ink-2); }
+.ac-camera .spinner { width: 14px; height: 14px; }
 .set-photo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 12px; }
 .set-photo > span { flex: 1 1 220px; font-size: 12.5px; line-height: var(--lead-tight); color: var(--ink-4); }
 .set-photo .set-error { flex-basis: 100%; margin: 0; }
@@ -1419,7 +1861,6 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
         0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 18px -6px rgba(0, 0, 0, 0.45), 0 26px 52px -18px rgba(0, 0, 0, 0.6);
 }
 :root[data-theme="dark"] .composer:focus-within { box-shadow: var(--bevel), 0 0 0 1px rgba(255, 255, 255, 0.18), var(--float-lg); }
-:root[data-theme="dark"] .send .spinner { border-color: rgba(255, 255, 255, 0.16); border-top-color: var(--ink); }
 :root[data-theme="dark"] .composer.failed textarea::placeholder, :root[data-theme="dark"] .composer.failed .composer-secret::placeholder { color: #ff8a85; }
 :root[data-theme="dark"] .route-list button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.08); }
 :root[data-theme="dark"] .home-auth-actions button { background: rgba(38, 38, 40, 0.72); border-color: var(--line); }

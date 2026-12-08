@@ -1,8 +1,9 @@
 'use client';
 // The map: satellite imagery, a calm vector street map (mapStyle.js, colours adjustable) or a plain grey map; place names
 // can be hidden on all three. On top: the H3 cells (drawn and animated by HexField), the start and end points and the
-// route lines. Route lines are solid colour (light on the dark imagery, deeper on the light maps), grow from start to end
-// the first time they appear, and report hover and click so the page can show the route's card above the line.
+// route lines. The selected route is coloured from its weakest stretch to its best (the heatmap's colours, routeHeat);
+// the other routes are solid colour (light on the dark imagery, deeper on the light maps). Lines grow from start to end
+// the first time they appear, thicken under the pointer, and report hover and click so the page can show the route's card.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -13,6 +14,7 @@ import { HexField } from './HexField';
 import { ROUTE_LINES, routePalette } from './palette';
 import { spring, settleTime, springEasing, reducedMotion } from './spring';
 import { cutRoute, TRAFFIC_COLORS } from '@/lib/traffic.mjs';
+import { heatStretches } from '@/lib/route-heat.mjs';
 
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
 // street is a vector map whose names are text layers inside it; the raster maps get names from a separate tile layer.
@@ -78,7 +80,8 @@ function grow(map, layers, path, delay) {
 
 // A start or end point pops in from a smaller size with a light bounce
 function pop(layer) {
-    const el = layer.getElement?.();
+    // a marker's own element is placed by Leaflet's transform: its inner mark is what grows
+    const el = layer instanceof L.Marker ? layer.getElement?.()?.firstElementChild : layer.getElement?.();
     if (!el?.animate || reducedMotion()) return;
     el.style.transformBox = 'fill-box';
     el.style.transformOrigin = 'center';
@@ -96,7 +99,9 @@ function pop(layer) {
 // nearest point on it. me: {lat, lng, accuracy, heading} the rider's own position (a blue dot with the accuracy around it and
 // a cone for the way they face; heading null draws no cone) or null; onMeCentred(bool): the rider is (not) in the middle of the open
 // part of the map, reported whenever the map stops moving or the rider moves. shots: [{lat, lng, photo}] places on the selected
-// route with a street photo (a dot with the photo above it; photo: {thumb, link, captured_at}). overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
+// route with a street photo (a dot with the photo above it; photo: {thumb, link, captured_at}); onShot(shot): one was clicked
+// (the page opens it in the street viewer). viewer: {lat, lng, compass} where the photo in the street viewer was taken, or
+// null. routeHeat: colour the selected route by the scores in `values` (with `colors`), against its own range (route-heat.mjs). overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
 // areas: [[[lat, lng], ...], ...] outlines of the supported areas (a state's shape, or a box), one ring each. onCentre(latlng): the map stopped moving
 // with its middle there. focus: {key, points, settle?}; the map flies to the points each time the key changes (with
 // settle, it only adjusts: it is already close).
@@ -104,8 +109,8 @@ function pop(layer) {
 // Settings. zoomRef: given {zoomIn, zoomOut} for the zoom buttons in the corner.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, selected, chosen, locked, onRouteHover, onRouteSelect,
-    adjustable, onPointHover, faded, basemap, reach, me, onMeCentred, shots, labels, mapColours, areas, onCentre, focus, inset, overlay, traffic,
-    routeColours, zoomRef,
+    adjustable, onPointHover, faded, basemap, reach, me, onMeCentred, shots, onShot, viewer, routeHeat, labels, mapColours, areas, onCentre, focus,
+    inset, overlay, traffic, routeColours, zoomRef,
 }) {
     const container = useRef(null);
     const map = useRef(null);
@@ -116,7 +121,7 @@ export default function HexMap({
     const lines = useRef({ group: null, drawn: new Set(), stops: [] });
     const placed = useRef(false);               // the map has a view (set by the first fit or the first focus)
     const latest = useRef({});
-    latest.current = { me, onMeCentred, onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointHover, onCentre, values, heat, inset, colors, labels, mapColours, areas };
+    latest.current = { me, onMeCentred, onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointHover, onShot, onCentre, values, heat, inset, colors, labels, mapColours, areas };
     const [view, setView] = useState(0);        // bumps when the map moves, so the overlay follows
     const [zooming, setZooming] = useState(false);
 
@@ -269,12 +274,20 @@ export default function HexMap({
         if (!m) return;
         const previous = markers.current;
         previous.group?.remove();
-        const dot = (p, color) => L.circleMarker(p, {
-            pane: 'markers', renderer: renderers.current.markers, radius: 6.5, color: '#ffffff', weight: 3, fillColor: color, fillOpacity: 1, interactive: false,
+        // Markers (not circle markers): the vector layer is scaled while the map flies and redrawn only once it stops, so a
+        // dot sized in pixels on it swells to a huge disc on a long zoom (to the rider, from the whole state)
+        const dot = (p, color) => L.marker(p, {
+            pane: 'markers', interactive: false, keyboard: false,
+            icon: L.divIcon({ className: 'point-dot', html: `<span style="background:${color}"></span>`, iconSize: [16, 16], iconAnchor: [8, 8] }),
         });
         const origin = points?.origin && dot(points.origin, ROUTE_LINES.light.shortest);
         const destination = points?.destination && dot(points.destination, ROUTE_LINES.light.preferred);
-        const stops = (points?.via || []).map(p => p && dot(p, '#f5a524'));        // an empty stop keeps its place, so indexes stay
+        // the stops carry their number, as in the fields; an empty stop keeps its place, so the numbers stay
+        const pin = (p, i) => L.marker(p, {
+            pane: 'markers', interactive: false, keyboard: false,
+            icon: L.divIcon({ className: 'stop-pin', html: `<span>${i + 1}</span>`, iconSize: [22, 22], iconAnchor: [11, 11] }),
+        });
+        const stops = (points?.via || []).map((p, i) => p && pin(p, i));
         // Once the ride is set, a wider invisible circle over each point reports the pointer (for its "Adjust" button)
         const named = [['origin', points?.origin], ...(points?.via || []).map((p, i) => [`via${i}`, p]), ['destination', points?.destination]];
         const hits = adjustable ? named.filter(([, p]) => p).map(([which, p]) => {
@@ -303,7 +316,7 @@ export default function HexMap({
                 className: 'me-icon', iconSize: [64, 64], iconAnchor: [32, 32],
                 html: '<div class="me"><i class="me-beam"></i><i class="me-dot"></i></div>',
             });
-            const marker = L.marker([me.lat, me.lng], { pane: 'markers', icon, interactive: false, keyboard: false });
+            const marker = L.marker([me.lat, me.lng], { pane: 'markers', icon, interactive: false, keyboard: false, zIndexOffset: 500 });   // over a start set to it
             const halo = L.circle([me.lat, me.lng], {
                 pane: 'markers', renderer: renderers.current.markers, radius: me.accuracy || 1, interactive: false,
                 stroke: false, fillColor: '#1a73e8', fillOpacity: 0.14,
@@ -322,7 +335,7 @@ export default function HexMap({
         reportCentred();
     }, [me?.lat, me?.lng, me?.accuracy, me?.heading, !me]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Street photos on the selected route: a dot on the road with the photo above it, which opens the photo on Mapillary.
+    // Street photos on the selected route: a dot on the road with the photo above it, which opens it in the street viewer.
     // Built from DOM nodes (the addresses come from outside) and only for https addresses.
     useEffect(() => {
         const m = map.current;
@@ -331,24 +344,36 @@ export default function HexMap({
         const markers = shots.filter(s => secure(s.photo?.thumb)).map((s, i) => {
             const root = document.createElement('div');
             root.className = 'shot';
-            const card = document.createElement('a');
+            const card = document.createElement('div');
             card.className = 'shot-card';
-            if (secure(s.photo.link)) { card.href = s.photo.link; card.target = '_blank'; card.rel = 'noopener noreferrer'; }
-            card.title = 'Street photo from Mapillary (CC BY-SA). Open it there.';
+            card.title = s.photo.is_pano ? '360° street photo from Mapillary (CC BY-SA). Open it to look around and walk along the street.'
+                : 'Street photo from Mapillary (CC BY-SA). Open it to walk along the street.';
             const img = document.createElement('img');
-            img.src = s.photo.thumb;
             img.alt = 'Street photo along the route';
             img.width = 120; img.height = 80; img.draggable = false;
+            // a panorama is the whole way round: the card shows its middle (a quarter of it across, from the larger picture)
+            const pano = s.photo.is_pano && secure(s.photo.large);
+            img.src = pano ? s.photo.large : s.photo.thumb;
+            let pic = img;
+            if (pano) {
+                pic = document.createElement('span');
+                pic.className = 'shot-pano';
+                const mark = document.createElement('b');
+                mark.textContent = '360°';
+                pic.append(img, mark);
+            }
             const caption = document.createElement('span');
             caption.className = 'shot-cap';
             const year = s.photo.captured_at ? new Date(s.photo.captured_at).getUTCFullYear() : '';
             caption.textContent = `${year ? `${year} · ` : ''}Mapillary CC BY-SA`;
-            card.append(img, caption);
+            card.append(pic, caption);
             const dot = document.createElement('i');
             dot.className = 'shot-dot';
             root.append(card, dot);
             const icon = L.divIcon({ className: 'shot-icon', iconSize: [0, 0], html: root });
-            return L.marker([s.lat, s.lng], { pane: 'markers', icon, keyboard: false, interactive: true, bubblingMouseEvents: false, zIndexOffset: 1000 - i });
+            const marker = L.marker([s.lat, s.lng], { pane: 'markers', icon, keyboard: false, interactive: true, bubblingMouseEvents: false, zIndexOffset: 1000 - i });
+            marker.on('click', () => latest.current.onShot?.(s));
+            return marker;
         });
         const group = L.layerGroup(markers).addTo(m);
         // Cards are 124 x 100 px: when zoomed out two would overlap, so a card goes below its dot when above is taken, in the order of the fit
@@ -370,6 +395,38 @@ export default function HexMap({
         return () => { m.off('zoomend moveend', arrange); group.remove(); };
     }, [shots]);
 
+    // Where the photo in the street viewer was taken: a green dot with a cone for the way the camera faced. It turns the short
+    // way round, and the map moves along when the walk leaves the open part of the map.
+    const viewerMark = useRef(null);
+    const viewerHeading = useRef(null);
+    useEffect(() => {
+        const m = map.current;
+        if (!m) return;
+        if (!viewer) { viewerMark.current?.remove(); viewerMark.current = null; viewerHeading.current = null; return; }
+        if (!viewerMark.current) {
+            const icon = L.divIcon({ className: 'sv-mark-icon', iconSize: [56, 56], iconAnchor: [28, 28], html: '<div class="sv-mark"><i></i><i></i></div>' });
+            viewerMark.current = L.marker([viewer.lat, viewer.lng], { pane: 'markers', icon, interactive: false, keyboard: false, zIndexOffset: 2000 }).addTo(m);
+        }
+        viewerMark.current.setLatLng([viewer.lat, viewer.lng]);
+        const cone = viewerMark.current.getElement()?.querySelector('.sv-mark i');
+        if (cone) {
+            const has = typeof viewer.compass === 'number';
+            if (has) {
+                const last = viewerHeading.current;
+                viewerHeading.current = last === null ? viewer.compass : last + ((((viewer.compass - last) % 360) + 540) % 360) - 180;
+                cone.style.setProperty('--heading', `${viewerHeading.current}deg`);
+            }
+            cone.hidden = !has;
+        }
+        const i = latest.current.inset || {}, size = m.getSize(), p = m.latLngToContainerPoint([viewer.lat, viewer.lng]);
+        const left = (i.left ?? 0) + 40, right = size.x - (i.right ?? 0) - 40, top = (i.top ?? 0) + 40, bottom = size.y - (i.bottom ?? 0) - 40;
+        if (right > left && bottom > top && (p.x < left || p.x > right || p.y < top || p.y > bottom)) {
+            m.panBy([p.x - (left + right) / 2, p.y - (top + bottom) / 2], reducedMotion() ? { animate: false } : { duration: 0.5 });
+        }
+    }, [viewer?.lat, viewer?.lng, viewer?.compass, !viewer]);  // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => () => { viewerMark.current?.remove(); }, []);
+
+    const heatValues = routeHeat ? values : null;
     // Route lines: a solid line (the shortest route dashed) and a wide invisible line on top that catches the pointer.
     // On the dark satellite imagery each line also gets a dark edge underneath so it stands out, as Google draws routes.
     // The selected route is drawn last, on top; routes not seen before grow in one after another.
@@ -389,20 +446,31 @@ export default function HexMap({
         const ordered = [...shown].sort((a, b) => (a.kind === selected) - (b.kind === selected));
         const group = L.layerGroup().addTo(m);
         const fresh = [];
+        const colorFor = colors || (v => v);
         for (const r of ordered) {
             const path = r.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
             const on = r.kind === selected && !faded;
             const dim = faded || (chosen && r.kind !== chosen);
             const weight = on ? 6 : 4.25;
-            const dashed = r.kind === 'shortest';     // the base route: plain square-ended dashes
-            const edge = tone === 'dark' && L.polyline(path, {
+            // The selected route in the heatmap's colours, stretch by stretch, on a casing that sets it off the map
+            const stretches = on && heatValues ? heatStretches(r.geometry.coordinates, heatValues) : [];
+            const heated = stretches.length > 0;
+            const dashed = r.kind === 'shortest' && !heated;     // the base route: plain square-ended dashes
+            const edge = (tone === 'dark' || heated) && L.polyline(path, {
                 pane: 'routes', renderer: renderers.current.routes, lineCap: 'round', lineJoin: 'round', interactive: false,
-                color: look.edges[r.kind], weight: weight + 3.5, opacity: dim ? 0.25 : r.kind === 'shortest' ? 0.6 : 0.95,
+                color: heated ? (tone === 'dark' ? '#121318' : '#ffffff') : look.edges[r.kind], weight: weight + (heated ? 4 : 3.5),
+                opacity: dim ? 0.25 : heated ? (tone === 'dark' ? 0.7 : 1) : r.kind === 'shortest' ? 0.6 : 0.95,
             }).addTo(group);
-            const line = L.polyline(path, {
+            const isFresh = !state.drawn.has(routeKey(r));
+            const line = heated ? null : L.polyline(path, {
                 pane: 'routes', renderer: renderers.current.routes, lineCap: dashed ? 'butt' : 'round', lineJoin: dashed ? 'miter' : 'round', interactive: false,
                 color: palette[r.kind], weight, opacity: dim ? 0.35 : on ? 1 : 0.85, dashArray: dashed ? (on ? '12 7' : '9 6') : undefined,
             }).addTo(group);
+            // a new route grows in as its casing; its colours follow once it has grown (route-heat in global.css)
+            const parts = stretches.map(part => L.polyline(part.path, {
+                pane: 'routes', renderer: renderers.current.routes, lineCap: 'round', lineJoin: 'round', interactive: false,
+                color: colorFor(part.value), weight, opacity: dim ? 0.35 : 1, className: isFresh ? 'route-heat fresh' : 'route-heat',
+            }).addTo(group));
             // Traffic on the streets beside this route, painted over its own colour (its edge still shows which route it is)
             if (traffic?.route_kind === r.kind && !faded) {
                 for (const part of cutRoute(r.geometry.coordinates, traffic.spans)) {
@@ -425,10 +493,16 @@ export default function HexMap({
                 }
                 return best ? m.layerPointToLatLng(best) : latlng;
             };
-            hit.on('mouseover', e => latest.current.onRouteHover?.(r.kind, nearest(e.latlng)));
-            hit.on('mouseout', () => latest.current.onRouteHover?.(null));
+            // Under the pointer the line thickens a little (no card: a click pins the route's card)
+            const strokes = [line, ...parts].filter(Boolean);
+            const thicken = by => {
+                for (const stroke of strokes) stroke.setStyle({ weight: weight + by });
+                edge?.setStyle({ weight: weight + (heated ? 4 : 3.5) + by });
+            };
+            hit.on('mouseover', e => { thicken(1.75); latest.current.onRouteHover?.(r.kind, nearest(e.latlng)); });
+            hit.on('mouseout', () => { thicken(0); latest.current.onRouteHover?.(null); });
             hit.on('click', e => latest.current.onRouteSelect?.(r.kind, nearest(e.latlng)));
-            if (!state.drawn.has(routeKey(r))) fresh.push([r, path, [edge, line].filter(Boolean)]);
+            if (isFresh) fresh.push([r, path, [edge, line].filter(Boolean)]);
         }
         // Grow in route order (shortest first), a short beat apart
         const order = ['shortest', 'efficient', 'balanced', 'preferred'];
@@ -437,7 +511,7 @@ export default function HexMap({
             state.drawn.add(routeKey(r));
         });
         state.group = group;
-    }, [routes, selected, chosen, locked, basemap, faded, traffic, routeColours]);
+    }, [routes, selected, chosen, locked, basemap, faded, traffic, routeColours, heatValues, colors]);
 
     // Fly to the routes, keeping them clear of the panels
     useEffect(() => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
     LOOP_MAX_KM, LOOP_MIN_KM, MAX_VIA, NO_POINTS, addStop, effective, getPoint, hasLength, isComplete, placesOf, reachM, reachOf, removeStop, rideFields,
-    sameRide, setLoop, setPoint, swapPoints, viaId, viaIndex, withDefaults,
+    movePoint, orderOf, sameRide, setLoop, setPoint, swapPoints, viaId, viaIndex, withDefaults,
 } from '../src/lib/ride-points.mjs';
 
 const A = { lat: 42.35, lng: -71.1, name: 'A' }, B = { lat: 42.36, lng: -71.07 }, C = { lat: 42.34, lng: -71.09 }, D = { lat: 42.37, lng: -71.05 };
@@ -82,6 +82,33 @@ test('swapping reverses the stops; a loop stays as it is', () => {
     assert.deepEqual(s.via, [D, C]);
     const loop = setLoop({ ...NO_POINTS, origin: A }, 20);
     assert.equal(swapPoints(loop), loop);
+});
+
+test('dragging a point to another place reorders the ride: first is the start, last the destination', () => {
+    const p = { ...NO_POINTS, origin: A, destination: B, via: [C, D] };
+    assert.deepEqual(orderOf(p), [A, C, D, B]);
+    const stopFirst = movePoint(p, 2, 0);                       // stop 2 (D) becomes the start
+    assert.deepEqual(orderOf(stopFirst), [D, A, C, B]);
+    assert.equal(stopFirst.origin, D);
+    assert.deepEqual(stopFirst.via, [A, C]);
+    const startLast = movePoint(p, 0, 3);                       // the start goes to the end: it is the destination now
+    assert.equal(startLast.origin, C);
+    assert.equal(startLast.destination, A);
+    assert.deepEqual(startLast.via, [D, B]);
+    const plain = { ...NO_POINTS, origin: A, destination: B };
+    assert.deepEqual(orderOf(movePoint(plain, 0, 1)), [B, A]);  // two points: the same as swapping
+    assert.equal(movePoint(p, 1, 1), p);
+    assert.equal(movePoint(p, 0, 9), p);
+});
+
+test('in a round trip only the start and the stops move; the trip still comes back to whatever is first', () => {
+    const loop = setLoop({ ...NO_POINTS, origin: A, via: [C, D], destination: B }, 20);
+    assert.deepEqual(orderOf(loop), [A, C, D]);
+    const moved = movePoint(loop, 2, 0);
+    assert.equal(moved.origin, D);
+    assert.deepEqual(moved.via, [A, C]);
+    assert.equal(moved.destination, B);                         // kept for when it is a route again
+    assert.deepEqual(moved.loop, loop.loop);
 });
 
 test('removing a stop keeps the others in order', () => {

@@ -130,3 +130,39 @@ def test_the_baseline_sample_is_drawn_once_and_every_model_that_scored_it_gets_i
     assert not (tmp_path / "baselines" / "new.parquet").exists()
     write_baselines(tmp_path, {"more": more}, n=20, resample=True, seed=1)
     assert pq.read_table(tmp_path / "baselines" / "sample.parquet")["h3_index"].to_pylist() != sample
+
+
+def test_a_file_that_fails_to_write_is_written_again_and_the_error_comes_after_the_last_try(monkeypatch):
+    # memory:// stands for gs://: a request that hung past the timeout (the network dropped) fails like this. fsspec keeps
+    # a filesystem per thread, and the writers are threads: patch the class
+    from fsspec.implementations.memory import MemoryFileSystem
+    import tiles
+    cells = pd.DataFrame({"h3_index": [h3.latlng_to_cell(42.35, -71.10, 10)], "tile_ok": [True]})
+    tile = h3.latlng_to_cell(42.35, -71.10, 6)
+    calls, write = [], MemoryFileSystem.pipe_file
+
+    def flaky(self, path, data, **kwargs):
+        calls.append(path)
+        if len(calls) == 1:
+            raise TimeoutError("the network dropped")
+        return write(self, path, data, **kwargs)
+
+    def down(self, path, data, **kwargs):
+        calls.append(path)
+        raise TimeoutError("the network is down")
+
+    monkeypatch.setattr(tiles.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(MemoryFileSystem, "pipe_file", flaky)
+    fs = MemoryFileSystem()
+    try:
+        assert write_cells("memory://flaky", cells) == {tile: 1}
+        assert len(calls) == 2 and fs.exists(f"memory://flaky/cells/{tile}.parquet")
+        calls.clear()
+        monkeypatch.setattr(MemoryFileSystem, "pipe_file", down)
+        with pytest.raises(TimeoutError):
+            write_cells("memory://down", cells)
+        assert len(calls) == tiles.TRIES
+    finally:
+        for folder in ("/flaky", "/down"):
+            if fs.exists(folder):
+                fs.rm(folder, recursive=True)
