@@ -159,7 +159,7 @@ export default function Home({ open, value, onChange, onStart, onExplore }) {
                     <CatchLayer kind="halo far" />
                     <CatchLayer kind="halo near" />
                     <Composer inputRef={input} value={value} onChange={text => { setDismissed(false); onChange(text); }}
-                        onSubmit={submit} placeholder="Describe the ride you want…"
+                        onSubmit={submit} placeholder="Describe the scenery you'd like to see…"
                         disabled={false} canSend={!!value.trim()} running={false} glow="off" failed={false} />
                     <CatchLayer kind="rim thick" />
                     <CatchLayer kind="rim thin" />

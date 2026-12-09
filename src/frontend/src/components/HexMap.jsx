@@ -11,7 +11,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { maplibreGL } from '@maplibre/maplibre-gl-leaflet';
 import { DEFAULT_MAP_COLOURS, MAP_ATTRIBUTION, loadMapStyle, paintMap, paintStyle } from './mapStyle';
 import { HexField } from './HexField';
-import { ROUTE_LINES, routePalette } from './palette';
+import { ROUTE_LINES, routePalette, stopColour } from './palette';
 import { spring, settleTime, springEasing, reducedMotion } from './spring';
 import { cutRoute, TRAFFIC_COLORS } from '@/lib/traffic.mjs';
 import { heatStretches } from '@/lib/route-heat.mjs';
@@ -28,6 +28,37 @@ const BASEMAPS = {
 };
 
 const routeKey = r => `${r.kind}:${r.distance_m}:${r.geometry.coordinates.length}`;
+
+// Which way a route runs: small chevrons along the selected line, a fixed number of pixels apart at any zoom (redrawn when
+// the zoom changes), each turned to the way the line heads there (measured over a few pixels, so a kink does not twist it)
+const ARROW_GAP = 90, ARROW_SIZE = 4.5;
+function chevrons(map, path) {
+    const pts = path.map(p => map.latLngToLayerPoint(p));
+    const along = [0];
+    for (let i = 1; i < pts.length; i++) along.push(along[i - 1] + pts[i - 1].distanceTo(pts[i]));
+    const total = along[along.length - 1];
+    if (total < ARROW_GAP * 0.6) return [];
+    let i = 1;
+    const at = d => {
+        const target = Math.max(0, Math.min(total, d));
+        while (i > 1 && along[i - 1] > target) i--;
+        while (i < pts.length - 1 && along[i] < target) i++;
+        const a = pts[i - 1], b = pts[i], f = (target - along[i - 1]) / ((along[i] - along[i - 1]) || 1);
+        return L.point(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
+    };
+    const out = [];
+    for (let d = ARROW_GAP / 2; d < total - ARROW_GAP * 0.25; d += ARROW_GAP) {
+        const back = at(d - 6), ahead = at(d + 6), c = at(d);
+        const len = back.distanceTo(ahead);
+        if (!len) continue;
+        const ux = (ahead.x - back.x) / len, uy = (ahead.y - back.y) / len, s = ARROW_SIZE;
+        const tip = L.point(c.x + ux * s * 0.6, c.y + uy * s * 0.6);
+        const left = L.point(c.x - ux * s * 0.6 - uy * s, c.y - uy * s * 0.6 + ux * s);
+        const right = L.point(c.x - ux * s * 0.6 + uy * s, c.y - uy * s * 0.6 - ux * s);
+        out.push([left, tip, right].map(p => map.layerPointToLatLng(p)));
+    }
+    return out;
+}
 const pointKey = p => (p ? `${p.lat},${p.lng}` : '');
 
 // Grow lines from the start of a route to its end: the drawn part of the path follows a critically damped spring (no
@@ -94,21 +125,21 @@ function pop(layer) {
 // onHeatSettled(): the scan finished and the heatmap faded by itself.
 // points: {origin, destination, via: [...]} as {lat, lng} or null (a stop not set yet is null); onPick(latlng): the map was clicked.
 // routes: route options (GeoJSON LineStrings, [lon, lat]); selected: the pinned route (drawn on top), chosen: the route
-// the conversation is about (the others are dimmed), locked: only the selected route is shown.
+// the conversation is about (the others are dimmed).
 // onRouteHover(kind or null, latlng), onRouteSelect(kind, latlng): the pointer is over / clicked a route line, at the
 // nearest point on it. me: {lat, lng, accuracy, heading} the rider's own position (a blue dot with the accuracy around it and
 // a cone for the way they face; heading null draws no cone) or null; onMeCentred(bool): the rider is (not) in the middle of the open
 // part of the map, reported whenever the map stops moving or the rider moves. shots: [{lat, lng, photo}] places on the selected
 // route with a street photo (a dot with the photo above it; photo: {thumb, link, captured_at}); onShot(shot): one was clicked
 // (the page opens it in the street viewer). viewer: {lat, lng, compass} where the photo in the street viewer was taken, or
-// null. routeHeat: colour the selected route by the scores in `values` (with `colors`), against its own range (route-heat.mjs). overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
+// null. changed: stretches ([[lat, lng], ...]) where a changed route leaves the original, lit up underneath. routeHeat: colour the selected route by the scores in `values` (with `colors`), against its own range (route-heat.mjs). overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
 // areas: [[[lat, lng], ...], ...] outlines of the supported areas (a state's shape, or a box), one ring each. onCentre(latlng): the map stopped moving
 // with its middle there. focus: {key, points, settle?}; the map flies to the points each time the key changes (with
 // settle, it only adjusts: it is already close).
 // inset: {top, right, bottom, left} pixels covered by panels. routeColours: routePalette() of the colours chosen in
 // Settings. zoomRef: given {zoomIn, zoomOut} for the zoom buttons in the corner.
 export default function HexMap({
-    scan, values, heat, onHeatSettled, colors, points, onPick, routes, selected, chosen, locked, onRouteHover, onRouteSelect,
+    scan, values, heat, onHeatSettled, colors, points, onPick, routes, changed, selected, chosen, onRouteHover, onRouteSelect,
     adjustable, onPointHover, faded, basemap, reach, me, onMeCentred, shots, onShot, viewer, routeHeat, labels, mapColours, areas, onCentre, focus,
     inset, overlay, traffic, routeColours, zoomRef,
 }) {
@@ -134,10 +165,11 @@ export default function HexMap({
         placed.current = true;
     }
 
-    // Is the rider in the middle of the open part of the map (the part not covered by panels)? Reads refs only.
+    // Is the rider in the middle of the open part of the map (the part not covered by panels)? Reads refs only. The map
+    // has no view until the areas or a ride place it, and the first fix can come before that (location allowed already).
     function reportCentred() {
         const m = map.current, who = latest.current.me, size = m?.getSize();
-        if (!m || !who || !size?.x) { latest.current.onMeCentred?.(false); return; }
+        if (!m || !m._loaded || !who || !size?.x) { latest.current.onMeCentred?.(false); return; }
         const i = latest.current.inset || {};
         const mid = L.point((i.left ?? 0) + (size.x - (i.left ?? 0) - (i.right ?? 0)) / 2, (i.top ?? 0) + (size.y - (i.top ?? 0) - (i.bottom ?? 0)) / 2);
         latest.current.onMeCentred?.(m.latLngToContainerPoint([who.lat, who.lng]).distanceTo(mid) <= 60);
@@ -146,9 +178,18 @@ export default function HexMap({
     useEffect(() => {
         // inertiaMaxSpeed: Leaflet works out the fling after a drag from the last pointer moves; when a busy frame
         // squeezes those together the speed comes out huge and a short drag throws the map far away, so cap it
+        // maxBounds: the world cannot be dragged off the top or bottom (sideways it repeats, as on any web map)
         const m = L.map(container.current, {
             zoomControl: false, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, inertiaMaxSpeed: 600, inertiaDeceleration: 3400,
+            maxBounds: L.latLngBounds([-85.05, -1e5], [85.05, 1e5]), maxBoundsViscosity: 1,
         });
+        // Zoomed out no further than the world filling the map's height: past that it shrank into a strip with grey
+        // above and below and copies of it side by side. The world is 256 px tall at zoom 0, twice that each level up.
+        const fitWorld = () => {
+            const height = m.getSize().y;
+            if (height) m.setMinZoom(Math.max(0, Math.ceil(Math.log2(height / 256) * 4) / 4));
+        };
+        fitWorld();
         placed.current = false;                 // a fresh map (also after a remount in development) has no view yet
         m.attributionControl.setPrefix(false);
         // Panes keep the order labels < cells < routes < markers however late each layer is added
@@ -174,6 +215,7 @@ export default function HexMap({
         // Re-measure when the window changes (the first time the map has a size, it may show the areas)
         const observer = new ResizeObserver(() => {
             m.invalidateSize();
+            fitWorld();
             showAreas();
         });
         observer.observe(container.current);
@@ -282,10 +324,11 @@ export default function HexMap({
         });
         const origin = points?.origin && dot(points.origin, ROUTE_LINES.light.shortest);
         const destination = points?.destination && dot(points.destination, ROUTE_LINES.light.preferred);
-        // the stops carry their number, as in the fields; an empty stop keeps its place, so the numbers stay
+        // the stops carry their number and colour (amber to blue), as in the fields; an empty stop keeps its place, so the
+        // numbers stay
         const pin = (p, i) => L.marker(p, {
             pane: 'markers', interactive: false, keyboard: false,
-            icon: L.divIcon({ className: 'stop-pin', html: `<span>${i + 1}</span>`, iconSize: [22, 22], iconAnchor: [11, 11] }),
+            icon: L.divIcon({ className: 'stop-pin', html: `<span style="background:${stopColour(i)}">${i + 1}</span>`, iconSize: [22, 22], iconAnchor: [11, 11] }),
         });
         const stops = (points?.via || []).map((p, i) => p && pin(p, i));
         // Once the ride is set, a wider invisible circle over each point reports the pointer (for its "Adjust" button)
@@ -427,9 +470,11 @@ export default function HexMap({
     useEffect(() => () => { viewerMark.current?.remove(); }, []);
 
     const heatValues = routeHeat ? values : null;
-    // Route lines: a solid line (the shortest route dashed) and a wide invisible line on top that catches the pointer.
-    // On the dark satellite imagery each line also gets a dark edge underneath so it stands out, as Google draws routes.
-    // The selected route is drawn last, on top; routes not seen before grow in one after another.
+    // Route lines: a solid line (the shortest route dashed) on an edge a deeper shade of its colour, so it stands out on the
+    // dark imagery and the light maps alike (as Google draws routes), and a wide invisible line on top that catches the
+    // pointer. Once there are several routes only the selected one stands out, with chevrons for the way it runs; the
+    // others step back (thin and faint) until one is pointed at or clicked. The selected route is drawn last, on top;
+    // routes not seen before grow in one after another.
     useEffect(() => {
         const m = map.current;
         if (!m) return;
@@ -442,29 +487,41 @@ export default function HexMap({
         const tone = (BASEMAPS[basemap] || BASEMAPS.satellite).tone;
         const look = routeColours || routePalette(null);
         const palette = look[tone];
-        const shown = locked ? routes.filter(r => r.kind === selected) : routes;
-        const ordered = [...shown].sort((a, b) => (a.kind === selected) - (b.kind === selected));
+        const ordered = [...routes].sort((a, b) => (a.kind === selected) - (b.kind === selected));
         const group = L.layerGroup().addTo(m);
         const fresh = [];
         const colorFor = colors || (v => v);
+        const several = routes.length > 1;
+        // Where a changed route leaves the original: a soft light under those stretches
+        if (!faded) {
+            for (const path of changed || []) {
+                L.polyline(path, {
+                    pane: 'routes', renderer: renderers.current.routes, lineCap: 'round', lineJoin: 'round', interactive: false,
+                    color: tone === 'dark' ? '#fff3b0' : '#ffd84d', weight: 16, opacity: tone === 'dark' ? 0.45 : 0.6, className: 'route-changed',
+                }).addTo(group);
+            }
+        }
         for (const r of ordered) {
             const path = r.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
             const on = r.kind === selected && !faded;
+            const back = !on && !faded && several;           // another route of the set: faint until clicked
             const dim = faded || (chosen && r.kind !== chosen);
-            const weight = on ? 6 : 4.25;
+            const weight = on ? 6 : back ? 3.5 : 4.25;
             // The selected route in the heatmap's colours, stretch by stretch, on a casing that sets it off the map
             const stretches = on && heatValues ? heatStretches(r.geometry.coordinates, heatValues) : [];
             const heated = stretches.length > 0;
             const dashed = r.kind === 'shortest' && !heated;     // the base route: plain square-ended dashes
-            const edge = (tone === 'dark' || heated) && L.polyline(path, {
+            const edgeOpacity = dim ? 0.22 : back ? 0.2 : heated ? (tone === 'dark' ? 0.7 : 0.6) : r.kind === 'shortest' ? 0.6 : 0.95;
+            const lineOpacity = dim ? 0.35 : back ? 0.42 : 1;
+            const edgeWidth = weight + (heated ? 4 : 3);
+            const edge = L.polyline(path, {
                 pane: 'routes', renderer: renderers.current.routes, lineCap: 'round', lineJoin: 'round', interactive: false,
-                color: heated ? (tone === 'dark' ? '#121318' : '#ffffff') : look.edges[r.kind], weight: weight + (heated ? 4 : 3.5),
-                opacity: dim ? 0.25 : heated ? (tone === 'dark' ? 0.7 : 1) : r.kind === 'shortest' ? 0.6 : 0.95,
+                color: heated ? (tone === 'dark' ? '#121318' : '#1f2128') : look.edges[r.kind], weight: edgeWidth, opacity: edgeOpacity,
             }).addTo(group);
             const isFresh = !state.drawn.has(routeKey(r));
             const line = heated ? null : L.polyline(path, {
                 pane: 'routes', renderer: renderers.current.routes, lineCap: dashed ? 'butt' : 'round', lineJoin: dashed ? 'miter' : 'round', interactive: false,
-                color: palette[r.kind], weight, opacity: dim ? 0.35 : on ? 1 : 0.85, dashArray: dashed ? (on ? '12 7' : '9 6') : undefined,
+                color: palette[r.kind], weight, opacity: lineOpacity, dashArray: dashed ? (on ? '12 7' : '9 6') : undefined,
             }).addTo(group);
             // a new route grows in as its casing; its colours follow once it has grown (route-heat in global.css)
             const parts = stretches.map(part => L.polyline(part.path, {
@@ -480,6 +537,27 @@ export default function HexMap({
                     }).addTo(group);
                 }
             }
+            // The way the selected route runs: white chevrons with a thin dark outline, so they show on any colour under them
+            // (the pale lines over the imagery, the deep ones on the light maps, the heatmap's colours from blue through
+            // near-white). A new route shows them once it has grown.
+            if (on && path.length > 1) {
+                const arrows = L.layerGroup().addTo(group);
+                let first = isFresh && !reducedMotion();
+                const draw = () => {
+                    arrows.clearLayers();
+                    for (const chevron of chevrons(m, path)) {
+                        const strokes = [['#15161b', 4.5, dim ? 0.2 : 0.55], ['#ffffff', 2.25, dim ? 0.4 : 1]].map(([color, w, opacity]) => L.polyline(chevron, {
+                            pane: 'routes', renderer: renderers.current.routes, lineCap: 'round', lineJoin: 'round', interactive: false,
+                            color, weight: w, opacity, className: 'route-arrow',
+                        }).addTo(arrows));
+                        if (first) for (const stroke of strokes) stroke.getElement?.()?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 900, easing: 'ease-out', fill: 'backwards' });
+                    }
+                    first = false;
+                };
+                draw();
+                m.on('zoomend', draw);
+                state.stops.push(() => m.off('zoomend', draw));
+            }
             const hit = L.polyline(path, {
                 pane: 'routes', renderer: renderers.current.routes, color: '#000000', weight: 22, opacity: 0, interactive: true, bubblingMouseEvents: false,
             }).addTo(group);
@@ -494,10 +572,11 @@ export default function HexMap({
                 return best ? m.layerPointToLatLng(best) : latlng;
             };
             // Under the pointer the line thickens a little (no card: a click pins the route's card)
+            // a faint route comes forward while it is pointed at
             const strokes = [line, ...parts].filter(Boolean);
             const thicken = by => {
-                for (const stroke of strokes) stroke.setStyle({ weight: weight + by });
-                edge?.setStyle({ weight: weight + (heated ? 4 : 3.5) + by });
+                for (const stroke of strokes) stroke.setStyle({ weight: weight + by, ...(back ? { opacity: by ? 0.9 : lineOpacity } : {}) });
+                edge.setStyle({ weight: edgeWidth + by, ...(back ? { opacity: by ? 0.6 : edgeOpacity } : {}) });
             };
             hit.on('mouseover', e => { thicken(1.75); latest.current.onRouteHover?.(r.kind, nearest(e.latlng)); });
             hit.on('mouseout', () => { thicken(0); latest.current.onRouteHover?.(null); });
@@ -511,7 +590,7 @@ export default function HexMap({
             state.drawn.add(routeKey(r));
         });
         state.group = group;
-    }, [routes, selected, chosen, locked, basemap, faded, traffic, routeColours, heatValues, colors]);
+    }, [routes, changed, selected, chosen, basemap, faded, traffic, routeColours, heatValues, colors]);
 
     // Fly to the routes, keeping them clear of the panels
     useEffect(() => {

@@ -14,6 +14,12 @@ export const ROUTE_EDGES = { shortest: '#2a2c31', efficient: '#e2599a', balanced
 export const ROUTE_COLORS = ROUTE_LINES.light;
 export const ROUTE_LABELS = { shortest: 'Shortest', efficient: 'Efficient', balanced: 'Balanced', preferred: 'Best match' };
 
+// The stops, numbered in riding order (the map's pins and the fields' badges): from amber to blue, a clear step each, so the
+// later a stop comes the bluer it is. One colour per stop the API takes (ride-points.mjs MAX_VIA); the middle one leans teal
+// so it reads as between the two, not as a green of its own.
+export const STOP_COLOURS = ['#f5a524', '#14ad9c', '#3f74ff'];
+export const stopColour = i => STOP_COLOURS[Math.max(0, Math.min(i, STOP_COLOURS.length - 1))];
+
 // ---- Cell colours (poor match -> good match) -------------------------------------------------------------------
 // Two built-in schemes and a custom one:
 //   aurora   blue -> lavender -> pink, the app's own colours

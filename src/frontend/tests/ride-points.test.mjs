@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    LOOP_MAX_KM, LOOP_MIN_KM, MAX_VIA, NO_POINTS, addStop, effective, getPoint, hasLength, isComplete, placesOf, reachM, reachOf, removeStop, rideFields,
+    LOOP_MAX_KM, LOOP_MIN_KM, MAX_VIA, NEW_RIDE_POINTS, NO_POINTS, addStop, backToStart, effective, needsLength, getPoint, hasLength, isComplete, placesOf, reachM, reachOf, removeStop, rideFields,
     movePoint, orderOf, sameRide, setLoop, setPoint, swapPoints, viaId, viaIndex, withDefaults,
 } from '../src/lib/ride-points.mjs';
 
@@ -144,4 +144,27 @@ test('field ids', () => {
     assert.equal(getPoint(p, 'destination'), B);
     assert.equal(getPoint(p, 'via0'), C);
     assert.equal(getPoint(p, 'via1'), null);
+});
+
+test('a new ride asks for a place to pass first; left empty it is not part of the ride', () => {
+    assert.deepEqual(NEW_RIDE_POINTS.via, [null]);
+    const p = { ...NEW_RIDE_POINTS, origin: A, destination: B };
+    assert.equal(isComplete(p), true);
+    assert.deepEqual(rideFields(p), rideFields({ ...NO_POINTS, origin: A, destination: B }));
+    assert.equal(sameRide(p, { ...NO_POINTS, origin: A, destination: B }), true);
+});
+
+test('back to the start has no length until one is chosen', () => {
+    const p = backToStart({ ...NEW_RIDE_POINTS, origin: A, destination: B });
+    assert.equal(p.destination, null);
+    assert.equal(isComplete(p), true);                   // Confirm can be pressed: it asks for the length first
+    assert.equal(needsLength(p), true);
+    assert.equal(reachOf(p), null);                      // no circle on the map yet
+    const chosen = backToStart(p, 20);
+    assert.equal(needsLength(chosen), false);
+    assert.equal(rideFields(chosen).loop_m, 20000);
+    assert.equal(backToStart(p, 500).loop.km, LOOP_MAX_KM);
+    const through = setPoint(p, viaId(0), C);           // a place to pass: it sets the length, none is asked for
+    assert.equal(needsLength(through), false);
+    assert.deepEqual(rideFields(through), { origin: { lat: 42.35, lon: -71.1 }, via: [{ lat: 42.34, lon: -71.09 }] });
 });

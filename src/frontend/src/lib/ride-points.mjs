@@ -7,6 +7,8 @@
 export const MAX_VIA = 3;                                  // the API accepts this many (loops.MAX_VIA)
 export const LOOP_MIN_KM = 3, LOOP_MAX_KM = 60, LOOP_DEFAULT_KM = 15;   // the API: loop_m between 3000 and 60000
 export const NO_POINTS = { origin: null, destination: null, via: [], loop: null };
+// A new ride's fields: the start, then a place to pass (optional, filled first), then the destination
+export const NEW_RIDE_POINTS = { ...NO_POINTS, via: [null] };
 
 // The id of a field: 'origin', 'destination', or 'via0', 'via1', ... for the stops in order
 export const viaId = i => `via${i}`;
@@ -32,7 +34,10 @@ export function setPoint(points, id, point) {
 
 export const addStop = points => (points.via.length >= MAX_VIA ? points : { ...points, via: [...points.via, null] });
 export const removeStop = (points, i) => ({ ...points, via: points.via.filter((_, j) => j !== i) });
-export const setLoop = (points, km) => ({ ...points, loop: km ? { km: Math.min(LOOP_MAX_KM, Math.max(LOOP_MIN_KM, Math.round(km))) } : null });
+const clampKm = km => Math.min(LOOP_MAX_KM, Math.max(LOOP_MIN_KM, Math.round(km)));
+export const setLoop = (points, km) => ({ ...points, loop: km ? { km: clampKm(km) } : null });
+// Back to the start ("Same as start"): a round trip whose length is not chosen yet (km null) unless one is given
+export const backToStart = (points, km = null) => ({ ...points, destination: null, loop: { km: km ? clampKm(km) : null } });
 
 // Start and destination change places and the stops come in the opposite order; a loop has only its start
 export function swapPoints(points) {
@@ -60,14 +65,17 @@ export function movePoint(points, from, to) {
 
 // A round trip without stops: its length is asked for. With stops they decide the length and the km are not used.
 export const hasLength = points => { const p = effective(points); return !!p.loop && p.via.length === 0; };
+// ... and it has not been chosen yet: the ride cannot be planned until it is
+export const needsLength = points => hasLength(points) && !withDefaults(points).loop.km;
 
-// What is planned: no empty stops; a round trip has no destination
+// What is planned: no empty stops; a round trip has no destination (its km may still be null: needsLength)
 export function effective(points) {
     const p = withDefaults(points);
     if (p.loop) return { origin: p.origin, destination: null, via: p.via.filter(Boolean), loop: { km: p.loop.km } };
     return { origin: p.origin, destination: p.destination, via: p.via.filter(Boolean), loop: null };
 }
 
+// Every point is set (a round trip needs only its start; its length may still be asked for: needsLength)
 export const isComplete = points => {
     const p = effective(points);
     return !!p.origin && (!!p.loop || !!p.destination);
@@ -105,5 +113,5 @@ export const reachM = km => (km * 1000) / CIRCUITY / SIDES / Math.sin(Math.PI / 
 // {lat, lng, radius_m} of the circle the map draws round the start while a loop's length is chosen; null otherwise
 export function reachOf(points) {
     const p = effective(points);
-    return hasLength(p) && p.origin ? { lat: p.origin.lat, lng: p.origin.lng, radius_m: reachM(p.loop.km) } : null;
+    return hasLength(p) && p.origin && p.loop.km ? { lat: p.origin.lat, lng: p.origin.lng, radius_m: reachM(p.loop.km) } : null;
 }

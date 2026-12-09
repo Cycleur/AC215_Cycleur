@@ -11,7 +11,11 @@ export const metadata = {
     description: 'Scenic cycling routes for the views you want',
     // Installed on an iPhone home screen: open full screen, with the app's own name and icon
     appleWebApp: { capable: true, title: 'Cycleur', statusBarStyle: 'black-translucent' },
-    icons: { icon: '/icon-192.png', apple: '/apple-touch-icon.png' },
+    // the browser tab: the black mark on a clear ground (the home screen icon keeps its white tile)
+    icons: {
+        icon: [{ url: '/favicon-48.png', sizes: '48x48', type: 'image/png' }, { url: '/favicon.png', sizes: '192x192', type: 'image/png' }],
+        apple: '/apple-touch-icon.png',
+    },
     // Older iOS only reads the apple- prefixed tag (Next.js writes mobile-web-app-capable)
     other: { 'apple-mobile-web-app-capable': 'yes' },
 };

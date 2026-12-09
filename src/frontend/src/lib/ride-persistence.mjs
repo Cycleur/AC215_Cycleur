@@ -12,6 +12,8 @@ export function describeRide(ride) {
     // the photo the ride was described with, only when there is one: a version without it stays byte for byte as it was
     // saved before photos existed (saved versions are compared by their hash)
     if (ride.asked_image) data.asked_image = ride.asked_image;
+    // ... and where the version came from (lib/versions.mjs), likewise only when known
+    if (ride.origin) data.origin = ride.origin;
     const records = [];
     function append(items, lane) {
         for (const original of items) {
@@ -23,8 +25,12 @@ export function describeRide(ride) {
     const route = [];
     if (ride.asked || ride.asked_image) route.push({ id: `${versionId}-question`, role: 'user', text: ride.asked || '',
         ...(ride.asked_image ? { image: ride.asked_image } : {}) });
-    if (ride.result && ride.summary) route.push({ id: `${versionId}-result`, role: 'assistant', text: ride.summary });
+    if (ride.result && ride.summary) route.push({ id: `${versionId}-result`, role: 'assistant', text: ride.summary,
+        ...(ride.origin ? { origin: ride.origin } : {}) });
     append(route, 'route');
+    // What the app answered itself to a message after a route was chosen (the route could not be changed), and that message;
+    // the advisor's turns are saved by the API
+    append((ride.messages || []).filter(m => m.note || m.noted), 'messages');
     return { id: ride.id, metadata, version: { id: versionId, data }, messages: records };
 }
 

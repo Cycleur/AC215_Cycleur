@@ -112,12 +112,20 @@ export const HexField = L.Renderer.extend({
         L.DomUtil.setPosition(this._container, this._bounds.min);
         if (size.x !== this._w || size.y !== this._h || dpr !== this._dpr) {
             this._w = size.x; this._h = size.y; this._dpr = dpr;
-            this._container.width = Math.round(size.x * dpr);
-            this._container.height = Math.round(size.y * dpr);
             this._container.style.width = `${size.x}px`;
             this._container.style.height = `${size.y}px`;
         }
         if (!this._raf) this._draw(performance.now());
+    },
+
+    // The canvas holds pixels only while there are cells to draw. It is larger than the window and drawn at twice its
+    // resolution, so even blank it kept tens of MB of graphics memory; with the map tiles and the panels on top, Chrome
+    // ran short while the map zoomed and drew panels blank and tiles missing. (Resizing a canvas clears it, so its size
+    // is only set when it changes.)
+    _hold(active) {
+        const c = this._container;
+        const w = active ? Math.round(this._w * this._dpr) : 0, h = active ? Math.round(this._h * this._dpr) : 0;
+        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     },
 
     // ---- data -------------------------------------------------------------------------------------------------------
@@ -276,10 +284,12 @@ export const HexField = L.Renderer.extend({
         const ctx = this._ctx;
         if (!ctx || !this._map || !this._w) return false;
         const moving = this._advance(now);
+        const mode = this._mode;
+        const idle = mode === 'off' || mode === 'hidden' || !this._cells.size;
+        this._hold(!idle);
+        if (idle) return moving;
         ctx.setTransform(this._dpr, 0, 0, this._dpr, 0, 0);
         ctx.clearRect(0, 0, this._w, this._h);
-        const mode = this._mode;
-        if (mode === 'off' || mode === 'hidden' || !this._cells.size) return moving;
 
         const map = this._map;
         const zoom = map.getZoom();

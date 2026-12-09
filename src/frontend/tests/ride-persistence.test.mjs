@@ -91,3 +91,22 @@ test('waiting for persisted context drains generated versions and selection chan
         assert.equal(writer.hasPending(), false);
     } finally { writer.cancel(); }
 });
+
+test('a version keeps where it came from only when known, and the notes of messages that changed nothing', () => {
+    const plain = describeRide(fixture);
+    assert.equal('origin' in plain.version.data, false);
+    assert.ok(plain.messages.every(m => !('origin' in m.data)));
+    const origin = { kind: 'refine', from: 'v-1', from_route: 'preferred', chain: 'quiet' };
+    const messages = [
+        ...(fixture.messages || []),
+        { id: 'refine-t1-user', turn_id: 't1', role: 'user', text: 'more traffic lights', noted: true },
+        { id: 'refine-t1-note', turn_id: 't1', role: 'assistant', text: 'I cannot change traffic lights yet', note: true },
+        { id: 'refine-t2-error', turn_id: 't2', role: 'assistant', text: 'failed', error: true, note: true },
+    ];
+    const described = describeRide({ ...fixture, origin, messages });
+    assert.deepEqual(described.version.data.origin, origin);
+    assert.deepEqual(described.messages.find(m => m.id === `${fixture.version_id}-result`).data.origin, origin);
+    const notes = described.messages.filter(m => m.lane === 'messages');
+    assert.deepEqual(notes.map(m => m.id), ['refine-t1-user', 'refine-t1-note']);
+    assert.ok(notes.every(m => m.version_id === fixture.version_id && m.data.route_version_id === fixture.version_id));
+});

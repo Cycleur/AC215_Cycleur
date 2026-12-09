@@ -6,14 +6,16 @@
 // only its mark, and the pointer over it shows what it holds. Drag a chip to change the order (or Alt + ← / → in its
 // field): whatever ends up first is the start and last the destination, the rest are the stops in order.
 // There is no switch between a route and a round trip: the kind follows the points. "Same as start" in the destination
-// makes the ride end where it started: with stops it goes through them and back, without any a length is asked for
-// (the map shows how far a loop of that length reaches). × on "Back to start" makes it a route again.
+// makes the ride end where it started: with stops it goes through them and back, without any a length is asked for once
+// Confirm is pressed (in the conversation, which holds the slider; the map shows how far a loop of that length reaches).
+// × on "Back to start" makes it a route again. A new ride has an empty stop before the destination: it is filled first.
 // The rider's own position (shared with the map) is the start to begin with (origin.here), marked with the locate icon.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import DataService from '@/services/DataService';
 import { Icon, Spinner } from './icons';
 import { reducedMotion } from './spring';
-import { LOOP_DEFAULT_KM, LOOP_MAX_KM, LOOP_MIN_KM, MAX_VIA, getPoint, hasLength, reachM, viaId, viaIndex } from '@/lib/ride-points.mjs';
+import { stopColour } from './palette';
+import { MAX_VIA, getPoint, hasLength, viaId, viaIndex } from '@/lib/ride-points.mjs';
 
 const WAIT_MS = 350;      // after the last keystroke
 const MIN_CHARS = 3;
@@ -22,7 +24,7 @@ const NARROW_PX = 76;     // a chip this narrow shows only its mark (as in the C
 const TIP_DELAY_MS = 320; // as in the CSS
 const fieldInfo = id => (id === 'origin' ? { name: 'Start', placeholder: 'Choose a starting point' }
     : id === 'destination' ? { name: 'Destination', placeholder: 'Choose a destination' }
-        : { name: `Stop ${viaIndex(id) + 1}`, placeholder: 'Choose a stop' });
+        : { name: `Stop ${viaIndex(id) + 1}`, placeholder: 'A place to pass (optional)' });
 
 export const pointLabel = point => (point ? point.name || `Pin ${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}` : '');
 
@@ -48,20 +50,22 @@ const rubber = (over, size) => (over * size * 0.55) / (size + 0.55 * Math.abs(ov
 
 function Badge({ which, point }) {
     const stop = viaIndex(which);
-    if (stop >= 0) return <span className="rp-badge via">{stop + 1}</span>;
+    if (stop >= 0) return <span className="rp-badge via" style={{ background: stopColour(stop) }}>{stop + 1}</span>;
     if (which === 'origin' && point?.here) return <span className="rp-badge here"><Icon name="locate" size={14} /></span>;
     return <span className={`rp-badge ${which}`} />;
 }
 
 // draft: {origin, destination, via: [...], loop: {km} or null} as shown, each point {lat, lng, name?} or null (ride-points.mjs).
-// armed: the id of the field the next map tap fills. within(point): inside an outline on the map. regionFor(id): the region id
+// armed: the id of the field the next map tap fills. wanted: the field the conversation asks for (its outline pulses).
+// within(point): inside an outline on the map. regionFor(id): the region id
 // to search the places typed in that field. onArm(id|null), onSet(id, point|null), onMove(from, to) (places in riding
-// order), onConfirm, onCancel, onAddStop(), onRemoveStop(i), onLoop(km or null: back to a route with a destination).
-export default function RoutePicker({ draft, armed, busy, canConfirm, canCancel, within, regionFor, onArm, onSet, onMove, onConfirm, onCancel,
-    onAddStop, onRemoveStop, onLoop }) {
+// order), onConfirm, onCancel, onAddStop(), onRemoveStop(i), onBackToStart() ("Same as start"), onEndElsewhere() (back to a
+// route with a destination).
+export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, canCancel, within, regionFor, onArm, onSet, onMove, onConfirm, onCancel,
+    onAddStop, onRemoveStop, onBackToStart, onEndElsewhere }) {
     const loop = !!draft.loop;
     const ids = ['origin', ...draft.via.map((_, i) => viaId(i)), ...(loop ? [] : ['destination'])];
-    const lengthAsked = hasLength(draft);
+    const lengthShown = hasLength(draft) && !!draft.loop.km;       // a loop's length, once it is chosen
     const [typing, setTyping] = useState(null);     // {which, text} while a field is being typed in
     const [places, setPlaces] = useState([]);
     const [active, setActive] = useState(0);
@@ -278,6 +282,7 @@ export default function RoutePicker({ draft, armed, busy, canConfirm, canCancel,
                     return (
                         <div key={key} ref={el => { if (el) chipEls.current.set(key, el); else chipEls.current.delete(key); }}
                             className="rp-chip" data-kind={stop ? 'via' : which} data-armed={armed === which || undefined}
+                            data-wanted={(wanted === which && !point) || undefined}
                             data-filled={point ? '' : undefined} data-open={(which === 'destination' && !point) || undefined}
                             data-dragging={sorting === key || undefined}
                             onPointerDown={e => press(chip, e)} onPointerMove={slide} onPointerUp={e => drop(e, false)}
@@ -295,7 +300,7 @@ export default function RoutePicker({ draft, armed, busy, canConfirm, canCancel,
                                     onKeyDown={e => keys(which, e)} />
                                 {which === 'destination' && !point && !(own && typing.text) && !busy && draft.origin && (
                                     <button type="button" className="rp-same" title="End where the ride starts: a round trip" aria-label="Same as start"
-                                        onMouseDown={e => e.preventDefault()} onClick={() => { setTyping(null); onLoop(LOOP_DEFAULT_KM); }}>
+                                        onMouseDown={e => e.preventDefault()} onClick={() => { setTyping(null); onBackToStart(); }}>
                                         <Icon name="loop" size={14} /><span>Same as start</span>
                                     </button>
                                 )}
@@ -320,29 +325,23 @@ export default function RoutePicker({ draft, armed, busy, canConfirm, canCancel,
                     );
                 })}
                 {loop && (
-                    <div className="rp-chip rp-back" data-length={lengthAsked || undefined}
+                    <div className="rp-chip rp-back" data-length={lengthShown || undefined}
                         ref={el => { if (el) chipEls.current.set('back', el); else chipEls.current.delete('back'); }}
                         onPointerEnter={e => {
                             const el = e.currentTarget;
-                            if (e.pointerType === 'mouse' && !lengthAsked && el.clientWidth <= NARROW_PX) setTip({ key: 'back', instant: e.timeStamp - tipSeen.current < 500, at: e.timeStamp });
+                            if (e.pointerType === 'mouse' && el.clientWidth <= NARROW_PX) setTip({ key: 'back', instant: e.timeStamp - tipSeen.current < 500, at: e.timeStamp });
                         }}
                         onPointerLeave={unhover}>
                         <div className="rp-in">
                             <span className="rp-badge back"><Icon name="loop" size={14} /></span>
-                            {lengthAsked ? (
-                                <label className="rp-length" title={`About how long the loop should be. It usually reaches ${(reachM(draft.loop.km) / 1000).toFixed(1)} km from the start (the dashed circle)`}>
-                                    <input type="range" min={LOOP_MIN_KM} max={LOOP_MAX_KM} step={1} value={draft.loop.km} disabled={busy}
-                                        aria-label="Loop length in kilometres" onChange={e => onLoop(Number(e.target.value))} />
-                                    <output>{draft.loop.km} km</output>
-                                </label>
-                            ) : <span className="rp-back-label">Back to start</span>}
+                            <span className="rp-back-label">Back to start{lengthShown && <b> · {draft.loop.km} km</b>}</span>
                             {!busy && (
                                 <button type="button" className="rp-x" aria-label="End somewhere else" title="End somewhere else"
-                                    onClick={() => { setTip(null); onLoop(null); requestAnimationFrame(() => inputs.current.destination?.focus()); }}>×</button>
+                                    onClick={() => { setTip(null); onEndElsewhere(); requestAnimationFrame(() => inputs.current.destination?.focus()); }}>×</button>
                             )}
                         </div>
                         {tip?.key === 'back' && (
-                            <span className="rp-tip" aria-hidden="true" data-instant={tip.instant || undefined}><b>Round trip</b>Back to start</span>
+                            <span className="rp-tip" aria-hidden="true" data-instant={tip.instant || undefined}><b>Round trip</b>Back to start{lengthShown && ` · ${draft.loop.km} km`}</span>
                         )}
                     </div>
                 )}

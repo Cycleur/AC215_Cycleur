@@ -59,6 +59,9 @@ const DataService = {
     RemoveAvatar: expectedUid => historyRequest('/users/me/avatar', 'DELETE', undefined, undefined, expectedUid),
     Rides: (signal, expectedUid) => historyRequest('/rides', 'GET', undefined, signal, expectedUid),
     GetRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'GET', undefined, signal, expectedUid),
+    // One saved version of a ride (its routes, scores and the route chosen in it), its conversation as `messages`
+    GetRideVersion: (id, versionId, signal, expectedUid) => historyRequest(`/rides/${encodeURIComponent(id)}?version_id=${encodeURIComponent(versionId)}`,
+        'GET', undefined, signal, expectedUid),
     SaveRide: (id, body, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'PUT', body, signal, expectedUid),
     DeleteRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'DELETE', undefined, signal, expectedUid),
     ClearRides: (signal, expectedUid) => historyRequest('/rides', 'DELETE', undefined, signal, expectedUid),
@@ -114,6 +117,21 @@ const DataService = {
             if (event.type === 'error') throw new Error(event.detail);
             onEvent(event);
         }
+    },
+    // A message after a route was chosen: resolves with {understood, cells, result}. understood.intent 'question': nothing
+    // else came (ask the advisor); 'refine': result is the changed routes (result.refine says how it went). Rejects on an
+    // `error` event, with its status and code (409 scores_expired: the ride's live scores are no longer kept).
+    RouteRefine: async (body, onEvent, signal) => {
+        const response = await post('/route/refine', body, signal);
+        const out = { understood: null, cells: null, result: null };
+        for await (const event of readNdjson(response.body)) {
+            if (event.type === 'error') throw Object.assign(new Error(event.detail), { status: event.status, code: event.code });
+            if (event.type === 'understood') out.understood = event;
+            else if (event.type === 'cells') out.cells = event.values;
+            else if (event.type === 'result') out.result = event;
+            onEvent(event);
+        }
+        return out;
     },
     // The areas we cover: [{region_id, name, bbox: [west, south, east, north], timezone}]
     Regions: async () => (await request('/regions')).regions,

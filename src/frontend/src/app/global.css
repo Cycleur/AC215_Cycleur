@@ -111,6 +111,10 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 .app[data-resizing], .app[data-resizing] * { cursor: col-resize !important; user-select: none; }
 .map { isolation: isolate; background: var(--page); }
+/* Where tiles have not come in yet (zooming out, or flying somewhere new) the map shows its background: the page colour,
+   not Leaflet's light grey, and on the aerial photos a dark earth tone close to theirs, so it does not flash light */
+.map.leaflet-container { background: var(--page); }
+.app[data-base="satellite"] .map.leaflet-container { background: #272822; }
 .map-overlay { position: absolute; inset: 0; z-index: 2; pointer-events: none; transition: opacity 140ms ease; }
 .map-overlay.zooming { opacity: 0; }
 .hex-field { pointer-events: none; }
@@ -522,7 +526,6 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     white-space: nowrap; font-size: 12.5px; color: var(--ink);
 }
 .route-info.pinned .ri-body { pointer-events: auto; }
-.route-info.pinned .ri-body::after { content: ""; position: absolute; left: 100%; top: -6px; bottom: -6px; width: 112px; }   /* keeps hover across the gap */
 .ri-shadow { position: absolute; inset: 0; pointer-events: none; filter: drop-shadow(0 0 0.6px rgba(0, 0, 0, 0.35)) drop-shadow(0 6px 14px rgba(30, 30, 60, 0.18)); }
 .ri-goo { position: absolute; left: -14px; top: -14px; bottom: -14px; right: -130px; filter: url(#goo); }
 .ri-blob { position: absolute; background: var(--surface); }
@@ -547,9 +550,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .ri-action.on { color: var(--c); }
 .ri-action:active { scale: 0.9; }
 .route-info.open .ri-dot.one, .route-info.open .ri-action.one { transform: translateX(54px) scale(1); }
-.route-info.open .ri-dot.two, .route-info.open .ri-action.two { transform: translateX(104px) scale(1); transition-delay: 45ms; }
 .route-info.open .ri-action { opacity: 1; pointer-events: auto; transition: transform var(--spring-bounce-dur) var(--spring-bounce), opacity 220ms ease 90ms, scale 160ms var(--press); }
-.route-info.open .ri-action.two { transition-delay: 45ms, 135ms, 0s; }
 
 /* ---- Conversation: a floating panel next to the sidebar, plain text on frosted white ---------------------------- */
 .convo {
@@ -588,6 +589,9 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     container-type: size; opacity: 0;
 }
 .convo-glow > i, .convo-flash > i { position: absolute; inset: 0; border-radius: inherit; }
+/* off, the light is not there at all: its turning squares are far larger than the panel, and with the light outside the
+   panel nothing clips them, so even unseen they added to the graphics memory the map needs while it zooms */
+.convo-glow[data-glow="off"] { display: none; }
 /* the steady light (line, band, swells) is one layer, so lighting up can reveal it as a whole; it reaches --lit past the
    panel (room for the glow outside) and its layers sit back on the panel */
 .convo-glow, .convo-flash { --lit: 40px; }
@@ -846,6 +850,136 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .route-name::before { content: ""; display: inline-block; width: 14px; height: 3px; margin-right: 8px; border-radius: 2px; vertical-align: middle; background: var(--c); }
 .route-name.dashed::before { background: repeating-linear-gradient(90deg, var(--c) 0 4px, transparent 4px 7px); }
 .note { font-size: 12.5px; color: var(--ink-4); }
+/* What the app says by itself (lib/conversation.mjs): its guides and questions read a step larger than the replies, and the
+   Next box under the newest reply (what to do now) is the clearest thing in the conversation: a neutral card with a compass
+   in the cover's two colours. Its needle swings round to the new step when the box comes, then sways now and then. */
+.guide { font-size: 15px; color: var(--ink); }
+.guide b { font-weight: 650; }
+.next {
+    display: grid; grid-template-columns: 24px 1fr; column-gap: 10px; row-gap: 2px; align-items: start;
+    margin-top: 2px; padding: 12px 14px 13px; border-radius: 12px;
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
+    font-size: 15px; line-height: 1.45; color: var(--ink);
+}
+.next-ico { grid-row: 1; grid-column: 1; width: 24px; height: 24px; display: grid; place-items: center; }
+.next-title { grid-row: 1; grid-column: 2; justify-self: start; font-size: 15px; font-weight: 650; line-height: 24px; letter-spacing: -0.005em; }
+.next-body { grid-column: 2; display: grid; gap: 5px; }
+.next-needle, .next-sway { transform-box: view-box; transform-origin: 12px 12px; }
+.next-needle { animation: needle-find 1200ms both; }
+.next-sway { animation: needle-sway 5200ms ease-in-out 1200ms infinite; }
+/* swings in from behind, overshoots north and settles like a real needle */
+@keyframes needle-find {
+    0% { transform: rotate(-220deg); animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); }
+    48% { transform: rotate(22deg); animation-timing-function: ease-in-out; }
+    66% { transform: rotate(-11deg); animation-timing-function: ease-in-out; }
+    81% { transform: rotate(5deg); animation-timing-function: ease-in-out; }
+    92% { transform: rotate(-2deg); animation-timing-function: ease-in-out; }
+    100% { transform: rotate(0deg); }
+}
+/* rests, then a small searching wobble */
+@keyframes needle-sway {
+    0%, 60%, 100% { transform: rotate(0deg); }
+    68% { transform: rotate(-16deg); }
+    76% { transform: rotate(11deg); }
+    83% { transform: rotate(-6deg); }
+    89% { transform: rotate(3deg); }
+    94% { transform: rotate(-1deg); }
+}
+.choice, .setup { display: flex; flex-direction: column; gap: 8px; }
+.choice-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill {
+    height: 30px; padding: 0 13px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink);
+    box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06); font: inherit; font-size: 13px; font-weight: 550; white-space: nowrap;
+    cursor: pointer; transition: transform 160ms var(--press), background-color 150ms ease;
+}
+.pill:active { transform: scale(0.97); }
+@media (hover: hover) { .pill:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--fill); } }
+/* picked: a length, or the answer given on an earlier card */
+.pill[aria-pressed="true"] { background: var(--solid); color: var(--on-solid); }
+.pill:disabled { cursor: default; opacity: 0.5; }
+.pill:disabled:active { transform: none; }
+.pill[aria-pressed="true"]:disabled { opacity: 0.8; }
+/* the recommended answer: in the stops' amber, first */
+.pill.recommended { background: #f5a524; color: #1a1a1a; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.pill.recommended small { margin-left: 6px; font-size: 11px; font-weight: 600; opacity: 0.7; }
+.pill.recommended[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
+@media (hover: hover) { .pill.recommended:hover:not(:disabled) { background: #e8971a; } }
+.pill.solid { background: var(--solid); color: var(--on-solid); }
+@media (hover: hover) { .pill.solid:hover:not(:disabled) { background: var(--solid); opacity: 0.88; } }
+/* the loop's length, in its card: the slider and "about 12 km (10–14 km)" */
+.loop-length { display: flex; align-items: center; gap: 10px; }
+.loop-length input { flex: 1; min-width: 80px; accent-color: var(--solid); }
+.loop-length output { flex: none; color: var(--ink); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* no length chosen yet: the slider rests dim, and says so */
+.loop-length[data-empty] input { opacity: 0.45; }
+.loop-length[data-empty] output { color: var(--ink-4); font-weight: 500; }
+
+/* A version's number and where it came from, at the start of its turn, with a button that shows it alone on the map */
+/* What the routes were found for, before the answer: one quiet line that sums up every wish so far */
+.recap { font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+/* Under a changed ride's routes: the versions it was built from, as chips; a pressed chip shows that version on the map, and
+   the message it was asked with comes in under the row */
+.lineage { display: grid; gap: 8px; }
+.lineage-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12.5px; color: var(--ink-4); }
+.lineage-label { margin-right: 3px; }
+.lineage-arrow { color: var(--ink-4); font-size: 11px; }
+.lineage-chip {
+    height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink-2);
+    box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.05); font: inherit; font-size: 12.5px; font-weight: 600;
+    font-variant-numeric: tabular-nums; cursor: pointer; transition: transform 160ms var(--press), background-color 150ms ease, color 150ms ease;
+}
+.lineage-chip:active { transform: scale(0.96); }
+.lineage-chip[aria-pressed="true"] { background: var(--solid); color: var(--on-solid); box-shadow: none; }
+@media (hover: hover) { .lineage-chip:hover:not([aria-pressed="true"]) { background: var(--fill); } }
+.lineage-prompt {
+    padding: 8px 11px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent);
+    font-size: 13.5px; line-height: 1.45; color: var(--ink-2); animation: lineage-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.lineage-prompt b { margin-right: 4px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+@keyframes lineage-in { from { opacity: 0; transform: translateY(-3px); } }
+.lineage-prompt + .viewing-note { margin-top: -2px; }
+/* The start of each version's turn (and the line between turns): a bar across the conversation with its number, what it was
+   asked with (up to two lines, then "…") and under that where it came from. The bar is a button; the one of the version on
+   the map is lit. */
+.version-tag {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin: 16px 0 4px; padding: 8px 10px 8px 9px;
+    border: 0; border-radius: 12px; background: var(--surface); box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.05);
+    font: inherit; text-align: left; color: var(--ink-3); cursor: pointer;
+    transition: transform 160ms var(--press), background-color 150ms ease, box-shadow 150ms ease;
+}
+.version-tag:active { transform: scale(0.985); }
+.version-tag[aria-pressed="true"] {
+    background: color-mix(in srgb, #3f74ff 9%, var(--surface));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, #3f74ff 30%, transparent);
+}
+.version-n {
+    flex: none; height: 24px; display: inline-grid; place-items: center; padding: 0 9px; border-radius: 999px;
+    background: var(--bubble); font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink-2);
+    transition: background-color 150ms ease, color 150ms ease;
+}
+.version-tag[aria-pressed="true"] .version-n { background: var(--solid); color: var(--on-solid); }
+.version-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.version-said {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    font-size: 13.5px; line-height: 1.35; color: var(--ink);
+}
+.version-from { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 1.35; color: var(--ink-4); }
+.version-from b { font-weight: 600; color: #3f74ff; }
+.version-go { flex: none; display: inline-flex; color: var(--ink-4); transition: transform 160ms var(--press), color 150ms ease; }
+@media (hover: hover) {
+    .version-tag:hover:not([aria-pressed="true"]) { background: var(--fill); }
+    .version-tag:hover .version-go { color: var(--ink-2); transform: translateX(2px); }
+}
+/* While an earlier version is on the map: which one, under the message it was asked with */
+.viewing-note {
+    display: grid; gap: 4px; padding: 9px 12px; border-radius: 10px; font-size: 13px; color: var(--ink-2);
+    background: color-mix(in srgb, #3f74ff 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, #3f74ff 22%, transparent);
+    animation: lineage-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.viewing-note p { margin: 0; }
+.viewing-note b { font-weight: 650; color: var(--ink); }
+.viewing-note small { font-size: 12px; line-height: 1.45; color: var(--ink-3); }
 
 .answer { color: var(--ink-2); }
 .answer.error { color: #b4232a; }
@@ -895,7 +1029,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .app[data-view="home"] :is(.sidebar, .side-resizer, .side-scrim, .menu-button) {
     opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 200ms ease, visibility 0s linear 200ms;
 }
-.home-art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+/* the video's first frame behind it: shown at once (before the page runs, and while the video loads) */
+.home-art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; background: url(/home-landscape.jpg) center / cover no-repeat; }
 /* The landscape video (its soft focus and haze are part of the video), filling the screen and cropped at the sides */
 .home-art video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
 .home-center {
@@ -1224,6 +1359,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .composer-shell .glow, .ripple, .ripple::after { animation: none !important; }
     .composer-shell.activate .composer { animation: none; }
     .home-ideas { animation: none; }
+    .next-needle, .next-sway { animation: none; }
+    .lineage-prompt, .viewing-note { animation: fade-in 200ms ease both; }
     .catch { display: none; }
     .composer-shell.thinking .glow-rim { opacity: 1; }
     .composer-shell.thinking .glow-halo { opacity: 0.8; }
@@ -1265,7 +1402,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     font: inherit; font-size: 13.5px; text-overflow: ellipsis;
 }
 .rp-chip:focus-within .rp-in input { padding-right: 20px; }      /* the × sits over the end */
-/* the marks, as on the map: a ring for the start (the locate arrow when it is the rider), numbered stops, a pink end */
+/* the marks, as on the map: a ring for the start (the locate arrow when it is the rider), numbered stops (amber to blue,
+   palette.js stopColour), a pink end */
 .rp-badge {
     flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
     font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
@@ -1303,11 +1441,15 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 /* The round trip's end: back at the start; without stops it holds the length */
 .rp-chip.rp-back { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
 .rp-back-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 13.5px; }
-.rp-back[data-length] { flex: 2.2 1 0; min-width: 176px; }
-.rp-back[data-length] .rp-x { position: static; translate: none; opacity: 1; pointer-events: auto; background: transparent; box-shadow: none; margin-right: -4px; }
-.rp-length { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-.rp-length input { flex: 1; min-width: 50px; accent-color: var(--solid); }
-.rp-length output { min-width: 40px; text-align: right; color: var(--ink); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp-back[data-length] { flex: 1.4 1 0; }
+.rp-back-label b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+/* The field the conversation asks for (a wish waits for it, or the loop card asked for a stop): its outline breathes */
+.rp-chip[data-wanted]:not(:focus-within)::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 2px var(--ring); pointer-events: none;
+    animation: rp-wanted 1.8s ease-in-out infinite;
+}
+@keyframes rp-wanted { 0%, 100% { opacity: 0.15; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .rp-chip[data-wanted]:not(:focus-within)::after { animation: none; } }
 /* a narrow chip: only its mark; its field stays there (it can still take the focus, and then the chip widens) */
 @container rp (max-width: 76px) {
     .rp-in { justify-content: center; padding: 0; }
@@ -1850,16 +1992,22 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 /* the light Map and Plain styles, turned dark (the cells, routes and markers above them keep their colours) */
 :root[data-theme="dark"] .app:not([data-base="satellite"]) .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.88) contrast(0.9); }
-/* the white landscape of the home screen, at night */
-:root[data-theme="dark"] .home-art video { filter: invert(1) hue-rotate(180deg) brightness(0.8) contrast(1.05); }
+/* The home screen at night: its own dark grade of the landscape (HomeLandscape plays home-landscape-dark.mp4), and the
+   message box and its ideas a step lighter than the landscape, standing off it the way the white box does by day */
+:root[data-theme="dark"] .home-art { background-image: url(/home-landscape-dark.jpg); }
+:root[data-theme="dark"] .home { --home-box: #3a3a3d; }
+:root[data-theme="dark"] .home .composer, :root[data-theme="dark"] .home-ideas { background: var(--home-box); }
+:root[data-theme="dark"] .home-ideas::before { background: rgba(255, 255, 255, 0.09); }
+:root[data-theme="dark"] .home-ideas li[aria-selected="true"] { background: rgba(255, 255, 255, 0.07); }
 :root[data-theme="dark"] .home-search[data-list] .composer {
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 0.5px rgba(255, 255, 255, 0.12),
-        0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 18px -6px rgba(0, 0, 0, 0.45), 0 26px 52px -18px rgba(0, 0, 0, 0.6);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 0.5px rgba(255, 255, 255, 0.15),
+        0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 18px -6px rgba(0, 0, 0, 0.5), 0 26px 52px -18px rgba(0, 0, 0, 0.65);
 }
 :root[data-theme="dark"] .home .composer, :root[data-theme="dark"] .home .composer:focus-within {
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), inset 0 -1px 0 rgba(0, 0, 0, 0.3), 0 0 0 0.5px rgba(255, 255, 255, 0.12),
-        0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 18px -6px rgba(0, 0, 0, 0.45), 0 26px 52px -18px rgba(0, 0, 0, 0.6);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 -1px 0 rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(255, 255, 255, 0.15),
+        0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 18px -6px rgba(0, 0, 0, 0.5), 0 26px 52px -18px rgba(0, 0, 0, 0.65);
 }
+:root[data-theme="dark"] .home-ideas { box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.15), 0 8px 18px -6px rgba(0, 0, 0, 0.5), 0 26px 52px -18px rgba(0, 0, 0, 0.65); }
 :root[data-theme="dark"] .composer:focus-within { box-shadow: var(--bevel), 0 0 0 1px rgba(255, 255, 255, 0.18), var(--float-lg); }
 :root[data-theme="dark"] .composer.failed textarea::placeholder, :root[data-theme="dark"] .composer.failed .composer-secret::placeholder { color: #ff8a85; }
 :root[data-theme="dark"] .route-list button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.08); }

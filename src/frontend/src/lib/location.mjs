@@ -4,6 +4,7 @@
 export const MOVING_MPS = 1.0;          // at or above this speed the direction of travel is trusted over the compass
 export const MIN_TURN_DEG = 2;          // a heading that moves less than this is ignored (the compass jitters)
 export const FOCUS_BOX_M = 500;         // the box the map flies to when it centres on the rider
+export const CITY_BOX_M = 30000;        // the box the map opens on round the rider: about a city and its edges (Greater Boston)
 
 const finite = x => typeof x === 'number' && Number.isFinite(x);
 
