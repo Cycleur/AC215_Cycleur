@@ -16,7 +16,7 @@ APP = os.environ.get("APP_URL", "http://localhost:3000")
 PROJECT = os.environ.get("FIREBASE_PROJECT_ID", "organic-victory-508017-v9")
 # A 1.6 km ride in the Boston test area whose cells all have precomputed scores, so no Model Service is needed
 RIDE = {"origin": {"lat": 42.3685, "lon": -71.0932}, "destination": {"lat": 42.3636, "lon": -71.1050},
-        "text": "quiet shady streets"}
+        "text": "quiet shady streets", "region_id": "city_ma_boston_big"}
 
 
 def guest_token():

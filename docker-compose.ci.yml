@@ -2,7 +2,8 @@
 #   docker compose -f docker-compose.ci.yml up --build      then open http://localhost:3000
 # - The wish is read by the keyword stand-in (LLM_PROVIDER=mock, api/fake_llm.py), not Gemini.
 # - Routes are planned in the Boston test area that ships with the API image (src/api-service/tests/data/regions),
-#   with its precomputed scores: no bucket, no Model Service, no GPU.
+#   on its test road network (tests/data/networks: the API routes only on networks), with its precomputed scores and
+#   the model's yardstick from tests/data/yardstick.parquet: no bucket, no Model Service, no GPU.
 # - Sign-in tokens are checked the way Firebase's Auth emulator mode checks them (FIREBASE_AUTH_EMULATOR_HOST): right
 #   project and issuer, signature not checked. So the system test makes its own test token and no real account is
 #   created. Never set it in the cloud: src/deployment sets the services' environment itself.
@@ -15,7 +16,8 @@ services:
     environment:
       LLM_PROVIDER: mock
       REGIONS_ROOT: /app/tests/data/regions
-      DEFAULT_REGION: city_ma_boston_big
+      NETWORKS_ROOT: /app/tests/data/networks
+      YARDSTICK_FILE: /app/tests/data/yardstick.parquet
       FIREBASE_AUTH_EMULATOR_HOST: localhost:9099
     ports:
       - "127.0.0.1:9000:9000"
