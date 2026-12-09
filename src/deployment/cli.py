@@ -124,6 +124,8 @@ def env_for(service, client, model_concurrency):
             "RAG_SERVICE_URL": client.get_service(name=f"{PARENT}/services/greenpath-rag-service").uri,
             "LLM_PROVIDER": "gemini", "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
             "GEMINI_LOCATION": os.getenv("GEMINI_LOCATION", "global"),
+            # optional, from .env: the advisor's own model (one tuned to its way of speaking); the parser keeps GEMINI_MODEL
+            **{key: os.environ[key] for key in ("ADVISOR_MODEL", "ADVISOR_LOCATION") if os.getenv(key)},
             # optional, from .env: without it the advisor computes sunset times itself
             **({"SUNSETHUE_API_KEY": os.environ["SUNSETHUE_API_KEY"]} if os.getenv("SUNSETHUE_API_KEY") else {}),
             # optional, from .env: without it the advisor cannot check live traffic

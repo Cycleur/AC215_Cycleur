@@ -30,14 +30,17 @@ metadata:
   labels: { app: api-service }
 spec:
   # Fixed (no HPA, so no cold copy appears in the middle of a demo). A route search keeps one CPU busy for seconds and
-  # a copy plans one route at a time, so 14 copies plan 14 routes at once: about 10 riders clicking together rarely wait.
-  replicas: 14
+  # a copy plans one route at a time, so 56 copies (7 on each of the 8 api nodes) plan 56 routes at once, for an event
+  # of a hundred people or more. The Gateway spreads riders by cookie, not by load, so two can still share a copy.
+  # Warm every copy before the event: scripts/warm-api.sh.
+  replicas: 56
   selector:
     matchLabels: { app: api-service } # the glue: the Service uses the same label
   strategy:
     type: RollingUpdate
-    # New pods are ready before old ones leave; each api node has room for one pod more than its 7 (900m CPU each)
-    rollingUpdate: { maxSurge: 2, maxUnavailable: 0 }
+    # New pods are ready before old ones leave; each api node has room for one pod more than its 7 (900m CPU each),
+    # so 8 new pods at a time, one per node
+    rollingUpdate: { maxSurge: 8, maxUnavailable: 0 }
   template:
     metadata:
       labels: { app: api-service }
@@ -46,7 +49,7 @@ spec:
       nodeSelector: { pool: api } # the api node pool (deploy_k8s/create_cluster.py)
       tolerations: # which is tainted, so only these pods run there
         - { key: pool, operator: Equal, value: api, effect: NoSchedule }
-      topologySpreadConstraints: # half on each api node
+      topologySpreadConstraints: # the same number on each api node
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway

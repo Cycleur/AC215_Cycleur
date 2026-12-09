@@ -446,7 +446,8 @@ def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: lis
     return found
 
 
-def _sweep(graph: Graph, network: road_graph.Network, prep: Prepared, edge_mis: np.ndarray, known) -> list:
+def _sweep(graph: Graph, network: road_graph.Network, prep: Prepared, edge_mis: np.ndarray, known, base: np.ndarray | None = None,
+           slope: np.ndarray | None = None) -> list:
     """The cheapest route (nodes, edges) or None for every sensitivity, in SENSITIVITIES order, with fewer Dijkstras than
     sensitivities.
 
@@ -454,12 +455,13 @@ def _sweep(graph: Graph, network: road_graph.Network, prep: Prepared, edge_mis: 
     of these lines, is therefore concave in s, and a route that is the cheapest at two sensitivities is the cheapest at
     every one between them. So the routes of the first and the last sensitivity are found first, an interval whose two
     ends have different routes is halved, and the sensitivities inside an interval whose ends have the same route get
-    that route without a search. known: routes (edge lists) from s to t, for the bounds of Dijkstra."""
+    that route without a search. known: routes (edge lists) from s to t, for the bounds of Dijkstra. base, slope: an edge
+    costs base + s x slope instead (refine() adds a toll off the original route to the length), still a straight line in s."""
     n = len(SENSITIVITIES)
     paths, routes = [None] * n, list(known)
 
     def at(i):
-        cost = graph.length * (1 + SENSITIVITIES[i] * edge_mis)
+        cost = graph.length * (1 + SENSITIVITIES[i] * edge_mis) if base is None else base + SENSITIVITIES[i] * slope
         paths[i] = network.path(cost, prep.s, prep.t, _bound(cost, routes))
         if paths[i] is not None:
             routes.append(paths[i][1])
@@ -611,6 +613,159 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
     # judged on what is offered, so the flag never contradicts the numbers shown (an added route can fit better too)
     improved = any(c.match > shortest.match + MIN_GAIN for c in chosen)
     return SearchResult(shortest, options, recommend(intensity, list(options)), intensity, mismatch, candidates, improved)
+
+
+# ---------- Refining a chosen route ----------
+# A message after a route was chosen ("more water", "shorter") changes that route rather than planning again: on the same
+# roads and scores, every metre off the original route pays a toll on top of the usual cost, so the routes found leave it
+# only where another way fits the new wish better, more or less of it depending on the toll. Of these, the bigger change is
+# the one that fits best, and the small change the one that leaves the original least while still gaining a fair share.
+
+REFINE_TOLLS = (0.25, 1.0, 4.0)     # what a metre off the original costs on top of its length: each toll gives its own routes
+REFINE_SMALL_SHARE = 0.25           # the small change gains at least this share of what the best route keeping the original gains
+REFINE_KEEP = 0.4                   # ... and keeps at least this share of the original (on real rides the routes that gain most
+                                    # often leave nearly all of it: they stay the bigger change)
+REFINE_EXTRA = 0.15             # by default a refined route is at most this much longer than the original ...
+REFINE_EXTRA_M = 5000.0         # ... and at most this many metres longer (the smaller one wins); never beyond the ride's own limit
+REFINE_SHORTER = 0.97           # "shorter": at most this share of the original's length
+REFINE_MIN_CHANGE_M = 150.0     # a refined route leaves the original for at least this many metres
+ON_ROUTE_M = 6.0                # a road is part of the original route when its ends and its middle lie this close to its line
+
+
+class CannotRefine(ValueError):
+    """The chosen route cannot be changed: a loop from a length, or a line that does not follow the ride's roads."""
+
+
+@dataclass
+class RefineResult:
+    original: Candidate
+    options: dict[str, Candidate]     # "efficient": the small change and "preferred": the bigger change, or one "balanced"; or none
+    recommended: str                  # an option, or "shortest" (the original) when there is none
+    intensity: float
+    mismatch: np.ndarray              # per cell of Prepared.cells, under the new wish
+    candidates: list[Candidate]       # every distinct route found, the original first
+    limit_m: float                    # the longest a refined route may be
+    changed_m: dict = field(default_factory=dict)    # id(route) -> metres of it off the original
+
+
+def refine_limit(original_m: float, prep: Prepared, length: str = "same") -> float:
+    """The longest a refined route may be: "same" REFINE_EXTRA / REFINE_EXTRA_M over the original, "longer" the ride's own
+    limit (detour_limit, the same area that was scored), "shorter" REFINE_SHORTER of the original."""
+    ride = (1 + prep.max_detour) * prep.base_length + 1e-6
+    if length == "shorter":
+        return min(ride, REFINE_SHORTER * original_m)
+    if length == "longer":
+        return ride
+    return min(ride, original_m + min(REFINE_EXTRA * original_m, REFINE_EXTRA_M))
+
+
+def _paths(graph: Graph, prep: Prepared, edges=None):
+    """(network, path_fn(cost) -> (nodes, edges) or None) for the ride over these edges (default prep.allowed): from s to t,
+    or through its points (loops.ride_path)."""
+    if prep.rides:
+        raise CannotRefine("A loop planned from a length cannot be changed yet. Describe the ride again instead.")
+    edges = prep.allowed if edges is None else edges
+    if not prep.anchors:
+        network = road_graph.Network(graph, edges, keep=(prep.s, prep.t))
+        return network, lambda cost: network.path(cost, prep.s, prep.t)
+    network = road_graph.Network(graph, edges, keep=prep.anchors) if edges is not prep.allowed or prep.network is None else prep.network
+    pricer = (prep.pricer or loops.Pricer(graph, prep.allowed)).for_anchors(prep.anchors)
+
+    def path_fn(cost):
+        made = loops.ride_path(network, graph, cost, prep.anchors, pricer)
+        return None if made is None else made[0]
+    return network, path_fn
+
+
+def original_route(graph: Graph, prep: Prepared, coords, edge_mis: np.ndarray, path_fn=None) -> Candidate:
+    """The chosen route, given as its line [[lon, lat], ...] (as the app received it), back on the ride's roads: the roads
+    that lie along the line, joined from start to end. CannotRefine when the line does not follow this ride's roads."""
+    line = np.asarray(coords, dtype=float) * [graph.kx, graph.ky]
+    if len(line) < 2:
+        raise CannotRefine("The chosen route has no line.")
+    points = _densify(line, np.arange(len(line) - 1), 5)
+    near = graph.tree.query_ball_point(points, ON_ROUTE_M)
+    on_nodes = np.unique(np.fromiter((n for ns in near for n in ns), dtype=np.int64))
+    edges = prep.allowed[np.isin(graph.u[prep.allowed], on_nodes) & np.isin(graph.v[prep.allowed], on_nodes)]
+    on = np.zeros(graph.m, bool)
+    if len(edges):                  # both ends on the line, and the middle too (not a side road between two of its points)
+        middles = []
+        for k in edges.tolist():
+            xy = np.asarray(graph.coords[k], dtype=float).reshape(-1, 2)
+            middles.append(xy[len(xy) // 2] if len(xy) > 2 else xy.mean(axis=0))
+        dist, _ = cKDTree(points).query(np.asarray(middles) * [graph.kx, graph.ky], distance_upper_bound=ON_ROUTE_M + 1)
+        on[edges[dist <= ON_ROUTE_M]] = True
+    path = (path_fn or _paths(graph, prep)[1])(graph.length * np.where(on, 1.0, 1000.0))
+    route = None if path is None else _candidate(graph, path, edge_mis)
+    if route is not None:
+        covered, _ = cKDTree(_points(graph, route)).query(points, distance_upper_bound=NEAR_BOUND)
+        if (covered <= NEAR_M).mean() >= 0.9:
+            return route
+    raise CannotRefine("The chosen route does not follow this ride's roads. Plan the ride again.")
+
+
+def _within(graph: Graph, prep: Prepared, limit: float) -> np.ndarray:
+    """The ride's edges that lie on some route from s to t no longer than limit (the detour ellipse of the limit), so the
+    search cannot pass over a fitting route inside the limit for a better one beyond it. Rides through points keep all."""
+    if prep.anchors or limit >= (1 + prep.max_detour) * prep.base_length:
+        return prep.allowed
+    dist_s = road_graph.distances(graph, prep.s, limit)
+    dist_t = road_graph.distances(graph, prep.t, limit, reverse=True)
+    mask = road_graph.ellipse_mask(graph, dist_s, dist_t, prep.base_length, limit / prep.base_length - 1)
+    return prep.allowed[mask[prep.allowed]]
+
+
+def refine(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, coords, must_have: list[int] = (),
+           reference: np.ndarray | None = None, length: str = "same", tolls=REFINE_TOLLS) -> RefineResult:
+    """Change the chosen route (coords, its line) for a new wish (weights, must_have) and length ("same", "longer", "shorter").
+
+    For each toll the sweep of sensitivities runs on the roads within refine_limit, an edge costing length x (1 + toll if it is
+    off the original) + s x length x mismatch. The routes that leave the original for at least REFINE_MIN_CHANGE_M and fit the
+    new wish better (for "shorter": are shorter) are the pool; refine_options picks from it. tolls=() only measures the original."""
+    intensity, mismatch, edge_mis, _ = _measure(graph, prep, X, weights, must_have, reference)
+    original = original_route(graph, prep, coords, edge_mis)
+    limit = refine_limit(original.length_m, prep, length)
+    off = np.ones(graph.m)
+    off[original.edges] = 0.0
+    changed = {id(original): 0.0}
+    found = {tuple(original.edges): original}
+    if tolls:
+        network, path_fn = _paths(graph, prep, _within(graph, prep, limit))
+        slope = graph.length * edge_mis
+    for toll in tolls:
+        base = graph.length * (1 + toll * off)
+        if prep.anchors:
+            sensitivities, paths = RIDE_SENSITIVITIES, [path_fn(base + s * slope) for s in RIDE_SENSITIVITIES]
+        else:
+            sensitivities, paths = SENSITIVITIES, _sweep(graph, network, prep, edge_mis, [original.edges], base, slope)
+        for s, path in zip(sensitivities, paths):
+            if path is not None and tuple(path[1]) not in found:
+                c = found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
+                changed[id(c)] = float((graph.length[path[1]] * off[path[1]]).sum())
+    shorter = length == "shorter"
+    pool = [c for c in found.values() if c is not original and c.length_m <= limit and changed[id(c)] >= REFINE_MIN_CHANGE_M
+            and (c.length_m < original.length_m if shorter else c.match > original.match + MIN_GAIN)]
+    options = refine_options(original, pool, changed, shorter)
+    return RefineResult(original, options, next(iter(options), "shortest"), intensity, mismatch, list(found.values()), limit, changed)
+
+
+def refine_options(original: Candidate, pool: list, changed: dict, shorter: bool = False) -> dict:
+    """The changes offered from the pool (changed: id(route) -> metres off the original). The bigger change ("preferred") is
+    the best fitting route, however much of the original it leaves. The small change ("efficient") keeps at least REFINE_KEEP
+    of the original and fits worse than the bigger one: of those, the one leaving the original least among the ones that gain
+    at least REFINE_SMALL_SHARE of what the best of them gains. With no small change the one option is "balanced"."""
+    if not pool:
+        return {}
+    best = lambda routes: max(routes, key=lambda c: (round(c.match, 6), -c.length_m))      # noqa: E731
+    bigger = best(pool)
+    near = [c for c in pool if changed[id(c)] < changed[id(bigger)] and c.match < bigger.match - MIN_GAIN
+            and c.length_m - changed[id(c)] >= REFINE_KEEP * original.length_m]
+    if near and not shorter:
+        gain = best(near).match - original.match
+        near = [c for c in near if c.match - original.match >= REFINE_SMALL_SHARE * gain]
+    if not near:
+        return {"balanced": bigger}
+    return {"efficient": min(near, key=lambda c: (changed[id(c)], -c.match)), "preferred": bigger}
 
 
 def _search_loops(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: Candidate, mismatch: np.ndarray, intensity: float) -> SearchResult:

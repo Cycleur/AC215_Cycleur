@@ -152,3 +152,56 @@ def test_mock_llm_reads_the_words_next_to_a_photo(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     assert not any(preference_parser.get_preference("", image=PHOTO).preference.as_vector().values())
     assert preference_parser.get_preference("想看水", image=PHOTO).preference.as_vector()["water_access"] == 1.0
+
+
+# ---------- A message after a route was chosen (get_followup) ----------
+
+EARLIER = Preference.model_validate({"weights": [{"dimension": "tree_canopy", "reason": "shade", "weight": 1.0}], "must_have": []})
+
+
+# Gemini sees the earlier wish with its weights, then the new message (and the photo, with every ask)
+def test_the_followup_prompt_holds_the_earlier_wish_and_the_message():
+    calls = []
+
+    def fake(user_prompt, system_instruction, response_schema, image=None):
+        calls.append((user_prompt, system_instruction, image))
+        return json.dumps({"intent": "refine", "weights": [{"dimension": "tree_canopy", "reason": "shade", "weight": 1.0},
+                                                           {"dimension": "water_access", "reason": "河", "weight": 1.0}],
+                           "length": "longer", "unsupported": ["坡度"]}, ensure_ascii=False)
+    result = preference_parser.get_followup("多走河边，坡度小一点，多绕也行", "shady ride", EARLIER, ask=fake, image=PHOTO)
+    prompt, instruction, image = calls[0]
+    assert "shady ride" in prompt and "tree_canopy +1.0 (shade)" in prompt and prompt.endswith("User description:\n多走河边，坡度小一点，多绕也行")
+    assert image == ("image/jpeg", JPEG) and "F2." in instruction and "P2." in instruction
+    followup = result.followup
+    assert followup.intent == "refine" and followup.length == "longer" and followup.unsupported == ["坡度"]
+    assert followup.preference().as_vector()["water_access"] == 1.0
+
+
+# No valid answer: it counts as a question, so the route does not change by mistake
+def test_a_followup_gemini_cannot_answer_is_a_question():
+    result = preference_parser.get_followup("hmm", "shady ride", EARLIER, ask=lambda *a, **k: "not json")
+    assert result.used_fallback and result.followup.intent == "question" and result.followup.weights == []
+
+
+@pytest.mark.parametrize("text,intent,length", [
+    ("Is there water along it?", "question", "same"),
+    ("what time is sunset", "question", "same"),
+    ("能不能多走河边？", "refine", "same"),
+    ("短一点", "refine", "shorter"),
+    ("多绕也行，多一点湖", "refine", "longer"),
+])
+def test_fake_llm_tells_questions_from_changes(monkeypatch, text, intent, length):
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    followup = preference_parser.get_followup(text, "shady ride", EARLIER).followup
+    assert (followup.intent, followup.length) == (intent, length)
+    if intent == "refine":                                     # the earlier wish stays in the new one
+        assert followup.preference().as_vector()["tree_canopy"] == 1.0
+
+
+# More of what is at the top of the scale already: the others count for less, so the wish is not the same as before
+def test_more_of_a_dimension_at_its_top_makes_it_count_more(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    earlier = Preference.model_validate({"weights": [{"dimension": "water_access", "reason": "lakes", "weight": 1.0},
+                                                     {"dimension": "tree_canopy", "reason": "trees", "weight": 1.0}]})
+    followup = preference_parser.get_followup("more water", "lakes and trees", earlier).followup
+    assert followup.preference().as_vector()["water_access"] == 1.0 and followup.preference().as_vector()["tree_canopy"] == 0.7

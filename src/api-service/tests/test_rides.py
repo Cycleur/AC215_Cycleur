@@ -173,6 +173,13 @@ def test_a_ride_described_by_a_photo_keeps_its_small_copy(database):
     assert refused.value.status_code == 422
 
 
+def test_a_version_keeps_where_it_came_from(database):
+    refined = mutation()
+    refined.version.data['origin'] = {'kind': 'refine', 'from': 'version-0', 'from_route': 'balanced', 'note': 'more water'}
+    ride_store.save_ride('owner', 'ride-1', refined)
+    assert ride_store.get_ride('owner', 'ride-1')['origin']['from'] == 'version-0'
+
+
 def test_stale_updates_and_version_replacement_are_rejected(database):
     ride_store.save_ride('owner', 'ride-1', mutation())
     with pytest.raises(Exception) as stale:

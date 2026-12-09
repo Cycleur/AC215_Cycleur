@@ -6,17 +6,19 @@ machine_disk_size = 50
 # Three node pools of fixed size (no autoscaling, so the bill is known):
 #   web:    the frontend, RAG and Chroma (they mostly wait on the network, so a few small nodes do)
 #   api:    the API pods (k8s/base/api-service.yaml). A route search keeps one CPU busy for seconds (one process, so
-#           one route at a time per pod), so the number of pods is the number of routes planned at once: 2 nodes of
-#           8 CPUs hold 14 pods. N2, not E2: the project's E2 quota (24 CPUs) is nearly used by the other pools.
+#           one route at a time per pod), so the number of pods is the number of routes planned at once: 8 nodes of
+#           8 CPUs hold 56 pods (7 each), for an event of a hundred people or more (about 3.1 USD an hour for these
+#           nodes; 2 nodes and 14 pods are enough for a class demo). N2, not E2: the project's E2 quota (24 CPUs) is
+#           nearly used by the other pools.
 #   model:  one model-service pod (k8s/base/model-service.yaml asks for 3 of the 4 CPUs). The GKE deployment serves
 #           precomputed scores only (the frontend hides live scores, LIVE_SCORES=off), so one pod is kept for the
 #           structure, not for speed.
 # api and model are tainted (pool=<name>), so only the pods that tolerate it run there and always find room.
-# Quotas (us-central1): E2 10 of 24 CPUs, N2 16 of 200, 6 nodes of 24, boot disks 300 of 500 GB of SSD quota
-# (pd-balanced, 50 GB a node).
+# Quotas (us-central1, December 2026): E2 10 of 24 CPUs, N2 64 of 200, all CPUs 74 of 200, 12 nodes of 24, boot disks
+# 600 of 1000 GB of SSD quota (pd-balanced, 50 GB a node). The private nodes take no public IP.
 NODE_POOLS = [
     dict(name="web", nodes=3, machine="e2-standard-2", taint=False),
-    dict(name="api", nodes=2, machine="n2-standard-8", taint=True),
+    dict(name="api", nodes=8, machine="n2-standard-8", taint=True),  # 7 API pods a node: replicas 56 in k8s/base/api-service.yaml
     dict(name="model", nodes=1, machine="e2-standard-4", taint=True),
 ]
 

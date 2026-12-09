@@ -8,6 +8,12 @@ class Question(BaseModel):
     n_results: int = Field(default=5, ge=1, le=10, strict=True)
 
 
+class ChatQuestion(Question):
+    """A question for POST /chat. no_route: asked from a ride with no route ticked yet (the advisor's knowledge-only
+    answers), so route questions are sent back to the map (settings.NO_ROUTE_INSTRUCTION)."""
+    no_route: bool = Field(default=False, strict=True)
+
+
 class Source(BaseModel):
     chunk_id: str
     text: str

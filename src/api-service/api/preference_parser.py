@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from api import llm
 from api.logging import log_event
-from api.schemas import DIMENSIONS, AgentResult, Attempt, Preference
+from api.schemas import DIMENSIONS, AgentResult, Attempt, FollowUp, FollowUpResult, Preference, Triage, TriageResult
 
 _dimension_lines = "\n".join(f"- {name}: {desc}" for name, desc in DIMENSIONS.items())
 
@@ -131,37 +131,180 @@ def build_user_prompt(text: str, error: str | None = None, photo: bool = False) 
 # Max number of times to ask
 MAX_ATTEMPTS = 3
 
+
+def _ask_until_valid(prompt_for, instruction: str, schema, photo, ask, event: str):
+    """Ask, check with pydantic, and ask again with the validator's message, up to MAX_ATTEMPTS times.
+    prompt_for(error) builds the user prompt. (value or None, attempts): None when every attempt failed."""
+    attempts, error = [], None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        user_prompt = prompt_for(error)
+        # Ask once. A failed call (network, quota and so on) also counts as a failed attempt
+        try:
+            raw = ask(user_prompt, instruction, schema) if photo is None else ask(user_prompt, instruction, schema, image=photo)
+        except Exception as e:
+            attempts.append(Attempt(prompt=user_prompt, raw="", error=f"LLM call failed: {e}"))
+            log_event(f"{event}_call_failed", "Gemini call failed", severity="WARNING", attempt=attempt, error_type=type(e).__name__)
+            continue
+        # pydantic builds the object from the JSON and checks the schema's rules (known dimensions, each once, -1..1, a reason);
+        # an invalid answer goes back to Gemini with the validator's message
+        try:
+            value = schema.model_validate_json(raw)
+            attempts.append(Attempt(prompt=user_prompt, raw=raw))
+            return value, attempts
+        except ValidationError as e:
+            error = str(e)
+            attempts.append(Attempt(prompt=user_prompt, raw=raw, error=error))
+            log_event(f"{event}_validation_failed", "Gemini response validation failed", severity="WARNING",
+                      attempt=attempt, error_type=type(e).__name__)
+    log_event(f"{event}_fallback", "Gemini attempts exhausted; using fallback", severity="WARNING")
+    return None, attempts
+
+
 # input is the user's text str, llm.ask gets the preference (json), output is a checked AgentResult (Preference + a record of every ask)
 # If it is still invalid after MAX_ATTEMPTS asks, fall back to all 0
 # ask can be swapped for a fake one, so tests don't call Gemini and cost nothing
 # image: an optional photo (data URL, see read_image), sent with every ask
 def get_preference(text: str, ask=llm.ask, image: str | None = None) -> AgentResult:
-    attempts = []
-    error = None
     photo = read_image(image) if image else None
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        user_prompt = build_user_prompt(text, error, photo=photo is not None)
+    preference, attempts = _ask_until_valid(lambda error: build_user_prompt(text, error, photo=photo is not None),
+                                            SYSTEM_INSTRUCTION, Preference, photo, ask, "preference")
+    return AgentResult(preference=preference or Preference(), attempts=attempts, used_fallback=preference is None)
 
-        # Ask once. A failed call (network, quota and so on) also counts as a failed attempt
-        try:
-            raw = ask(user_prompt, SYSTEM_INSTRUCTION, Preference) if photo is None else ask(user_prompt, SYSTEM_INSTRUCTION, Preference, image=photo)
-        except Exception as e:
-            attempts.append(Attempt(prompt=user_prompt, raw="", error=f"LLM call failed: {e}"))
-            log_event("preference_call_failed", "Preference generation call failed", severity="WARNING",
-                      attempt=attempt, error_type=type(e).__name__)
-            continue
 
-        # Verification: pydantic checks it, if valid return right away, if not save the error and send it back next round
-        try:
-            preference = Preference.model_validate_json(raw) #Preference is the class defined in schemas, model_validate_json comes from the pydantic library, it builds a Preference object from the json string and checks it with the rules defined in Preference (no dimension twice, dimensions <=20, -1<weight<1, reason is required)
-            attempts.append(Attempt(prompt=user_prompt, raw=raw))
-            return AgentResult(preference=preference, attempts=attempts, used_fallback=False)
-        except ValidationError as e:
-            error = str(e)
-            attempts.append(Attempt(prompt=user_prompt, raw=raw, error=error))
-            log_event("preference_validation_failed", "Preference response validation failed",
-                      severity="WARNING", attempt=attempt, error_type=type(e).__name__)
+# ---------- A message after a route was chosen ----------
 
-    # Fallback: out of attempts, return all 0 weights
-    log_event("preference_fallback", "Preference attempts exhausted; using fallback", severity="WARNING")
-    return AgentResult(preference=Preference(), attempts=attempts, used_fallback=True)
+FOLLOWUP_INSTRUCTION = SYSTEM_INSTRUCTION + """
+A follow-up message:
+The rider already has routes planned for an earlier wish (given below with its weights) and has chosen one of them. Now they
+wrote another message, maybe with a photo. Say what it is and answer in the follow-up format.
+F1. intent: "refine" when the message asks to change the route: more or less of some scenery, other kinds of streets, shorter,
+    longer, or a photo of places they want or do not want. "question" when it asks something about the route or the ride
+    (weather, safety, time, what is along it, the sunset) or is small talk. When unsure, "question". For a question, leave
+    every other field empty.
+F2. weights: the whole new wish, not only the change. Start from the earlier weights and apply the message with rules 1-9 and
+    the photo rules. By default the message adds to the earlier wish or changes it ("more water": raise water_access;
+    "less city": lower urban_density), and earlier weights it does not touch stay as they were. Only when the message replaces
+    something ("no more trees", "instead", "换成", "不要……了") drop or turn over the earlier weights it names; "only X now"
+    replaces the whole wish. Keep the earlier reasons for weights that did not change.
+    asked_for: the dimensions the message itself (its words or its photo) asks for more or less of, even when their weight
+    stays the same (more water when water_access is 1.0 already).
+F3. length: "shorter" when the message asks for a shorter or more direct route ("短一点"); "longer" when it allows a longer one
+    ("a longer way is fine", "多绕也行", "don't mind the distance"); otherwise "same".
+F4. unsupported: what the message asks for that neither a dimension (directly or as a rule 2 proxy) nor the length can do:
+    slopes and hills, live traffic, traffic lights, bike lanes, pavement, street lights, a road or a place by its name, one
+    part of the route only ("the second half": the whole route changes). One short phrase each, in the language of the
+    message. Empty for a question; usually empty.
+F5. must_have: keep the earlier must_have unless the message drops one; add one only when the message says it is required.
+"""
+
+
+def _earlier_lines(earlier_text: str, earlier: Preference) -> str:
+    """The earlier wish, its weights and must_have, as the follow-up and triage prompts show them."""
+    lines = "\n".join(f"- {w.dimension} {w.weight:+.1f} ({w.reason})" for w in earlier.weights) or "- (none)"
+    return (f"Earlier wish:\n{earlier_text.strip() or '(a photo)'}\n"
+            f"Earlier weights:\n{lines}\n"
+            f"Earlier must_have: {', '.join(earlier.must_have) or '(none)'}\n"
+            # the same weights as JSON, for the offline substitute (fake_llm)
+            f"Earlier weights JSON: {earlier.model_dump_json()}\n\n")
+
+
+def build_followup_prompt(text: str, earlier_text: str, earlier: Preference, error: str | None = None, photo: bool = False) -> str:
+    prompt = _earlier_lines(earlier_text, earlier)
+    if photo:
+        prompt += "The rider attached the photo above with the new message: read it with the photo rules.\n\n"
+    # the message stays last before any error, where the offline substitute looks for it
+    prompt += f"New message:\nUser description:\n{text.strip() or '(none, only the photo)'}"
+    if error:
+        prompt += f"\n\nYour previous answer was rejected by the validator:\n{error}\nFix the problem and answer again."
+    return prompt
+
+
+def get_followup(text: str, earlier_text: str, earlier: Preference, ask=llm.ask, image: str | None = None) -> FollowUpResult:
+    """What a message written after a route was chosen asks for: a question (for the advisor), or a change to the route
+    with the whole new wish. If Gemini gives no valid answer it counts as a question, so the route never changes by mistake."""
+    photo = read_image(image) if image else None
+    followup, attempts = _ask_until_valid(
+        lambda error: build_followup_prompt(text, earlier_text, earlier, error, photo=photo is not None),
+        FOLLOWUP_INSTRUCTION, FollowUp, photo, ask, "followup")
+    if followup is not None:
+        followup = emphasize(followup, earlier)
+    return FollowUpResult(followup=followup or FollowUp(intent="question"), attempts=attempts, used_fallback=followup is None)
+
+
+EMPHASIS = 0.7      # "more water" when water_access is at 1.0 already: the other weights are brought this much closer to 0
+
+
+def emphasize(followup: FollowUp | Triage, earlier: Preference) -> FollowUp | Triage:
+    """A change that asks for more (or less) of dimensions whose weight is at the end of the scale already leaves the wish as
+    it was; then the other weights shrink (x EMPHASIS), so those dimensions count for more. A change: a follow-up that refines
+    the chosen route, or a wish typed before a route is ticked that builds on the routes on the map."""
+    asked = set(followup.asked_for)
+    same = {w.dimension: w.weight for w in followup.weights} == {w.dimension: w.weight for w in earlier.weights}
+    change = followup.intent == "refine" if isinstance(followup, FollowUp) else followup.intent == "wish" and followup.builds_on
+    if not change or not asked or not same or not any(abs(w.weight) >= 1 for w in followup.weights if w.dimension in asked):
+        return followup
+    weights = [w if w.dimension in asked else w.model_copy(update={"weight": round(w.weight * EMPHASIS, 1)}) for w in followup.weights]
+    return followup.model_copy(update={"weights": weights})
+
+
+# ---------- A message before a route is ticked ----------
+
+TRIAGE_INSTRUCTION = SYSTEM_INSTRUCTION + """
+A message before a route is ticked:
+The rider has set the points of a ride on the map and wrote a message, maybe with a photo. Routes may already be planned for
+an earlier wish (given below with its weights); the rider has not ticked one of them. Say what the message is and answer in
+the triage format.
+T1. intent: "question" when the message asks something about the ride or about cycling (weather, safety, rules, gear, the
+    sunset, what is around) or is small talk. "wish" when it says what ride they want: scenery, kinds of streets, a shorter or
+    longer way, or a photo of places they want or do not want. A wish may be worded as a question ("can you find a way by
+    the river?"): that is a wish. When unsure, "wish". For a question, leave every other field empty.
+T2. Without an earlier wish: builds_on is false, and the weights come from the message alone (rules 1-9 and the photo rules).
+T3. With an earlier wish: builds_on is true when the message changes the routes planned for it rather than describing a
+    ride of its own: more or less of something ("more water", "fewer cars"), a shorter or longer way, a comparison ("greener
+    than these"), or one of the routes ("the second one", "this route", "这条"). Then the weights are the whole new wish:
+    start from the earlier weights and apply the message; earlier weights it does not touch stay as they were, and only a
+    message that replaces something ("instead", "no more trees", "换成") drops or turns over the earlier weights it names.
+    builds_on is false when the message describes a whole ride on its own ("a quiet ride along the river"): then the weights
+    come from the message alone and the earlier wish is dropped.
+    asked_for: the dimensions the message itself (its words or its photo) asks for more or less of, even when their weight
+    stays the same.
+T4. length: "shorter" when the message asks for a shorter or more direct way ("短一点"); "longer" when it allows a longer one
+    ("a longer way is fine", "多绕也行"); otherwise "same".
+T5. unsupported: what the message asks for that neither a dimension (directly or as a rule 2 proxy) nor the length can do:
+    slopes and hills, live traffic, traffic lights, bike lanes, pavement, street lights, a road or a place by its name. One
+    short phrase each, in the language of the message. Usually empty.
+T6. must_have: with builds_on, keep the earlier must_have unless the message drops one; otherwise rule 8 on the message alone.
+T7. route_topic: for a question whose answer depends on the route actually ridden, what it asks about: "weather" (rain,
+    wind, temperature or the forecast for the ride), "sunset" (the sunset, sunrise, the light or riding in the dark), "hills"
+    (hills, climbs, slopes, elevation), "traffic" (traffic or busy roads on the way), "time" (how long the ride takes, when
+    it ends). "none" for every other question (rules, safety, gear, technique, small talk) and for every wish.
+"""
+
+
+def build_triage_prompt(text: str, earlier_text: str, earlier: Preference, error: str | None = None, photo: bool = False) -> str:
+    has_earlier = bool(earlier_text.strip() or earlier.weights)
+    prompt = _earlier_lines(earlier_text, earlier) if has_earlier else "Earlier wish: none (no routes are planned yet)\n\n"
+    if photo:
+        prompt += "The rider attached the photo above with the message: read it with the photo rules.\n\n"
+    # the message stays last before any error, where the offline substitute (fake_llm) looks for it
+    prompt += f"Message:\nUser description:\n{text.strip() or '(none, only the photo)'}"
+    if error:
+        prompt += f"\n\nYour previous answer was rejected by the validator:\n{error}\nFix the problem and answer again."
+    return prompt
+
+
+def get_triage(text: str, earlier_text: str = "", earlier: Preference | None = None, ask=llm.ask,
+               image: str | None = None) -> TriageResult:
+    """What a message typed before a route is ticked is for: a question (for the advisor) or a wish for the ride, and with
+    routes on the map already (earlier_text, earlier), whether the wish builds on them. If Gemini gives no valid answer it
+    counts as a wish with no weights, as a description that could not be read does (get_preference)."""
+    earlier = earlier or Preference()
+    photo = read_image(image) if image else None
+    triage, attempts = _ask_until_valid(
+        lambda error: build_triage_prompt(text, earlier_text, earlier, error, photo=photo is not None),
+        TRIAGE_INSTRUCTION, Triage, photo, ask, "triage")
+    if triage is not None:
+        if not (earlier_text.strip() or earlier.weights):
+            triage = triage.model_copy(update={"builds_on": False})       # nothing on the map to build on
+        triage = emphasize(triage, earlier)
+    return TriageResult(triage=triage or Triage(intent="wish"), attempts=attempts, used_fallback=triage is None)

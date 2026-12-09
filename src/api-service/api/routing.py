@@ -18,8 +18,8 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from api import loops, model_client, network, preference_parser, regions, road_graph, route_search, sampling, score_cache, yardstick
-from api.schemas import DIMENSION_NAMES, DimensionWeight, TileScore
+from api import loops, model_client, network, preference_parser, regions, ride_scores, road_graph, route_search, sampling, score_cache, yardstick
+from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore, Wish
 from api.logging import record_fields
 
 RouteKind = Literal["shortest", "efficient", "balanced", "preferred"]
@@ -75,10 +75,23 @@ class RoutePlanRequest(BaseModel):
 
 class RouteRequest(RoutePlanRequest):
     text: str = Field(default="", max_length=2000)
+    # The ride's id in the app: live scores are kept for it a while (ride_scores.py), so its chosen route can be changed
+    # with a follow-up message (POST /route/refine) without scoring the cells again
+    ride_id: str | None = Field(default=None, max_length=128)
     # A photo of a place: by default the rider wants places like it, the text can say otherwise ("not like this") or add to
     # it. A data URL of a JPEG, PNG or WebP image (preference_parser.read_image). Gemini reads it with the text into the
     # same weights; the cells are still scored from aerial imagery alone.
     image: str | None = Field(default=None, max_length=preference_parser.IMAGE_MAX_CHARS)
+    # A message typed before a route is ticked (POST /route/stream only): decide what it is for first, in the same Gemini
+    # call that reads the wish (preference_parser.get_triage). A question ends the reply after the understood event (the app
+    # asks the advisor), and so does a wish that builds on the routes on the map (earlier_text / earlier: the wish they were
+    # planned for) while none is ticked: the app asks whether to plan a new set (send it back as wish) or to tick a route.
+    triage: bool = False
+    earlier_text: str = Field(default="", max_length=4000)
+    earlier: Preference = Field(default_factory=Preference)
+    # A wish understood already (an understood event): planned as it is, the text is not read again. Its length ("shorter",
+    # "longer") changes the ride's limits for this set (RouteResponse.planned_with).
+    wish: Wish | None = None
 
     @field_validator("image")
     @classmethod
@@ -86,6 +99,14 @@ class RouteRequest(RoutePlanRequest):
         if value is not None:
             preference_parser.read_image(value)         # a ValueError is a 422 that says what is wrong
         return value
+
+
+class Limits(BaseModel):
+    """The limits a set of routes was planned with: the request's (None: the defaults), or changed by a wish for a shorter or
+    longer ride. The app sends them with the later requests of that set (POST /route/refine), so the same area is used."""
+    max_detour: float | None = None
+    max_extra_m: float | None = None
+    loop_m: float | None = None
 
 
 class RouteGeometry(BaseModel):
@@ -168,6 +189,7 @@ class RouteResponse(BaseModel):
     cells_scored: int
     cells_without_score: int
     timings_ms: dict[str, float]
+    planned_with: Limits | None = None  # the limits these routes were planned with (a planned ride; a refine has none)
 
 
 def _scores_matrix(predictions) -> np.ndarray:
@@ -197,8 +219,9 @@ def _vector(preference) -> np.ndarray:
     return np.array(list(preference.as_vector().values())) if preference else np.zeros(len(DIMENSION_NAMES))
 
 
-# One ride makes up to three calls for the same two points: /route/plan when they are placed, /route/prescore, then
-# /route/stream once the ride is described. They share one prepare for this long (per API instance).
+# One ride makes several calls for the same points: /route/plan when they are placed, /route/prescore, /route/stream once the
+# ride is described, then /route/refine for each follow-up. They share one prepare, kept this long after its last use (per
+# API instance).
 PREPARED_KEEP_S = 900
 PREPARED_MAX = 16
 PREPARED_MAX_NODES = network.MAX_NODES          # the graphs the kept rides hold, counted once each (the newest always stays)
@@ -215,19 +238,30 @@ def clear_prepared() -> None:
         _prepared.clear()
 
 
+def prepare_key(request: RoutePlanRequest) -> tuple:
+    """What the prepared graph of a ride depends on: its region, points and limits."""
+    start = (request.origin.lon, request.origin.lat)
+    end = (request.destination.lon, request.destination.lat) if request.destination else None
+    through = request.points()
+    return (request.region_id, start, end, tuple(through) if through else None, request.loop_m, request.max_detour, request.max_extra_m)
+
+
 def prepare(request: RoutePlanRequest):
     """Load the graph and compute the shortest route and the detour ellipse; raises UnknownGraphError / NoRouteError.
-    A ride's later calls with the same points and limits reuse the result (PREPARED_KEEP_S)."""
+    A ride's later calls with the same points and limits reuse the result, kept PREPARED_KEEP_S after its last use."""
     started = time.perf_counter()
     start = (request.origin.lon, request.origin.lat)
     end = (request.destination.lon, request.destination.lat) if request.destination else None
     through = request.points()
-    key = (request.region_id, start, end, tuple(through) if through else None, request.loop_m, request.max_detour, request.max_extra_m)
+    key = prepare_key(request)
     with _prepared_lock:
         kept = _prepared.get(key)
         if kept and time.monotonic() - kept[0] > PREPARED_KEEP_S:
             del _prepared[key]
             kept = None
+        elif kept:                              # used again: kept longer, and the last to go
+            _prepared[key] = (time.monotonic(), *kept[1:])
+            _prepared.move_to_end(key)
     if kept:
         _, graph, prep = kept
     else:
@@ -269,8 +303,32 @@ def plan(request: RoutePlanRequest) -> RoutePlan:
 MIN_SCORED_SHARE = 0.2
 
 
-def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
-    """Do the whole job, calling emit(event) with progress events (see stream()).
+# A whole new set for a shorter or longer ride (a wish typed while no route is ticked): the ride's detour limits, or a loop's
+# length, times these, from the limits of the set on the map (its planned_with), so "shorter" twice is shorter still
+REPLAN_SHORTER, REPLAN_LONGER = 0.5, 1.6
+LOOP_SHORTER, LOOP_LONGER = 0.75, 1.33
+MIN_DETOUR, MIN_EXTRA_M = 0.05, 200.0       # "shorter" never goes below these; "longer" stops at the request's own bounds
+
+
+def with_length(request: RouteRequest, length: str) -> RouteRequest:
+    """The request with its limits changed for a "shorter" or "longer" set of routes; the same request for "same"."""
+    if length == "same":
+        return request
+    shorter = length == "shorter"
+    if request.loop_m is not None:
+        # whole kilometres, as the length slider sets them (the frontend shows the new length on it)
+        loop_m = round(request.loop_m * (LOOP_SHORTER if shorter else LOOP_LONGER) / 1000) * 1000
+        return request.model_copy(update={"loop_m": float(min(max(loop_m, loops.MIN_LOOP_M), loops.MAX_LOOP_M))})
+    factor = REPLAN_SHORTER if shorter else REPLAN_LONGER
+    detour = (route_search.MAX_DETOUR if request.max_detour is None else request.max_detour) * factor
+    extra = (route_search.MAX_EXTRA_M if request.max_extra_m is None else request.max_extra_m) * factor
+    return request.model_copy(update={"max_detour": round(min(max(detour, MIN_DETOUR), 1.0), 3),
+                                      "max_extra_m": float(round(min(max(extra, MIN_EXTRA_M), 10000.0)))})
+
+
+def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
+    """Do the whole job, calling emit(event) with progress events (see stream()). None: the message was not a wish to plan
+    now (request.triage: a question, or a change to the routes on the map while none is ticked), said in the understood event.
 
     Only the cells under the detour ellipse are scored (route_search.detour_limit). If the preference does not give three
     different routes inside it, routes that merely take other streets fill the list."""
@@ -282,11 +340,46 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         timings[name] = round((now - last) * 1000, 1)
         last = now
 
+    text = request.text.strip()
+    image = request.image
+    # A wish understood already, or a message typed while no route is ticked, whose purpose is decided first (triage): the
+    # wish is known before anything is scored, so a question never wakes the Model Service. Otherwise parse() reads the text
+    # while the cells are scored.
+    known, length = None, "same"
+    if request.wish is not None:
+        known, length = AgentResult(preference=request.wish.preference(), attempts=[], used_fallback=False), request.wish.length
+    elif request.triage and (text or image):
+        decided = (preference_parser.get_triage(text, request.earlier_text, request.earlier, image=image) if image
+                   else preference_parser.get_triage(text, request.earlier_text, request.earlier))
+        triage, on_map = decided.triage, bool(request.earlier_text.strip() or request.earlier.weights)
+        # answer: a question, for the advisor; confirm: a change to the routes on the map, but none is ticked (plan a new set
+        # with this wish, or tick a route and change that one); plan: the routes are planned now, in this reply
+        next_step = "answer" if triage.intent == "question" else "confirm" if triage.builds_on and on_map else "plan"
+        # shorter or longer than the routes on the map; with none yet there is nothing to compare with (and a loop keeps the
+        # length the rider set)
+        length = triage.length if on_map else "same"
+        preference = triage.preference()
+        emit({"type": "understood", "intent": triage.intent, "builds_on": triage.builds_on, "next": next_step,
+              "weights": [w.model_dump() for w in preference.weights if w.weight != 0], "must_have": list(preference.must_have),
+              "intensity": round(route_search.split_preference(_vector(preference))[1], 3), "length": length,
+              "unsupported": list(triage.unsupported), "used_fallback": decided.used_fallback,
+              # a question that needs a route (the weather, the sunset, ...): the app keeps it until a route is ticked
+              "route_topic": triage.route_topic if triage.intent == "question" else "none"})
+        lap("triage")
+        record_fields(triage_intent=triage.intent, triage_next=next_step)
+        if next_step != "plan":
+            record_fields(timings_ms=timings)
+            return None
+        known = AgentResult(preference=preference, attempts=decided.attempts, used_fallback=decided.used_fallback)
+    if length != "same":                    # a shorter or longer set: the area the new limits reach
+        request = with_length(request, length)
+        graph, prep = prepare(request)
+        timings["prepare"] = round(timings["prepare"] + prep.prepare_ms, 1)
+        last = time.perf_counter()
+
     # What "good" is measured against, for live and precomputed scores alike: the model's own yardstick (api/yardstick.py).
     # It does not depend on the place or the ride, so each batch is coloured once, as soon as it is back.
     reference = yardstick.current()
-    text = request.text.strip()
-    image = request.image
     scores: dict[str, np.ndarray] = {}      # raw scores of every cell asked for so far (NaN row = no prediction)
     parsing, streamed = None, False
 
@@ -349,7 +442,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
             emit({"type": "cells", "values": values, "done": len(scores)})
 
     def parse():
-        result = preference_parser.get_preference(text, image=image) if image else preference_parser.get_preference(text)
+        result = known or (preference_parser.get_preference(text, image=image) if image else preference_parser.get_preference(text))
         preference = result.preference
         emit({"type": "preference", "weights": [w.model_dump() for w in preference.weights if w.weight != 0],
               "must_have": list(preference.must_have), "intensity": round(route_search.split_preference(_vector(preference))[1], 3),
@@ -357,7 +450,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         return result
 
     parsed = None
-    if text or image:
+    if text or image or known is not None:
         emit({"type": "start", "cells_total": len(prep.cells)})
         # The cells under the ellipse do not depend on the text, so the Model Service starts at once, in parallel with Gemini.
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -397,16 +490,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         edge_mis = route_search.edge_mismatch(graph, cell_mis)
 
     def option(kind, candidate):
-        values = route_search.profile(graph, prep.cells, X, candidate.edges, cared) if scored else {}
-        return RouteOption(
-            kind=kind, geometry=RouteGeometry(coordinates=graph.route_coords(candidate.nodes, candidate.edges)),
-            distance_m=round(candidate.length_m, 1), detour=round(candidate.length_m / prep.base_length - 1, 4),
-            match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()},
-            conditions=graph.conditions(candidate.nodes, candidate.edges),
-            close_to_self=None if candidate.close is None else round(candidate.close, 4),
-            roundness=None if candidate.roundness is None else round(candidate.roundness, 4),
-            spots=[] if edge_mis is None else [Spot(lon=round(lo, 6), lat=round(la, 6), match=round(m, 4), along_m=round(a, 1))
-                                               for lo, la, m, a in route_search.spots(graph, candidate.edges, edge_mis)])
+        return route_option(graph, prep, X if scored else None, cared, edge_mis, kind, candidate, prep.base_length)
 
     routes = [option("shortest", result.shortest)] + [option(kind, c) for kind, c in result.options.items()]
     for r in routes[1:]:        # an option that another route (the shortest one included) beats on length and on match only offers other streets
@@ -418,6 +502,9 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
     area_mean = {DIMENSION_NAMES[i]: round(float(reference[:, i].mean()), 4) for i in cared}      # the yardstick's typical cell
     lap("response")
 
+    if request.ride_id and request.score_source == "live" and scored:    # for the ride's follow-up messages (POST /route/refine)
+        ride_scores.keep((request.ride_id, prepare_key(request)), scores)
+
     # one log line per request with where the time went: prepare, parse_and_predict, search, response (ms)
     record_fields(cell_count=len(scores), route_count=len(routes), used_fallback=parsed.used_fallback if parsed else False,
                   scored_share=round(scored_share, 3), too_few_scores=too_few_scores, timings_ms=timings)
@@ -428,12 +515,30 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse:
         used_fallback=parsed.used_fallback if parsed else False, candidates=candidates, max_detour=prep.max_detour,
         improved=result.improved, too_few_scores=too_few_scores, area_mean=area_mean,
         cells_scored=len(prep.cells) if scored else 0,
-        cells_without_score=int(np.isnan(X).any(axis=1).sum()) if scored else 0, timings_ms=timings)
+        cells_without_score=int(np.isnan(X).any(axis=1).sum()) if scored else 0, timings_ms=timings,
+        planned_with=Limits(max_detour=request.max_detour, max_extra_m=request.max_extra_m, loop_m=request.loop_m))
+
+
+def route_option(graph, prep, X, cared, edge_mis, kind, candidate, base_length) -> RouteOption:
+    """A route as the app shows it. X: the raw scores of prep.cells (None without scores); cared: the dimensions the rider
+    cares about (their profile along the route); edge_mis: how well each road fits (None: no spots); base_length: what the
+    detour is measured from (the shortest route, or the original route of a refine)."""
+    values = route_search.profile(graph, prep.cells, X, candidate.edges, cared) if X is not None else {}
+    return RouteOption(
+        kind=kind, geometry=RouteGeometry(coordinates=graph.route_coords(candidate.nodes, candidate.edges)),
+        distance_m=round(candidate.length_m, 1), detour=round(candidate.length_m / base_length - 1, 4),
+        match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()},
+        conditions=graph.conditions(candidate.nodes, candidate.edges),
+        close_to_self=None if candidate.close is None else round(candidate.close, 4),
+        roundness=None if candidate.roundness is None else round(candidate.roundness, 4),
+        spots=[] if edge_mis is None else [Spot(lon=round(lo, 6), lat=round(la, 6), match=round(m, 4), along_m=round(a, 1))
+                                           for lo, la, m, a in route_search.spots(graph, candidate.edges, edge_mis)])
 
 
 def plan_route(request: RouteRequest) -> RouteResponse:
+    """POST /route: one answer, so the text is always planned as a wish (no triage; a wish sent along is used as it is)."""
     graph, prep = prepare(request)
-    return _run(request, graph, prep, lambda event: None)
+    return _run(request.model_copy(update={"triage": False}), graph, prep, lambda event: None)
 
 
 def error_status(exc: Exception) -> int:
@@ -442,27 +547,53 @@ def error_status(exc: Exception) -> int:
     return 502 if isinstance(exc, model_client.ModelServiceError) else 500
 
 
-def stream(request: RouteRequest, graph, prep):
-    """Yield newline-delimited JSON events while the route is being planned.
-
-    Events: start {cells_total}, preference {weights, must_have, intensity, used_fallback},
-    cells {values: [[h3_index, match or null], ...], done} (match 0 = poor, 1 = good; one per finished batch, done = cells
-    back so far; the batch's own cells, each coloured once, none without a preference),
-    then result {...RouteResponse} or error {status, detail}."""
+def ndjson(work, status_of=None):
+    """Run work(emit) in a thread and yield every event it emits as a line of JSON. An exception becomes an error event
+    {status, detail} (the HTTP status is already sent); status_of(exc) -> (status, extra fields) can say more than
+    error_status does."""
     events: queue.Queue = queue.Queue()
 
-    def work():
+    def run():
         try:
-            events.put({"type": "result", **_run(request, graph, prep, events.put).model_dump()})
+            work(events.put)
         except Exception as exc:  # reported to the client as an event because the HTTP status is already sent
-            record_fields(error_type=type(exc).__name__, stream_status_code=error_status(exc))
-            events.put({"type": "error", "status": error_status(exc), "detail": str(exc) or exc.__class__.__name__})
+            status, extra = status_of(exc) if status_of else (error_status(exc), {})
+            record_fields(error_type=type(exc).__name__, stream_status_code=status)
+            events.put({"type": "error", "status": status, "detail": str(exc) or exc.__class__.__name__, **extra})
         finally:
             events.put(None)
 
-    threading.Thread(target=copy_context().run, args=(work,), daemon=True).start()
+    threading.Thread(target=copy_context().run, args=(run,), daemon=True).start()
     while (event := events.get()) is not None:
         yield json.dumps(event, separators=(",", ":")) + "\n"
+
+
+def status_of(exc: Exception) -> tuple[int, dict]:
+    """The HTTP status of an error inside the stream (a shorter or longer set prepares its area there), and its code."""
+    if isinstance(exc, road_graph.NoRouteError):
+        return 422, {"code": exc.code, **exc.info}
+    if isinstance(exc, road_graph.UnknownGraphError):
+        return 404, {}
+    if isinstance(exc, regions.RegionLoadError):
+        return 503, {}
+    return error_status(exc), {}
+
+
+def stream(request: RouteRequest, graph, prep):
+    """Yield newline-delimited JSON events while the route is being planned.
+
+    Events: with request.triage, first understood {intent: wish | question, builds_on, next: plan | answer | confirm, weights,
+    must_have, intensity, length, unsupported, used_fallback, route_topic: none | weather | sunset | hills | traffic | time
+    (a question that needs a ticked route)}, which ends the reply unless next is plan (see _run). Then
+    start {cells_total}, preference {weights, must_have, intensity, used_fallback},
+    cells {values: [[h3_index, match or null], ...], done} (match 0 = poor, 1 = good; one per finished batch, done = cells
+    back so far; the batch's own cells, each coloured once, none without a preference),
+    then result {...RouteResponse} or error {status, detail, code?}."""
+    def work(emit):
+        response = _run(request, graph, prep, emit)
+        if response is not None:
+            emit({"type": "result", **response.model_dump()})
+    return ndjson(work, status_of)
 
 
 def score_stream(request: RoutePlanRequest, graph, prep):
@@ -470,26 +601,17 @@ def score_stream(request: RoutePlanRequest, graph, prep):
 
     Events: start {cells_total}, progress {done, total} per finished batch, then done {cells_total} or error {status, detail}.
     The cells are the same ones stream() will need: the search area depends only on the two points."""
-    events: queue.Queue = queue.Queue()
     cells = prep.cell_ids(graph)
 
-    def work():
+    def work(emit):
+        emit({"type": "start", "cells_total": len(cells)})
         done = [0]
 
         def on_batch(rows):
             done[0] += len(rows)
-            events.put({"type": "progress", "done": done[0], "total": len(cells)})
+            emit({"type": "progress", "done": done[0], "total": len(cells)})
 
-        try:
-            score_cache.predict(cells, on_batch, _precomputed(request, cells), cache=request.score_source != "live")
-            events.put({"type": "done", "cells_total": len(cells)})
-        except Exception as exc:
-            record_fields(error_type=type(exc).__name__, stream_status_code=error_status(exc))
-            events.put({"type": "error", "status": error_status(exc), "detail": str(exc) or exc.__class__.__name__})
-        finally:
-            events.put(None)
+        score_cache.predict(cells, on_batch, _precomputed(request, cells), cache=request.score_source != "live")
+        emit({"type": "done", "cells_total": len(cells)})
 
-    yield json.dumps({"type": "start", "cells_total": len(cells)}, separators=(",", ":")) + "\n"
-    threading.Thread(target=copy_context().run, args=(work,), daemon=True).start()
-    while (event := events.get()) is not None:
-        yield json.dumps(event, separators=(",", ":")) + "\n"
+    return ndjson(work)

@@ -35,6 +35,19 @@ class ChatTests(unittest.TestCase):
         self.assertIn("region: US", call["contents"])
         self.assertEqual(call["config"].system_instruction, settings.CHAT_SYSTEM_INSTRUCTION)
 
+    def test_before_a_route_is_ticked_route_questions_are_sent_back_to_the_map(self):
+        model = Mock()
+        model.models.generate_content.return_value = SimpleNamespace(text="It depends on the route.")
+        with patch.object(generators, "llm_client", return_value=model):
+            generators.answer_from_results("Will it rain?", self.results(), no_route=True)
+            generators.answer_from_results("Will it rain?", self.results())
+        with_route, plain = (c.kwargs["config"].system_instruction for c in model.models.generate_content.call_args_list)
+        self.assertEqual(with_route, settings.CHAT_SYSTEM_INSTRUCTION + settings.NO_ROUTE_INSTRUCTION)
+        self.assertEqual(plain, settings.CHAT_SYSTEM_INSTRUCTION)
+        said = " ".join(settings.NO_ROUTE_INSTRUCTION.split())
+        for topic in ("weather", "sunset", "hills", "traffic", "tick one of the routes"):
+            self.assertIn(topic, said)
+
     def test_no_passages_does_not_call_generation(self):
         with patch.object(cli, "retrieve", return_value=self.results([" "])):
             with patch.object(generators, "llm_client") as model:

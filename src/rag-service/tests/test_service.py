@@ -73,7 +73,18 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(data["question"], "How?")
         self.assertEqual(data["answer"], "Check brakes.")
         self.assertEqual(data["sources"][0]["metadata"]["source_id"], "GP-TEST")
-        generator.generate.assert_called_once_with("How?", evidence())
+        generator.generate.assert_called_once_with("How?", evidence(), no_route=False)
+
+    def test_chat_passes_on_a_question_asked_before_a_route_is_ticked(self):
+        generator = Mock()
+        generator.generate.return_value = "Tick a route first."
+        service.app.state.generator = generator
+        with patch.object(service, "retrieve", return_value=evidence()):
+            response = self.client.post("/chat", json={"question": "Will it rain?", "no_route": True})
+        self.assertEqual(response.status_code, 200)
+        generator.generate.assert_called_once_with("Will it rain?", evidence(), no_route=True)
+        bad = self.client.post("/chat", json={"question": "Will it rain?", "no_route": "yes"})
+        self.assertEqual(bad.status_code, 422)
 
     def test_query_does_not_generate_answer(self):
         generator = Mock()
@@ -111,7 +122,7 @@ class ServiceTests(unittest.TestCase):
     def test_base_generator_reuses_existing_generation(self):
         with patch.object(generators, "answer_from_results", return_value="Answer") as generate:
             self.assertEqual(BaseGeminiGenerator().generate("How?", evidence()), "Answer")
-        generate.assert_called_once_with("How?", evidence(), client_factory=None)
+        generate.assert_called_once_with("How?", evidence(), client_factory=None, no_route=False)
 
     def test_finetuned_and_unknown_generators_fail_clearly(self):
         for name, error in (("finetuned", NotImplementedError), ("unknown", ValueError)):

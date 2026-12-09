@@ -187,10 +187,16 @@ def test_storage_failure_never_emits_success(database, monkeypatch):
 
 def test_rag_fallback_is_saved_with_same_turn_contract(database, monkeypatch):
     seed(chosen=None)
-    monkeypatch.setattr(advisor, "forward", lambda path, body: {"answer": "Knowledge answer.", "sources": [{"chunk_id": "rag"}]})
+    sent = []
+    def forward(path, body):
+        sent.append((path, body))
+        return {"answer": "Knowledge answer.", "sources": [{"chunk_id": "rag"}]}
+    monkeypatch.setattr(advisor, "forward", forward)
     response = TestClient(app).post("/advisor/chat", json=request().model_dump(mode="json"))
     answer = json.loads(response.text.splitlines()[-1])
     assert answer["text"] == "Knowledge answer." and answer["steps"] == []
+    # no route is ticked, so route questions are sent back to the map
+    assert sent == [("/chat", {"question": request().message, "n_results": 5, "no_route": True})]
     assert store.get_ride(UID, "ride-1")["messages"][-1]["sources"] == [{"chunk_id": "rag"}]
 
 

@@ -97,7 +97,7 @@ scores (`LIVE_SCORES=off`) and one CPU model pod is kept for the structure.
 | In the cluster (namespace `greenpath`) | Copies | Where | What it is |
 |---|---|---|---|
 | `frontend` | 2 | web pool | The page (Next.js); forwards the other `/api/*` calls to the API. Reached from outside through the Gateway |
-| `api-service` | 14 | api pool, 7 per node | Reads the ride with Gemini, plans the routes. One route at a time per pod, so 14 at once. Route requests come straight from the Gateway, one rider to one pod |
+| `api-service` | 56 | api pool, 7 per node | Reads the ride with Gemini, plans the routes. One route at a time per pod, so 56 at once (sized for an event of a hundred people or more). Route requests come straight from the Gateway, one rider to one pod |
 | `model-service` | 1 | model pool | Scores the cells on 3 CPUs (only for live scores, which are hidden here) |
 | `rag-service` | 2 | web pool | Answers questions with Gemini and Chroma |
 | `vector-db` | 1 | web pool | Chroma; restores the knowledge from Cloud Storage when it starts, as on Cloud Run |
@@ -110,15 +110,18 @@ Run everything in the deployment container. First time only: push the model imag
 cd /app/src/deployment/deploy_base && pulumi stack select dev --create && pulumi up --stack dev -y
 # Build and push frontend, api, rag and chroma (tagged by a hash of their files); pin the model image
 cd /app/src/deployment/deploy_images && pulumi stack select dev --create && pulumi up --stack dev -y
-# The network, the cluster and its three node pools (web 3 x e2-standard-2, api 2 x n2-standard-8,
+# The network, the cluster and its three node pools (web 3 x e2-standard-2, api 8 x n2-standard-8,
 # model 1 x e2-standard-4), about 10 minutes
 cd /app/src/deployment/deploy_k8s && pulumi stack select dev --create && pulumi up --stack dev -y
 # Apply k8s/gke with your project's settings and the pinned images, wait, and print the app's address
 cd /app/src/deployment && ./scripts/deploy-k8s.sh
+# Before an event: every API pod plans a few rides of the area once, so no rider waits for the network to load
+./scripts/warm-api.sh regions
+./scripts/warm-api.sh <region_id> <lat,lon> <lat,lon> [<lat,lon> <lat,lon> ...]
 ```
 
-Watch it with `kubectl -n greenpath get pods -o wide`: 20 pods, 7 API pods on each api node. The quotas this needs are
-in `deploy_k8s/create_cluster.py` (all within the project's defaults: E2 10 of 24 CPUs, N2 16 of 200).
+Watch it with `kubectl -n greenpath get pods -o wide`: 62 pods, 7 API pods on each api node. The quotas this needs are
+in `deploy_k8s/create_cluster.py` (all within the project's defaults: E2 10 of 24 CPUs, N2 64 of 200, 12 nodes of 24).
 
 | File | What it does |
 |---|---|
@@ -128,7 +131,9 @@ in `deploy_k8s/create_cluster.py` (all within the project's defaults: E2 10 of 2
 | `k8s/base/` | The five workloads, the same on every cluster |
 | `k8s/gke/gateway.yaml` | The Gateway: one public address; route requests to the API (a cookie keeps a rider on one pod), the rest to the frontend; a 15-minute timeout |
 | `scripts/deploy-k8s.sh` | Pins the images and your settings in an overlay (`.local/`), then applies `k8s/gke` |
+| `scripts/warm-api.sh` | Warms each API pod directly (the Gateway would reach only a few): it plans the rides you give it once |
 | `scripts/destroy-k8s.sh` | Takes the cluster down in the right order |
 
-The cluster bills by the hour, unlike Cloud Run: take it down when you are done (about 15 minutes):
+The cluster bills by the hour, unlike Cloud Run (about 3.5 USD an hour with the 8 api nodes): take it down when you
+are done (about 15 minutes):
 `cd /app/src/deployment && ./scripts/destroy-k8s.sh`. First time only: enable the Kubernetes Engine API.

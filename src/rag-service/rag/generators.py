@@ -3,19 +3,21 @@ from typing import Protocol
 
 from rag.indexing import llm_client
 from google.genai import types
-from rag.settings import GENERATIVE_MODEL, CHAT_SYSTEM_INSTRUCTION, generator_name
+from rag.settings import GENERATIVE_MODEL, CHAT_SYSTEM_INSTRUCTION, NO_ROUTE_INSTRUCTION, generator_name
 
 
 class AnswerGenerator(Protocol):
-    def generate(self, question: str, results: dict) -> str: ...
+    # no_route: asked from a ride with no route ticked yet (settings.NO_ROUTE_INSTRUCTION)
+    def generate(self, question: str, results: dict, no_route: bool = False) -> str: ...
 
 
 class BaseGeminiGenerator:
     def __init__(self, online=False):
         self.online = online
 
-    def generate(self, question: str, results: dict) -> str:
-        return answer_from_results(question, results, client_factory=(lambda: llm_client(online=True)) if self.online else None)
+    def generate(self, question: str, results: dict, no_route: bool = False) -> str:
+        return answer_from_results(question, results, client_factory=(lambda: llm_client(online=True)) if self.online else None,
+                                   no_route=no_route)
 
 
 class FineTunedGenerator:
@@ -24,7 +26,7 @@ class FineTunedGenerator:
             "RAG_GENERATOR=finetuned is not implemented. Configure RAG_GENERATOR=base."
         )
 
-    def generate(self, question: str, results: dict) -> str:
+    def generate(self, question: str, results: dict, no_route: bool = False) -> str:
         raise NotImplementedError("Connect the future fine-tuned model endpoint here.")
 
 
@@ -37,8 +39,8 @@ def get_generator(online=False) -> AnswerGenerator:
     raise ValueError(f"Unknown RAG_GENERATOR: {name}")
 
 
-def answer_from_results(question, results, *, client_factory=None):
-    """Generate from already retrieved evidence, shared by CLI and API generators."""
+def answer_from_results(question, results, *, client_factory=None, no_route=False):
+    """Generate from already retrieved evidence, shared by CLI and API generators. no_route adds NO_ROUTE_INSTRUCTION."""
     passages = []
     for document, metadata in zip(results["documents"][0], results["metadatas"][0]):
         if not document or not document.strip():
@@ -59,7 +61,7 @@ def answer_from_results(question, results, *, client_factory=None):
         model=GENERATIVE_MODEL,
         contents=prompt,
         config=types.GenerateContentConfig(
-            system_instruction=CHAT_SYSTEM_INSTRUCTION,
+            system_instruction=CHAT_SYSTEM_INSTRUCTION + NO_ROUTE_INSTRUCTION if no_route else CHAT_SYSTEM_INSTRUCTION,
             temperature=0.3,
             max_output_tokens=1000,
         ),

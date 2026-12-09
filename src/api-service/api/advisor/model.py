@@ -1,6 +1,9 @@
 """The advisor's model: one Gemini call per loop turn, with tools. LLM_PROVIDER=mock swaps in an offline stand-in.
 
-api/llm.py stays as it is (one call, JSON out, for preference parsing); the advisor needs several calls and tool calls."""
+api/llm.py stays as it is (one call, JSON out, for preference parsing); the advisor needs several calls and tool calls.
+ADVISOR_MODEL (and ADVISOR_LOCATION) choose the advisor's model on their own, for a model tuned to the advisor's way of
+speaking; without them it uses GEMINI_MODEL and GEMINI_LOCATION like the rest. Never point GEMINI_MODEL at such a model: the
+preference parser, the follow-up and the triage (api/preference_parser.py) must keep the base model's JSON answers."""
 import json
 import os
 from dataclasses import dataclass, field
@@ -28,13 +31,18 @@ class Reply:
     tokens: tuple[int, int] = (0, 0)         # prompt, output
 
 
+def advisor_model() -> str:
+    """The advisor's model: ADVISOR_MODEL, else the one the parser uses (GEMINI_MODEL, else GENERATIVE_MODEL)."""
+    return os.getenv("ADVISOR_MODEL") or os.getenv("GEMINI_MODEL", GENERATIVE_MODEL)
+
+
 class GeminiModel:
     _client = None
 
     def generate(self, system: str, contents: list, declarations: list, timeout_s: float, schema=None) -> Reply:
         if GeminiModel._client is None:
             GeminiModel._client = genai.Client(vertexai=True, project=os.environ["GCP_PROJECT"],
-                                               location=os.getenv("GEMINI_LOCATION", "global"))
+                                               location=os.getenv("ADVISOR_LOCATION") or os.getenv("GEMINI_LOCATION", "global"))
         config = types.GenerateContentConfig(
             system_instruction=system,
             temperature=0.3,
@@ -47,7 +55,7 @@ class GeminiModel:
             response_schema=schema,
         )
         response = GeminiModel._client.models.generate_content(
-            model=os.getenv("GEMINI_MODEL", GENERATIVE_MODEL), contents=contents, config=config)
+            model=advisor_model(), contents=contents, config=config)
         calls = [Call(c.name, dict(c.args or {}), c.id) for c in (response.function_calls or [])]
         usage = response.usage_metadata
         candidate = response.candidates[0] if response.candidates else None
