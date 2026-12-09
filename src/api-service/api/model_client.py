@@ -47,15 +47,19 @@ class ModelTimeoutError(ModelServiceError):
 
 
 def split_batches(tiles: list[Tile]) -> list[list[Tile]]:
-    # Integer boundaries give balanced, contiguous batches: at most 30 batches, at least 10 cells each (when there are
-    # that many), at most 2000 cells each. Boston (2098) -> 30 x ~70; 700 -> 30 x ~23; 300 -> 30 x 10; 100 -> 10 x 10.
+    # Balanced batches: at most 30, at least 10 cells each (when there are that many), at most 2000 cells each.
+    # Boston (2098) -> 30 x ~70; 700 -> 30 x ~23; 300 -> 30 x 10; 100 -> 10 x 10.
+    # Batch i takes every count-th tile from tile i on, so each batch is a sample of the whole area. All batches run at
+    # once and come back in any order: a contiguous slice of tiles ordered outwards from the route would come back as a
+    # band, and the map would fill in stripes. A sample fills it in evenly, and gives live colours a fair scale from the
+    # first batch on (routing._run).
     size = len(tiles)
     if size > MAX_BATCHES * MAX_BATCH_SIZE:
         raise ModelServiceError("Region exceeds the Model Service limit of 60000 cells")
     if not size:
         return []
     count = min(MAX_BATCHES, -(-size // MIN_BATCH_SIZE))
-    return [tiles[i * size // count:(i + 1) * size // count] for i in range(count)]
+    return [tiles[i::count] for i in range(count)]
 
 
 def post_with_retry(client: httpx.Client, url: str, body: dict) -> httpx.Response:
@@ -81,8 +85,7 @@ def predict(tiles: list[Tile], on_batch=None) -> list[TileScore]:
     """Predict all tiles; the result keeps the input order.
 
     on_batch(rows), when given, is called from the calling thread with each batch as soon as it has finished (in completion
-    order), so callers can show progress. Batches are contiguous slices of tiles, so ordering the tiles by priority
-    makes the first batches the most important ones."""
+    order), so callers can show progress. Each batch is a sample of all the tiles (split_batches)."""
     parts = split_batches(tiles)
     if not parts:
         return []
@@ -110,13 +113,16 @@ def predict(tiles: list[Tile], on_batch=None) -> list[TileScore]:
                     raise ModelServiceError("Model results must match requested H3 cells in count and order")
                 return rows
 
-            # The result list follows submission order even when batches finish in a different order.
+            # The result list follows the input order even when batches finish in a different order.
             with ThreadPoolExecutor(max_workers=min(len(parts), MAX_CONCURRENCY)) as pool:
                 futures = [pool.submit(copy_context().run, call, part) for part in parts]
                 if on_batch:
                     for future in as_completed(futures):
                         on_batch(future.result())
-                return [row for future in futures for row in future.result()]
+                result: list[TileScore] = [None] * len(tiles)
+                for i, future in enumerate(futures):
+                    result[i::len(parts)] = future.result()
+                return result
     except (GoogleAuthError, OSError) as exc:
         raise ModelServiceError("Unable to obtain a Model Service ID token") from exc
     except httpx.TimeoutException as exc:

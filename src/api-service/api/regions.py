@@ -1,7 +1,8 @@
-"""The areas the app serves. Each is a folder made by src/region-builder in gs://<bucket>/regions/<region>/:
-region.json (box, name, time zone), cells.parquet (the H3 cells), graph/ (the road graph) and scores/<model_run_id>.parquet
-(every cell scored in advance). A region is read on first use and kept in memory; a rebuilt region is read again after a
-restart. REGIONS_ROOT=<folder> reads the same layout from disk instead (tests).
+"""The areas the app serves. Each is a folder made by src/region-builder in gs://<bucket>/regions/<region>/; the API reads
+its region.json (box, name, time zone) and, for a whole state, outline.json (the shape the map draws instead of the box). Rides are routed, and scores computed in advance read, on the region's state network
+(api/network.py), which lists the regions it serves: the region's own graph/, cells.parquet and scores/ are not read by
+the API (regression/ still reads scores/ to compare baselines). REGIONS_ROOT=<folder> reads the same layout from disk
+instead (tests).
 """
 import json
 import os
@@ -17,7 +18,7 @@ from google.api_core.exceptions import GoogleAPIError, NotFound
 from google.auth.exceptions import GoogleAuthError
 from google.cloud import storage
 
-from api.schemas import DIMENSION_NAMES, TileScore
+from api.schemas import DIMENSION_NAMES
 
 ROOT = os.getenv("REGIONS_ROOT")
 # The model whose precomputed scores are used: the one the Model Service runs (src/deployment checks that they match)
@@ -33,12 +34,16 @@ class RegionLoadError(RuntimeError):
     pass
 
 
-def _bucket():
-    project = os.getenv("GCP_PROJECT") or None
-    credentials = os.getenv("GREENPATH_STORAGE_CREDENTIALS")
+@lru_cache(maxsize=4)
+def _client(factory, project, credentials):
+    """One storage client per process (and per settings): a new client would look up its credentials and open its
+    connections again for every file. Shared by the threads that read tiles at the same time."""
     # Local storage access can use a different account; cloud deployments retain ADC.
-    client = (storage.Client.from_service_account_json(credentials, project=project) if credentials
-              else storage.Client(project=project))
+    return factory.from_service_account_json(credentials, project=project) if credentials else factory(project=project)
+
+
+def _bucket():
+    client = _client(storage.Client, os.getenv("GCP_PROJECT") or None, os.getenv("GREENPATH_STORAGE_CREDENTIALS"))
     return client.bucket(os.getenv("GREENPATH_BUCKET", "ac215-notebook"))
 
 
@@ -73,16 +78,20 @@ def info(region_id: str) -> dict:
     return json.loads(read(region_id, "region.json"))
 
 
-def list_regions() -> list[dict]:
-    """Every finished region (it has cells.parquet), for the map."""
-    if ROOT:
-        names = [p.parent.name for p in Path(ROOT).glob("*/cells.parquet")]
-    else:
-        try:
-            names = [b.name.split("/")[1] for b in _bucket().list_blobs(prefix="regions/", match_glob="regions/*/cells.parquet")]
-        except (GoogleAPIError, GoogleAuthError, OSError) as exc:
-            raise RegionLoadError("Unable to list supported regions. Check API storage credentials and bucket access.") from exc
-    return [{"region_id": name, **{k: info(name).get(k) for k in ("name", "bbox", "timezone")}} for name in sorted(names)]
+@lru_cache(maxsize=32)
+def outline(region_id: str) -> dict | None:
+    """outline.json: the region's shape, a GeoJSON MultiPolygon (lon, lat) of about 30 KB for a state (region-builder's
+    outline.py); None for a region made from a box, which the map draws as its box."""
+    try:
+        return json.loads(read(region_id, "outline.json"))
+    except UnknownRegionError:
+        return None
+
+
+def list_regions(names) -> list[dict]:
+    """These regions (the ones the networks serve, network.served()) for the map: id, name, box, time zone, outline."""
+    return [{"region_id": name, **{k: info(name).get(k) for k in ("name", "bbox", "timezone")}, "outline": outline(name)}
+            for name in sorted(names)]
 
 
 @lru_cache(maxsize=4)
@@ -100,21 +109,10 @@ def scores(region_id: str):
         return _scores(region_id)
 
 
-def precomputed(region_id: str, cell_ids) -> list[TileScore]:
-    """The precomputed scores of those cells that have one."""
-    found = scores(region_id)
-    if found is None:
-        return []
-    row, X = found
-    return [TileScore(h3_index=c, scores=dict(zip(DIMENSION_NAMES, X[row[c]].tolist()))) for c in cell_ids if c in row]
-
-
 def baseline(region_id: str) -> np.ndarray | None:
-    """The area baseline: (cells, 15) raw scores of the whole region in DIMENSION_NAMES order, the fixed yardstick for
-    route matching; None when the region has no scores for the current model.
-
-    Standardizing a cell against the whole area (instead of only the cells of one request) makes its match value depend
-    only on its own scores and the preference, so colours do not shift while predictions arrive batch by batch.
+    """(cells, 15) raw scores of the whole region in DIMENSION_NAMES order; None when the region has no scores for the
+    current model. The app measures against the model's yardstick (api/yardstick.py), not this: it is kept for
+    regression/baseline_experiment.py, which compares the two.
     """
     try:
         found = scores(region_id)

@@ -24,7 +24,7 @@ metadata:
   name: rag-service
   labels: { app: rag-service }
 spec:
-  replicas: 1
+  replicas: 2 # it mostly waits on Gemini and Chroma, so one copy keeps up; two, so one crash never takes the advisor down
   selector:
     matchLabels: { app: rag-service } # the glue: the Service uses the same label
   template:

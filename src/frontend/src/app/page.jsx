@@ -1,15 +1,17 @@
 'use client';
 // The whole page: a full-screen map. Left: the sidebar with the rides (each ride is one conversation) and settings, and
 // next to it a floating panel with the ride's conversation, written as plain text over a soft aurora. Both push the
-// message box and the map to the right as they open. Routes carry their own details: hover a line to see them, click it
-// to pin its card, and from the pinned card lock the route or choose it.
+// message box and the map to the right as they open. The selected route is drawn in the heatmap's colours (which stretches
+// match best); click a route to pin its card, and from the pinned card choose it (the others fade).
 import dynamic from 'next/dynamic';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useAuth } from '@/components/AuthProvider';
 import DataService from '@/services/DataService';
 import useRideHistory from '@/hooks/useRideHistory';
 import useMemories from '@/hooks/useMemories';
 import useGpuWarm from '@/hooks/useGpuWarm';
+import useLocation from '@/hooks/useLocation';
 import TrafficLegend from '@/components/TrafficLegend';
 import Composer from '@/components/Composer';
 import ConversationPanel, { resultSummary } from '@/components/ConversationPanel';
@@ -18,34 +20,65 @@ import RouteInfo from '@/components/RouteInfo';
 import HomeScreen from '@/components/Home';
 import RoutePicker from '@/components/RoutePicker';
 import Sidebar from '@/components/Sidebar';
+import MapCorner from '@/components/MapCorner';
+import MapBar from '@/components/MapBar';
+import StreetViewer from '@/components/StreetViewer';
+import { loadCustomAvatar } from '@/components/Avatar';
+import { RouteColours } from '@/components/routeColours';
 import SearchMenu, { DEFAULT_LIMITS, tierOf } from '@/components/SearchMenu';
-import { Icon } from '@/components/icons';
-import { DEFAULT_CUSTOM, ROUTE_LABELS, makeScale } from '@/components/palette';
+import { Icon, Spinner } from '@/components/icons';
+import { DEFAULT_CUSTOM, ROUTE_LABELS, isRouteColours, makeScale, routePalette } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
+import { readPhoto } from '@/lib/photo.mjs';
+import { areaOf, areasOf, holds } from '@/lib/areas.mjs';
+import { CITY_BOX_M, FAILURE_TEXT, boxAround } from '@/lib/location.mjs';
+import { askPlacesOf, pickShots, routeId } from '@/lib/street-photos.mjs';
+import { changedStretches, labelsFor, refineNote, restoreNote, versionList, wishChain } from '@/lib/versions.mjs';
+import { NEW_RIDE_POINTS, NO_POINTS, addStop, backToStart, effective, getPoint, hasLength, isComplete, kindOf, movePoint, needsLength, placesOf,
+    reachOf, removeStop, rideFields, sameRide, setLoop, setPoint, viaId, withDefaults } from '@/lib/ride-points.mjs';
+import { CHOICE_TEXT, LOOP_PICKS, earlierOf, keptReply, lengthIn, lengthReply, loopAfter, LOOP_STOP_REPLY, nextStep, setupReply, shortestGuide,
+    wishOf, withLimits } from '@/lib/conversation.mjs';
 
 // Leaflet needs the browser's window, so the map is only rendered in the browser
 const HexMap = dynamic(() => import('@/components/HexMap'), { ssr: false });
 
-// The areas we cover come from the API as regions: {region_id, name, bbox: [west, south, east, north], timezone}
-const holds = ({ bbox: [w, s, e, n] }, { lat, lng }) => lat >= s && lat <= n && lng >= w && lng <= e;
-const boxSize = ({ bbox: [w, s, e, n] }) => (e - w) * (n - s);
-// The largest region that holds all the given points (undefined if none does)
-const regionOf = (regions, ...points) => regions.filter(r => points.every(p => holds(r, p))).sort((a, b) => boxSize(b) - boxSize(a))[0];
-const NO_POINTS = { origin: null, destination: null };
 const THEME_KEY = 'cycleur-theme';                       // read before the first paint by app/layout.jsx
 const ADVISOR_HOLD_MS = 2 * 60 * 1000;   // longer than an advisor turn may run (ADVISOR_BUDGET_S, 60 s)
-const samePoint = (a, b) => a === b || (!!a && !!b && a.lat === b.lat && a.lng === b.lng);
 const toLatLng = routes => routes.flatMap(r => r.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
 
-const SIDE_DEFAULT = 272, SIDE_MIN = 220, SIDE_MAX = 420, SIDE_RAIL = 60, SIDE_COLLAPSE = 150;   // narrower than SIDE_COLLAPSE on release: rail
-const BASEMAP_NAMES = [['satellite', 'Satellite'], ['street', 'Map'], ['plain', 'Plain']];
-// Past the ends of the drag range the sidebar follows less and less, like a rubber band
-const rubber = (over, size = 120) => (over * size * 0.55) / (size + 0.55 * Math.abs(over));
+const SIDE_DEFAULT = 272, SIDE_MIN = 220, SIDE_MAX = 420, SIDE_RAIL = 60, SIDE_COLLAPSE = 150;   // dragged narrower than SIDE_COLLAPSE: rail
+// What the Layers menu can hide (place names and traffic have their own settings)
+const DEFAULT_LAYERS = { routes: true, points: true, areas: true, photos: true };
+// A destination this close to the start (metres) means "back to the start": a round trip
+const SAME_PLACE_M = 30;
+const metresApart = (a, b) => Math.hypot((a.lat - b.lat) * 111320, (a.lng - b.lng) * 111320 * Math.cos((a.lat * Math.PI) / 180));
 const newId = () => `ride-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 const uid = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : newId());
+
+// Words (or a photo) sent before the points are set, and the fixed reply they get (lib/conversation.mjs): shown, never saved
+function setupPair(sent, picture = null, reply = setupReply(sent, !!picture)) {
+    const id = uid();
+    return [{ id: `setup-${id}-user`, role: 'user', text: sent, setup: true, ...(picture ? { image: picture.thumb } : {}) },
+        { id: `setup-${id}-reply`, role: 'assistant', text: reply, setup: true }];
+}
 const panelWidth = () => Math.min(420, Math.max(340, window.innerWidth * 0.28));   // matches --panel-w in the CSS
-const PANEL_GAP = 12;                                                                 // the panel floats this far from the edges
+const PANEL_GAP = 20;                                                                 // the panel floats this far from the sidebar (--panel-gap)
+
+// The route a saved version follows. Older versions of the app could also lock the selected route: that counts as chosen.
+const chosenOf = v => v.chosen || (v.locked ? v.selected || null : null);
+
+// A setting kept in this browser under `key` (value: a string, or null to remove it), once `ready` (the saved ones are read
+// first, so the defaults never overwrite them)
+function useKept(key, value, ready) {
+    useEffect(() => {
+        if (!ready) return;
+        try {
+            if (value === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, value);
+        } catch { /* not kept */ }
+    }, [key, value, ready]);
+}
 
 // A point about halfway along a route: where its card is pinned when the results arrive
 function middleOf(route) {
@@ -61,8 +94,11 @@ export default function Home() {
     const SCHEME_KEY = 'cycleur-cell-colours' + ':' + user.uid;
     const MAP_COLOURS_KEY = 'cycleur-map-colours' + ':' + user.uid;
     const SOURCE_KEY = 'cycleur-score-source' + ':' + user.uid;
+    const ROUTE_MODE_KEY = 'cycleur-route-mode' + ':' + user.uid;
     const LIMITS_KEY = 'cycleur-detour-limits' + ':' + user.uid;
     const TRAFFIC_KEY = 'cycleur-traffic-colours' + ':' + user.uid;
+    const ROUTE_COLOURS_KEY = 'cycleur-route-colours' + ':' + user.uid;
+    const LAYERS_KEY = 'cycleur-layers' + ':' + user.uid;
     const { rides, saveRide, persistRide, getRide, cachedRide, prefetchRide, holdRide, releaseRide, adoptRide, deleteRide,
         clearRides: clearSavedRides, error: persistenceError } = useRideHistory(user.uid);
     const { memories, error: memoryError, remember, forget, forgetAll } = useMemories(user.uid);
@@ -70,8 +106,8 @@ export default function Home() {
     const [rideId, setRideId] = useState(null);
     const rideRef = useRef(null);
     rideRef.current = rideId;
-    const [points, setPoints] = useState({ origin: null, destination: null });   // the confirmed start and destination
-    const [draft, setDraft] = useState(NO_POINTS);           // what the two fields show; becomes `points` on Confirm
+    const [points, setPoints] = useState(NO_POINTS);       // the confirmed ride: start, stops, destination, or a start and a loop length
+    const [draft, setDraft] = useState(NEW_RIDE_POINTS);     // what the fields show; becomes `points` on Confirm
     const [phase, setPhase] = useState('idle');              // idle (picking points) | planning | ready | running | done
     const [versionId, setVersionId] = useState(null);
     const restored = useRef(null);
@@ -84,6 +120,7 @@ export default function Home() {
     const [expand, setExpand] = useState(null);              // the latest expand event: the search allowed longer routes
     const [result, setResult] = useState(null);
     const [asked, setAsked] = useState('');                  // the description the routes were planned for
+    const [askedPhoto, setAskedPhoto] = useState(null);      // ... and the photo sent with it: {image, thumb} (lib/photo.mjs)
     const [thinking, setThinking] = useState(null);          // {start, end} of the route planning, for "Thought for 8s"
     const [failure, setFailure] = useState('');              // the route planning failed
     const [message, setMessage] = useState('');              // a hint shown at the top of the map (wrong tap, no route)
@@ -91,41 +128,62 @@ export default function Home() {
     const job = useRef({ id: 0, abort: null });
 
     // Route cards: the pinned (selected) route and where its card sits, the route under the pointer, and the route the
-    // conversation follows. Locked: only the selected route stays on the map.
+    // conversation follows (the other routes fade once one is chosen).
     const [selected, setSelected] = useState(null);
     const [pin, setPin] = useState(null);                    // {latlng, delay}
-    const [hover, setHover] = useState(null);                // {kind, latlng}
     const [chosen, setChosen] = useState(null);
-    const [locked, setLocked] = useState(false);
     // Traffic the advisor last looked at, for colouring the route it was about. Never saved: it is old in minutes.
     const [traffic, setTraffic] = useState(null);
     const [trafficColours, setTrafficColours] = useState(true);
     // Appearance: light | dark, for this browser (not per account: it applies before anyone signs in, see app/layout.jsx)
     const [theme, setTheme] = useState('light');
 
-    // Follow-up conversation. Once a route is chosen or locked, questions go to the ride advisor, which is given that
+    // Follow-up conversation. Once a route is chosen, questions go to the ride advisor, which is given that
     // route and the earlier turns of the ride.
-    const [messages, setMessages] = useState([]);
+    const [messages, setMessages] = useState(() => (entry?.view === 'map' && entry.text ? setupPair(entry.text) : []));
     const [advisorSteps, setAdvisorSteps] = useState([]);    // the "Thinking" lines of the answer being worked on
     const advisorJob = useRef(null);                         // AbortController of that answer
     useEffect(() => () => { job.current.abort?.abort(); advisorJob.current?.abort(); }, []);
     // Earlier turns of this ride (a description and its result, or questions and answers), kept when the ride is
     // described again or its points are moved
     const [history, setHistory] = useState([]);
-    // Moving the start or the destination: the point being moved ('origin' / 'destination'), and the point under the
+    // Versions (lib/versions.mjs): where the version on screen came from, the earlier version shown alone on the map
+    // ({id, n, ride, error}; ride is null while it is read), and the versions made or read on this page (version id -> its
+    // snapshot), so showing one again does not wait for the API
+    const [origin, setOrigin] = useState(null);
+    const [viewing, setViewing] = useState(null);
+    const versionCache = useRef(new Map());
+    const viewJob = useRef(null);
+    // Moving a point: the field being filled ('origin', 'destination', 'via0', ...), and the point under the
     // pointer whose "Adjust" button is showing
     const [adjusting, setAdjusting] = useState(null);
     const [pointHover, setPointHover] = useState(null);
     const pointTimer = useRef(0);
-    // Bumps when a route is locked or chosen: the message box ripples once, and from then on messages are questions
+    // Bumps when a route is chosen: the message box ripples once, and from then on messages are questions
     const [pulse, setPulse] = useState(0);
     const [pending, setPending] = useState(false);
     const [text, setText] = useState('');
+    const [photo, setPhoto] = useState(null);                // the photo in the message box: {image, thumb}, or {busy} while it is read
+    const photoJob = useRef(0);
     // The home screen (view 'home') or the map (view 'map'). A ride described on the home screen waits in pendingAsk
     // until its start and destination are tapped, then it is planned.
     const [view, setView] = useState(entry?.view || 'home');
     const [homeText, setHomeText] = useState(entry?.view === 'home' ? entry.text : '');
     const [pendingAsk, setPendingAsk] = useState(entry?.view === 'map' ? entry.text : '');
+    const [pendingPhoto, setPendingPhoto] = useState(null);  // a photo sent with it, waiting the same way
+    // A ride back to the start with no place to pass: its round of questions on Confirm (lib/conversation.mjs). null before
+    // Confirm, 'asked' while the card waits, then what was picked: 'loop' (a length: its card holds the slider) or 'stop'
+    // (a place to pass). And a length typed before (the length card starts at it).
+    const [loopRound, setLoopRound] = useState(null);
+    const [typedKm, setTypedKm] = useState(null);
+    // A question that needs a route (the weather, the sunset, ...) asked while none is ticked: {text, topic}, asked once a
+    // route is ticked
+    const [kept, setKept] = useState(null);
+    // A change to the routes on the map while none is ticked (lib/conversation.mjs): the choice card it got is the last message
+    // (message.choice); `ticking` is its id once "Tick a route" was pressed. The photo sent with it, by card id (only its small
+    // copy is saved).
+    const [ticking, setTicking] = useState(null);
+    const choicePhotos = useRef(new Map());
 
     // The cells on the map. heat: off | scan (predicting) | settle (done, fading by itself) | hidden | shown (toggle)
     const [heat, setHeat] = useState('off');
@@ -133,9 +191,64 @@ export default function Home() {
     const [scoring, setScoring] = useState(null);            // {done, total} while the places are scored ahead of planning
     const [basemap, setBasemap] = useState('satellite');
     const [labels, setLabels] = useState(true);
-    const [regions, setRegions] = useState([]);              // the areas we cover, each outlined on the map
+    const [layers, setLayers] = useState(DEFAULT_LAYERS);   // which of the map's layers are drawn (Layers menu)
+    const [regions, setRegions] = useState([]);              // the areas we cover (lib/areas.mjs), each outlined on the map
     const mapCentre = useRef(null);                          // the middle of the map, for searching typed places
+    // The rider's own position, as in Google Maps: the first press asks for it, flies there and makes it the start (while
+    // the fields can change); the next ones do the same when the map has moved away or the start is somewhere else, and a
+    // press while the map is on the rider (already the start) turns it off
+    const location = useLocation();
+    const flyToMe = useRef(false);                           // the next position fix centres the map
+    const startToMe = useRef(false);                         // ... and becomes the start (startHere)
+    const quietAsk = useRef(false);                          // asked when the map opened, not from a press: a "no" is not told
+    const meCentred = useRef(false);                         // the rider is in the middle of the open part of the map (HexMap tells)
+    const greeted = useRef(false);                           // the map has opened on the rider (autoStart), once per page load
+    const pressLocate = () => {
+        quietAsk.current = false;
+        if (location.status === 'on' && location.me) {
+            location.start();                                // nothing but the compass prompt, if iOS has not asked yet
+            const moved = startHere(location.me, true);
+            if (!moved && meCentred.current) location.stop();
+            else setFocus({ key: `me-${Date.now()}`, points: boxAround(location.me) });
+            return;
+        }
+        flyToMe.current = true;
+        startToMe.current = true;
+        greeted.current = true;                              // the press flies close in; the map does not open on the city too
+        if (location.status === 'asking') return;
+        setMessage('');
+        location.start();
+    };
+    useEffect(() => {
+        if (!location.me) return;
+        if (startToMe.current) { startToMe.current = false; startHere(location.me, true); }
+        if (flyToMe.current) { flyToMe.current = false; setFocus({ key: `me-${Date.now()}`, points: boxAround(location.me) }); }
+    }, [!!location.me]);  // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => {
+        if (!FAILURE_TEXT[location.status]) return;
+        flyToMe.current = false;
+        startToMe.current = false;
+        if (!quietAsk.current) setMessage(FAILURE_TEXT[location.status]);
+        quietAsk.current = false;
+    }, [location.status]);
+    // Once the map opens (from the home screen, "Open the map first", or a ride described there): the rider's position is
+    // asked for straight away, so the ride starts there and the map opens on it (see autoStart). Allowed already, it is
+    // just used; refused in this browser, nothing is asked (the button still asks). Once per page load; turned off with
+    // the button, it stays off.
+    const locationTried = useRef(false);
+    useEffect(() => {
+        if (view !== 'map' || locationTried.current || location.status !== 'off') return;
+        locationTried.current = true;
+        const ask = () => { quietAsk.current = true; location.start(); };
+        if (!navigator.permissions?.query) { ask(); return; }
+        navigator.permissions.query({ name: 'geolocation' }).then(permission => {
+            if (permission.state === 'granted') location.start();
+            else if (permission.state === 'prompt') ask();
+        }, ask);
+    }, [view]);  // eslint-disable-line react-hooks/exhaustive-deps
     const [scoreSource, setScoreSource] = useState('precomputed');   // precomputed (scores made in advance, fast) | live (by the model, now)
+    const [routeMode, setRouteMode] = useState('standard');   // standard (the best routes near the way, fast) | scenic (also out of the way, slower)
+    const [liveScores, setLiveScores] = useState(true);       // false where the deployment offers precomputed scores only (GKE)
     // How much longer than the shortest route the options may be: {detour: share of it, km}, the smaller one wins; one of
     // the searches in SearchMenu (Close, Balanced, Wide)
     const [limits, setLimits] = useState(DEFAULT_LIMITS);
@@ -150,6 +263,10 @@ export default function Home() {
     const scale = useMemo(() => makeScale(scheme), [scheme]);
     // Colours of the Map basemap, one per kind of feature (mapStyle.js)
     const [mapColours, setMapColours] = useState(DEFAULT_MAP_COLOURS);
+    // Route line colours (Settings > Appearance): null keeps the built-in palette
+    const [routeColours, setRouteColours] = useState(null);
+    const routeLook = useMemo(() => routePalette(routeColours), [routeColours]);
+    const zoom = useRef(null);                               // {zoomIn, zoomOut}, given by the map
     const composerInput = useRef(null);
 
     // Layout. sidebarOpen is null until the screen size is known (CSS decides meanwhile). The sidebar's width can be
@@ -198,6 +315,7 @@ export default function Home() {
             const width = Number(localStorage.getItem(WIDTH_KEY));
             if (width >= SIDE_MIN && width <= SIDE_MAX) setSideWidth(width);
             if (localStorage.getItem(SOURCE_KEY) === 'live') setScoreSource('live');
+            if (localStorage.getItem(ROUTE_MODE_KEY) === 'scenic') setRouteMode('scenic');
             if (localStorage.getItem(TRAFFIC_KEY) === 'off') setTrafficColours(false);
             if (localStorage.getItem(THEME_KEY) === 'dark') setTheme('dark');
             const savedLimits = JSON.parse(localStorage.getItem(LIMITS_KEY) || 'null');
@@ -207,40 +325,46 @@ export default function Home() {
             if (painted && typeof painted === 'object') setMapColours({ ...DEFAULT_MAP_COLOURS, ...painted });
             const colours = JSON.parse(localStorage.getItem(SCHEME_KEY) || 'null');
             if (colours && ['aurora', 'viridis', 'custom'].includes(colours.id)) setScheme({ id: colours.id, custom: { ...DEFAULT_CUSTOM, ...colours.custom } });
+            const lines = JSON.parse(localStorage.getItem(ROUTE_COLOURS_KEY) || 'null');
+            if (isRouteColours(lines)) setRouteColours(lines);
+            const shown = JSON.parse(localStorage.getItem(LAYERS_KEY) || 'null');
+            if (shown && typeof shown === 'object') {
+                setLayers(Object.fromEntries(Object.keys(DEFAULT_LAYERS).map(key => [key, shown[key] !== false])));
+                if (shown.labels === false) setLabels(false);
+            }
         } catch { /* Device settings are unavailable. */ }
         setSettingsLoaded(true);
         return () => { phone.removeEventListener('change', apply); window.removeEventListener('resize', resize); };
     }, []);
 
-    useEffect(() => {
-        if (!settingsLoaded) return;
-        try { localStorage.setItem(WIDTH_KEY, String(sideWidth)); } catch { /* not kept */ }
-    }, [sideWidth, settingsLoaded]);
+    // The settings of this browser, kept once the saved ones are read (above)
+    useKept(WIDTH_KEY, String(sideWidth), settingsLoaded);
+    useKept(SCHEME_KEY, JSON.stringify(scheme), settingsLoaded);
+    useKept(MAP_COLOURS_KEY, JSON.stringify(mapColours), settingsLoaded);
+    useKept(SOURCE_KEY, scoreSource, settingsLoaded);
+    useKept(ROUTE_MODE_KEY, routeMode, settingsLoaded);
+    useKept(ROUTE_COLOURS_KEY, routeColours ? JSON.stringify(routeColours) : null, settingsLoaded);
+    useKept(LAYERS_KEY, JSON.stringify({ ...layers, labels }), settingsLoaded);
+    useKept(LIMITS_KEY, JSON.stringify(limits), settingsLoaded);
+    useKept(TRAFFIC_KEY, trafficColours ? 'on' : 'off', settingsLoaded);
 
+    // The picture the rider chose in the app (Settings, or the account card), for every Avatar
     useEffect(() => {
-        if (!settingsLoaded) return;
-        try { localStorage.setItem(SCHEME_KEY, JSON.stringify(scheme)); } catch { /* not kept */ }
-    }, [scheme, settingsLoaded]);
+        const read = new AbortController();
+        loadCustomAvatar(user.uid, read.signal).catch(() => { /* their Google photo or initials stay */ });
+        return () => read.abort();
+    }, [user.uid]);
 
+    // A deployment without live scores (GKE): precomputed only, whatever this browser chose before
     useEffect(() => {
-        if (!settingsLoaded) return;
-        try { localStorage.setItem(MAP_COLOURS_KEY, JSON.stringify(mapColours)); } catch { /* not kept */ }
-    }, [mapColours, settingsLoaded]);
-
-    useEffect(() => {
-        if (!settingsLoaded) return;
-        try { localStorage.setItem(SOURCE_KEY, scoreSource); } catch { /* not kept */ }
-    }, [scoreSource, settingsLoaded]);
-
-    useEffect(() => {
-        if (!settingsLoaded) return;
-        try { localStorage.setItem(LIMITS_KEY, JSON.stringify(limits)); } catch { /* not kept */ }
-    }, [limits, settingsLoaded]);
-
-    useEffect(() => {
-        if (!settingsLoaded) return;
-        try { localStorage.setItem(TRAFFIC_KEY, trafficColours ? 'on' : 'off'); } catch { /* not kept */ }
-    }, [trafficColours, settingsLoaded]);
+        let alive = true;
+        DataService.Config().then(config => {
+            if (!alive || config.live_scores !== false) return;
+            setLiveScores(false);
+            setScoreSource('precomputed');
+        }).catch(() => { /* keep both */ });
+        return () => { alive = false; };
+    }, []);
 
     // The theme lives on <html> (global.css: :root[data-theme="dark"]), so the sidebar, menus and dialogs all follow it
     useEffect(() => {
@@ -251,11 +375,12 @@ export default function Home() {
     }, [theme, settingsLoaded]);
 
     useEffect(() => {
-        DataService.Regions().then(setRegions, () => setMessage('Could not load the areas we cover. Please reload the page.'));
+        DataService.Regions().then(found => setRegions(areasOf(found)), () => setMessage('Could not load the areas we cover. Please reload the page.'));
     }, []);
 
-    // Drag the sidebar's edge: it follows the pointer 1:1 (no animation while dragging), resists past the ends, and on
-    // release either settles at the new width or, dragged most of the way closed, springs into the icon rail.
+    // Drag the sidebar's edge: it follows the pointer 1:1 (no animation while dragging) anywhere between its narrowest and
+    // widest, and simply stops at the ends. Dragged well past the narrow end it becomes the icon rail (and back): that one
+    // change is animated, while the pointer is still down. Letting go changes nothing: the sidebar stays exactly where it is.
     function startResize(event) {
         if (narrow || event.button !== 0) return;
         event.preventDefault();
@@ -264,22 +389,32 @@ export default function Home() {
         const startX = event.clientX;
         const startW = sideOpen ? sideWidth : SIDE_RAIL;
         const app = appRef.current;
-        let width = startW;
+        let width = startW, open = sideOpen, snap = 0;
         setResizing(true);
         const move = e => {
             const raw = startW + e.clientX - startX;
-            width = raw > SIDE_MAX ? SIDE_MAX + rubber(raw - SIDE_MAX) : raw < SIDE_RAIL ? SIDE_RAIL - rubber(SIDE_RAIL - raw, 40) : raw;
+            const nowOpen = raw >= SIDE_COLLAPSE;
+            width = nowOpen ? Math.round(Math.min(SIDE_MAX, Math.max(SIDE_MIN, raw))) : SIDE_RAIL;
+            if (nowOpen !== open) {
+                open = nowOpen;
+                app.dataset.resizing = 'snap';                  // global.css animates this step only
+                clearTimeout(snap);
+                snap = setTimeout(() => { if (app.dataset.resizing === 'snap') app.dataset.resizing = 'true'; }, 320);
+            }
             app.style.setProperty('--left', `${width}px`);
-            app.dataset.side = width < SIDE_COLLAPSE ? 'closed' : 'open';
+            app.dataset.side = open ? 'open' : 'closed';
         };
         const end = () => {
             handle.removeEventListener('pointermove', move);
-            const open = width >= SIDE_COLLAPSE;
+            clearTimeout(snap);
             app.dataset.side = open ? 'open' : 'closed';      // React only writes the attribute when its value changes
+            // The new width is in the page before the dragged one is let go of, so not a frame shows the old width
+            flushSync(() => {
+                setResizing(false);
+                setSidebarOpen(open);
+                if (open) setSideWidth(width);
+            });
             app.style.removeProperty('--left');
-            setResizing(false);
-            setSidebarOpen(open);
-            if (open) setSideWidth(Math.round(Math.min(SIDE_MAX, Math.max(SIDE_MIN, width))));
         };
         handle.addEventListener('pointermove', move);
         handle.addEventListener('pointerup', end, { once: true });
@@ -296,32 +431,40 @@ export default function Home() {
         else setSideWidth(Math.min(SIDE_MAX, next));
     }
 
+    // The version on screen on its own: its points, routes and scores, the route chosen in it, and where it came from
+    function versionSnapshot() {
+        return { version_id: versionId, points, plan, result, values: result ? collected.current : {}, understood, expand, thinking, progress,
+            // locked: false clears the lock older versions of the app saved (choosing a route replaced it)
+            selected, chosen, locked: false, asked, asked_image: askedPhoto?.thumb || null, origin };
+    }
     function rideSnapshot() {
         const activity = { id: rideId, versionId, count: history.length + messages.length };
         const previous = savedActivity.current;
         const grew = previous?.id !== rideId || previous?.versionId !== versionId || previous?.count !== activity.count;
         const at = grew ? Date.now() : previous.at;
         savedActivity.current = { ...activity, at };
-        return { id: rideId, at, version_id: versionId,
-            text: history.find(m => m.role === 'user')?.text || asked || messages.find(m => m.role === 'user')?.text || 'Ride',
-            points, plan, result, values: result ? collected.current : {}, understood, expand, thinking, progress,
-            selected, chosen, locked, messages: messages.filter(m => !m.error), history, asked,
-            summary: result ? resultSummary(result) : '',
+        return { ...versionSnapshot(), id: rideId, at,
+            // named after the ride's first description (a version's question), else the first thing asked (not a length typed
+            // while the points were set up)
+            text: history.find(m => m.role === 'user' && /-question$/.test(m.id || ''))?.text || asked
+                || [...history, ...messages].find(m => m.role === 'user' && !m.setup)?.text
+                || (askedPhoto || history.some(m => m.image) ? 'Ride from a photo' : 'Ride'),
+            messages: messages.filter(m => !m.error), history, summary: result ? resultSummary(result) : '',
         };
     }
     // Persist route snapshots; Advisor conversations are written by the API.
     useEffect(() => {
-        if (!rideId || !versionId || !plan || phase === 'running' || phase === 'planning' || pending || (asked && !result)) return;
+        if (!rideId || !versionId || !plan || phase === 'running' || phase === 'planning' || pending || ((asked || askedPhoto) && !result)) return;
         if (restored.current === rideId) { restored.current = null; return; }
         saveRide(rideSnapshot());
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [rideId, versionId, plan, asked, result, messages, history, selected, chosen, locked, phase, pending]);
+    }, [rideId, versionId, plan, asked, askedPhoto, result, messages, history, selected, chosen, phase, pending]);
 
-    // Locking or choosing a route turns the message box from "describe a ride" into "ask about this route": ripple once
-    const talking = !!(locked || chosen);
+    // Choosing a route turns the message box from "describe a ride" into "ask about this route" (or change it): ripple once
+    const talking = !!chosen;
     const wasTalking = useRef(false);
     useEffect(() => {
-        if (talking && !wasTalking.current) setPulse(n => n + 1);
+        if (talking && !wasTalking.current) { setPulse(n => n + 1); detachPhoto(); }
         wasTalking.current = talking;
     }, [talking]);
 
@@ -354,20 +497,31 @@ export default function Home() {
         setVersionId(null);
         setAdvisorSteps([]);
         collected.current = {};
-        setPoints({ origin: null, destination: null }); setDraft(NO_POINTS); setPhase('idle'); setPlan(null); setValues({});
-        setProgress({ done: 0, total: 0 }); setUnderstood(null); setExpand(null); setResult(null); setAsked(''); setScoring(null);
-        setThinking(null); setFailure(''); setMessage(''); setSelected(null); setPin(null); setHover(null);
-        setChosen(null); setLocked(false); setMessages([]); setPending(false); setHeat('off'); setScanKey(null);
+        setPoints(NO_POINTS); setDraft(NEW_RIDE_POINTS); setPhase('idle'); setPlan(null); setValues({});
+        setProgress({ done: 0, total: 0 }); setUnderstood(null); setExpand(null); setResult(null); setAsked(''); setAskedPhoto(null); setScoring(null);
+        setThinking(null); setFailure(''); setMessage(''); setSelected(null); setPin(null);
+        setChosen(null); setMessages([]); setPending(false); setHeat('off'); setScanKey(null);
         setTraffic(null);
-        setConvoHidden(false); setPendingAsk(''); setHistory([]); setAdjusting(null); setPointHover(null);
+        setConvoHidden(false); setPendingAsk(''); setPendingPhoto(null); setHistory([]); setAdjusting(null); setPointHover(null);
+        setLoopRound(null); setTypedKm(null); setKept(null); setTicking(null); choicePhotos.current = new Map();
+        viewJob.current?.abort();
+        setOrigin(null); setViewing(null);
+        versionCache.current = new Map();
     }
 
     // Move the current turn (description and result, and any questions) into the history, before a new one starts
     function archiveTurn() {
         stopAdvisor();
+        setViewing(null);
+        if (result && versionId) versionCache.current.set(versionId, versionSnapshot());
         const items = [];
-        if (asked) items.push({ id: result ? `${versionId}-question` : uid(), route_version_id: versionId, role: 'user', text: asked });
-        if (result) items.push({ id: `${versionId}-result`, route_version_id: versionId, role: 'assistant', text: resultSummary(result) });
+        // a version used again says so (its question was the earlier version's)
+        const restored = result && origin?.kind === 'restore' ? versions.find(v => v.id === origin.from)?.n : null;
+        if (restored) items.push({ id: `${versionId}-restore`, route_version_id: versionId, role: 'assistant', fixed: true, text: restoreNote(restored) });
+        else if (asked || askedPhoto) items.push({ id: result ? `${versionId}-question` : uid(), route_version_id: versionId, role: 'user', text: asked,
+            ...(askedPhoto ? { image: askedPhoto.thumb } : {}) });
+        if (result) items.push({ id: `${versionId}-result`, route_version_id: versionId, role: 'assistant', text: resultSummary(result),
+            ...(origin ? { origin } : {}) });
         else if (failure) items.push({ id: uid(), role: 'assistant', text: failure, error: true });
         items.push(...messages.filter(m => !m.error));
         if (items.length) setHistory(list => [...list, ...items]);
@@ -377,6 +531,7 @@ export default function Home() {
     function newRide() {
         clearRide();
         setText('');
+        detachPhoto();
         setRideId(newId());
         setView('map');
         if (narrow) setSidebarOpen(false);
@@ -394,16 +549,32 @@ export default function Home() {
         newRide();
         setHomeText('');
         setPendingAsk(description);
+        setMessages(setupPair(description));
     }
 
-    // The two taps are done and the shortest route is in: plan the ride that was described on the home screen
+    // The points are set and the shortest route is in: the words sent before (or on the home screen) are read now, as any
+    // message in ③ is: a wish is planned, a question goes to the advisor
     useEffect(() => {
-        if (phase !== 'ready' || !pendingAsk || asked || !plan) return;
-        const description = pendingAsk;
+        if (phase !== 'ready' || !(pendingAsk || pendingPhoto) || asked || askedPhoto || !plan) return;
+        const description = pendingAsk, picture = pendingPhoto;
         setPendingAsk('');
-        planRoutes(description);
+        setPendingPhoto(null);
+        planRoutes(description, picture, { triage: true });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [phase, plan, pendingAsk]);
+    }, [phase, plan, pendingAsk, pendingPhoto]);
+
+    // Fork (a ride's menu in the sidebar): a new ride with the same start, destination, routes and scores, saved and
+    // opened; the advisor's conversation stays with the original
+    async function forkRide(summary) {
+        try {
+            const ride = await getRide(summary.id);
+            const copy = { ...ride, id: newId(), at: Date.now(), messages: [], history: [], summary: ride.result ? resultSummary(ride.result) : '' };
+            await persistRide(copy);
+            await restore({ ...summary, id: copy.id, points: copy.points });
+        } catch (error) {
+            if (error.name !== 'AbortError') setMessage(error.message || 'Could not fork that ride. Please try again.');
+        }
+    }
 
     async function restore(summary) {
         const current = nextJob();
@@ -413,9 +584,9 @@ export default function Home() {
         let ride = cachedRide(summary);
         let peeked = false;
         if (!ride) {
-            const { origin, destination } = summary.points || {};
-            if (origin && destination) {
-                setFocus({ key: `peek-${current.id}`, points: [[origin.lat, origin.lng], [destination.lat, destination.lng]] });
+            const places = placesOf(withDefaults(summary.points));
+            if (places.length > 1) {
+                setFocus({ key: `peek-${current.id}`, points: places.map(p => [p.lat, p.lng]) });
                 peeked = true;
             }
             try { ride = await getRide(summary.id); }
@@ -429,27 +600,14 @@ export default function Home() {
         restored.current = ride.id;
         savedActivity.current = { id: ride.id, versionId: ride.version_id, count: (ride.history?.length || 0) + (ride.messages?.length || 0), at: ride.at };
         setVersionId(ride.version_id);
-        setProgress(ride.progress || { done: 0, total: 0 });
-        collected.current = ride.values || {};
         setRideId(ride.id);
-        setPoints(ride.points || { origin: null, destination: null });
-        setDraft(ride.points || NO_POINTS);
-        setPlan(ride.plan || null);
-        setValues(collected.current);
-        setUnderstood(ride.understood || null);
-        setExpand(ride.expand || null);
-        setResult(ride.result || null);
-        setAsked(ride.result ? (ride.asked ?? ride.text) : '');
-        setThinking(ride.thinking || null);
+        loadVersion(ride);
+        setOrigin(ride.origin || null);
         setMessages(ride.messages || []);
         setHistory(ride.history || []);
-        setChosen(ride.chosen || null);
-        setLocked(!!ride.locked);
         if (ride.result) {
-            const kind = ride.selected || ride.result.recommended;
-            setSelected(kind);
-            const route = ride.result.routes.find(r => r.kind === kind);
-            if (route) setPin({ latlng: middleOf(route), delay: 700 });
+            // the selected route shows in the heatmap's colours; its card waits for a click
+            setSelected(ride.selected || ride.result.recommended);
             setPhase('done');
             setHeat('hidden');
             setScanKey(`ride-${restoredJob.id}`);
@@ -461,41 +619,180 @@ export default function Home() {
         if (narrow) setSidebarOpen(false);
     }
 
+    // Put a saved version on screen: its points, routes and scores, what it was asked for, and the route chosen in it
+    function loadVersion(v) {
+        collected.current = v.values || {};
+        setValues(collected.current);
+        setPoints(withDefaults(v.points)); setDraft(withDefaults(v.points)); setPlan(v.plan || null);
+        setUnderstood(v.understood || null); setExpand(v.expand || null); setResult(v.result || null);
+        setAsked(v.result ? (v.asked ?? v.text) : '');
+        // only the small copy of a photo is kept: planning the routes again sends that one
+        setAskedPhoto(v.result && v.asked_image ? { image: v.asked_image, thumb: v.asked_image } : null);
+        setThinking(v.thinking || null); setProgress(v.progress || { done: 0, total: 0 });
+        setChosen(chosenOf(v));
+    }
+
     // A point can be used if it is inside one of the outlines
     const covered = point => regions.some(r => holds(r, point));
 
-    // Typed places are searched in one region: that of a point already set (the other end first), else the largest one
-    // under the middle of the map, else the first
-    function searchRegion(which) {
-        const near = draft[which === 'origin' ? 'destination' : 'origin'] || draft[which] || mapCentre.current;
-        return ((near && regionOf(regions, near)) || regions[0])?.region_id;
+    // The rider's position as the start ("Your location", with the locate mark in the fields), while the fields can change:
+    // no routes yet, or the fields already differ from the routes on screen. It stays a start like any other (typed over,
+    // cleared, dragged). False when nothing changed: it is the start already, or it cannot be (`tell` says why).
+    function startHere(me, tell) {
+        if (view !== 'map' || !regions.length || phase === 'planning' || phase === 'running') return false;
+        if (phase !== 'idle' && sameRide(draft, points)) return false;
+        const here = { lat: me.lat, lng: me.lng, name: 'Your location', here: true };
+        if (!covered(here)) {
+            if (tell) setMessage('You are outside the areas we cover, so your location cannot be the start.');
+            return false;
+        }
+        autoStart.current = rideId;
+        if (draft.origin?.here && metresApart(draft.origin, here) < SAME_PLACE_M) return false;
+        const next = setPoint(draft, 'origin', here);
+        setMessage('');
+        setDraft(next);
+        if (adjusting === 'origin') setAdjusting(fieldIds(next).find(id => !getPoint(next, id)) || null);
+        return true;
     }
 
-    // The two fields (RoutePicker) and map taps only fill a draft; Confirm turns it into the ride's points and plans.
+    // Where the rider is (location shared) the ride starts there: the start is filled in once per ride, and the map goes
+    // there, so only the destination is left. Chosen, cleared or changed by hand, it is not filled in again for that ride
+    // (the locate button still fills it). The map opens on the rider at the scale of a city (CITY_BOX_M), also when the
+    // start cannot be there (outside the areas): once per page load, while nothing else is set up.
+    const autoStart = useRef(null);
+    useEffect(() => {
+        if (view !== 'map' || !location.me) return;
+        let started = false;
+        if (rideId && autoStart.current !== rideId && phase === 'idle' && adjusting !== 'origin') {
+            if (draft.origin) autoStart.current = rideId;
+            else started = startHere(location.me, false);
+        }
+        const blank = phase === 'idle' && !draft.destination && !draft.via.some(Boolean) && (!draft.origin || draft.origin.here);
+        if (started || (!greeted.current && blank && !flyToMe.current)) {
+            setFocus({ key: `start-${rideId}-${Date.now()}`, points: boxAround(location.me, CITY_BOX_M) });
+        }
+        greeted.current = true;
+    }, [location.me, rideId, phase, view, regions, draft.origin, adjusting]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Typed places are searched in one region: that of a point already set (the others first), else the largest one
+    // under the middle of the map, else the first
+    function searchRegion(which) {
+        const near = placesOf({ ...draft, loop: null }).find(p => p !== getPoint(draft, which))
+            || getPoint(draft, which) || mapCentre.current;
+        return ((near && areaOf(regions, near)) || regions[0])?.region_id;
+    }
+
+    // The Areas menu (MapBar): fly to the whole of an area; and which area the middle of the map is in
+    function showArea({ region_id: id, bbox: [w, s, e, n] }) {
+        setFocus({ key: `area-${id}-${Date.now()}`, points: [[s, w], [n, e]] });
+    }
+    const areaHere = () => (mapCentre.current ? areaOf(regions, mapCentre.current)?.region_id ?? null : null);
+
+    // The fields in the order they are filled: start, stops, destination (a round trip has no destination)
+    const fieldIds = d => ['origin', ...d.via.map((_, i) => `via${i}`), ...(d.loop ? [] : ['destination'])];
+
+    // The fields (RoutePicker) and map taps only fill a draft; Confirm turns it into the ride's points and plans.
     function setDraftPoint(which, point) {
         if (point && !covered(point)) { setMessage('Choose a spot inside a dashed outline: those are the areas we cover.'); return; }
         setMessage('');
-        const next = { ...draft, [which]: point };
-        setDraft(next);
-        // a typed place may be out of view: show both ends (a tapped one is on screen already)
-        if (point?.name && next.origin && next.destination) {
-            setFocus({ key: `points-${point.lat},${point.lng}`, points: [[next.origin.lat, next.origin.lng], [next.destination.lat, next.destination.lng]] });
+        // A destination on the start itself is a round trip (as "Same as start" is)
+        if (which === 'destination' && point && draft.origin && metresApart(point, draft.origin) < SAME_PLACE_M) {
+            startLoopDraft();
+            return;
         }
-        // the next tap fills what is still missing; with both set, taps do nothing until a field is picked again
-        setAdjusting(!point ? which : !next.origin ? 'origin' : !next.destination ? 'destination' : null);
+        const next = setPoint(draft, which, point);
+        setDraft(next);
+        // a typed place may be out of view: show every point (a tapped one is on screen already)
+        const shown = placesOf(next);
+        if (point?.name && shown.length > 1) {
+            setFocus({ key: `points-${point.lat},${point.lng}`, points: shown.map(p => [p.lat, p.lng]) });
+        }
+        // the next tap fills what is still missing; with everything set, taps do nothing until a field is picked again
+        setAdjusting(!point ? which : fieldIds(next).find(id => !getPoint(next, id)) || null);
     }
 
     // A tap on the map fills the field that is waiting for it
     function pickPoint(latlng) {
         if (phase === 'planning' || phase === 'running') return;
-        const which = adjusting || (phase === 'idle' ? (!draft.origin ? 'origin' : !draft.destination ? 'destination' : null) : null);
+        const which = adjusting || (phase === 'idle' ? fieldIds(draft).find(id => !getPoint(draft, id)) : null);
         if (which) setDraftPoint(which, { lat: latlng.lat, lng: latlng.lng });
     }
 
-    function swapPoints() {
+    // A point dragged to another place in the fields (riding order): the first is the start, the last the destination
+    function moveDraftPoint(from, to) {
         setMessage('');
         setAdjusting(null);
-        setDraft({ origin: draft.destination, destination: draft.origin });
+        setDraft(movePoint(draft, from, to));
+    }
+
+    // A new empty stop: the next tap on the map fills it
+    function addDraftStop() {
+        setMessage('');
+        const next = addStop(draft);
+        if (next === draft) return;
+        setDraft(next);
+        setAdjusting(`via${next.via.length - 1}`);
+    }
+
+    function removeDraftStop(i) {
+        setMessage('');
+        setAdjusting(null);
+        setDraft(removeStop(draft, i));
+    }
+
+    // Back to the start ("Same as start", or a destination tapped on the start): a round trip whose length is not chosen yet.
+    // Nothing is asked until Confirm (confirmOrAsk); × on "Back to start" makes it a route with a destination again.
+    function startLoopDraft() {
+        setMessage('');
+        setDraft(backToStart(draft));
+        setLoopRound(null);
+        setAdjusting(!draft.origin ? 'origin' : null);
+    }
+    function endElsewhere() {
+        setMessage('');
+        setDraft(setLoop(draft, null));
+        setLoopRound(null);
+        setAdjusting('destination');
+    }
+    // The loop's length, from its card (one of the lengths offered, or the slider)
+    const setLoopKm = km => setDraft(d => (d.loop ? backToStart(d, km) : d));
+
+    // Confirm. A ride back to the start with no place to pass asks first, each time: a place to pass (recommended), or a
+    // loop of a length (lib/conversation.mjs). Everything else is planned.
+    function confirmOrAsk() {
+        if (hasLength(draft) && !(loopRound === 'loop' && draft.loop.km)) {
+            if (loopRound) return;                  // its card is waiting in the conversation
+            setMessages(list => [...list, { id: `setup-${uid()}-ask`, role: 'assistant', setup: true, loop: 'ask', picked: null }]);
+            setLoopRound('asked');
+            setConvoHidden(false);
+            setAdjusting(null);
+            return;
+        }
+        confirmPoints();
+    }
+
+    // A pick on the loop's card adds the rider's answer and the next card: the length (a few lengths and the slider) or where
+    // to put the place to pass (the empty stop, which the next tap on the map fills). The card stays live while the loop has
+    // no place to pass, so the other answer can still be picked.
+    function pickLoop(how) {
+        if (how === loopRound) return;
+        const id = uid();
+        const answer = { id: `setup-${id}-pick`, role: 'user', text: LOOP_PICKS[how], setup: true };
+        let next = draft, card;
+        if (how === 'loop') {
+            next = backToStart({ ...draft, via: draft.via.filter(Boolean) }, draft.loop.km || typedKm);
+            card = { id: `setup-${id}-length`, role: 'assistant', setup: true, loop: 'length' };
+            setAdjusting(null);
+        } else {
+            const empty = draft.via.findIndex(v => !v);
+            if (empty < 0) next = addStop(draft);
+            const n = empty >= 0 ? empty : next.via.length - 1;
+            card = { id: `setup-${id}-stop`, role: 'assistant', setup: true, text: LOOP_STOP_REPLY };
+            setAdjusting(viaId(n));
+        }
+        setDraft(next);
+        setLoopRound(how);
+        setMessages(list => [...list.map(m => (m.id === loopAskId ? { ...m, picked: how } : m)), answer, card]);
     }
 
     // Give up the changes that were not confirmed
@@ -514,8 +811,7 @@ export default function Home() {
         setHeat('scan');
         try {
             await DataService.Prescore({
-                origin: { lat: next.origin.lat, lon: next.origin.lng },
-                destination: { lat: next.destination.lat, lon: next.destination.lng },
+                ...rideFields(next),
                 region_id: planned.region_id, score_source: scoreSource, ...limitFields,
             }, e => {
                 if (current.id === job.current.id && e.type === 'progress') setScoring({ done: e.done, total: e.total });
@@ -532,23 +828,32 @@ export default function Home() {
     // turn in the history, and gets new routes once it is described again. The ride stays in the largest region that
     // holds both points; the plan carries its id (region_id) to the later requests of the ride.
     async function confirmPoints() {
-        const next = draft;
-        if (!next.origin || !next.destination) return;
-        const region = regionOf(regions, next.origin, next.destination);
-        if (!region) { setMessage('Start and destination must be inside the same outlined area.'); return; }
+        const next = effective(draft);
+        if (!isComplete(next) || needsLength(next)) return;
+        const region = areaOf(regions, ...placesOf(next));
+        if (!region) { setMessage(next.loop ? 'The start must be inside an outlined area.' : 'Start, stops and destination must be inside the same outlined area.'); return; }
         const before = points, had = phase !== 'idle';
         if (had) archiveTurn();
+        // what was said while the points were set up goes above the shortest route's guide (a length card with the length chosen)
+        else if (messages.length) {
+            setHistory(list => [...list, ...messages.map(m => (m.loop === 'length' && next.loop?.km ? { ...m, km: next.loop.km } : m))]);
+            setMessages([]);
+        }
+        setTicking(null);
+        setLoopRound(null);                         // a loop set up again later asks again
+        // the routes planned next come from new points (an earlier version is where they were moved from)
+        setOrigin(latestId ? { kind: 'points', from: latestId } : null);
         const current = nextJob();
         collected.current = {};
         setMessage(''); setAdjusting(null); setPointHover(null);
         setVersionId(null);
-        setPoints(next); setPhase('planning');
-        setResult(null); setValues({}); setUnderstood(null); setExpand(null); setAsked(''); setThinking(null); setFailure('');
-        setSelected(null); setPin(null); setHover(null); setChosen(null); setLocked(false); setHeat('off'); setScanKey(null); setScoring(null);
+        setConvoHidden(false);                      // the conversation says it is finding the shortest route
+        setPoints(next); setDraft(next); setPhase('planning');
+        setResult(null); setValues({}); setUnderstood(null); setExpand(null); setAsked(''); setAskedPhoto(null); setThinking(null); setFailure('');
+        setSelected(null); setPin(null); setChosen(null); setHeat('off'); setScanKey(null); setScoring(null);
         try {
             const planned = await DataService.RoutePlan({
-                origin: { lat: next.origin.lat, lon: next.origin.lng },
-                destination: { lat: next.destination.lat, lon: next.destination.lng },
+                ...rideFields(next),
                 region_id: region.region_id, ...limitFields,
             }, current.abort.signal);
             if (current.id !== job.current.id) return;
@@ -558,12 +863,13 @@ export default function Home() {
             setPhase('ready');
             // a waiting description is planned right away instead; live scores are only made when the ride is described,
             // so each live request really asks the GPUs (and nothing is scored twice)
-            if (!pendingAsk && scoreSource !== 'live') scoreAhead(next, planned, current);
+            if (!pendingAsk && !pendingPhoto && scoreSource !== 'live') scoreAhead(next, planned, current);
         } catch (error) {
             if (current.id !== job.current.id) return;
             setPoints(before);                      // the fields keep what was typed, so it can be corrected
             setPhase(had ? 'ready' : 'idle');
-            setMessage(error.status === 422 ? 'No route between those two spots. Try another pair.' : 'Could not plan a route. Please try again.');
+            // a 422 says in a sentence why (no road near a point, no loop of that length, nothing connects them)
+            setMessage(error.status === 422 ? (error.message || 'No route between those spots.') : 'Could not plan a route. Please try again.');
         }
     }
 
@@ -576,60 +882,179 @@ export default function Home() {
 
     // The description of the ride: the cells around the route are scanned and coloured as predictions arrive, then the
     // routes grow in, the recommended one's card pops up, and the heatmap fades away
-    async function planRoutes(description) {
+    // picture: a photo sent with the words ({image, thumb}) or null; either one alone describes the ride. how (all optional):
+    //   triage: no route is ticked (③④), so the API reads the message first: a question goes to the advisor, and a change to the
+    //     routes on the map waits for the rider's choice (a new set, or tick a route: the choice card); a wish is planned at once
+    //   wish: a wish read before (wishOf), planned without reading the words again
+    //   settings: the scores and limits to plan with (a change to the set on the map: those it was planned with)
+    //   chain: what the routes on the map were found for, when this set builds on them (versions.mjs wishChain)
+    async function planRoutes(description, picture = null, how = {}) {
         const kept = plan, from = points;
-        if (asked || messages.length || failure) archiveTurn();
+        // what these routes come from: new points (set on Confirm, no routes since), else described again (or the first plan)
+        const next = origin?.kind === 'points' && !result ? origin
+            : { kind: 'plan', ...(latestId ? { from: latestId } : {}), ...(how.chain ? { chain: how.chain } : {}) };
+        const settings = how.settings || { score_source: scoreSource, ...limitFields };
+        // the wish behind the routes on the map (④), for the API to tell a change to them from a ride of its own
+        const earlier = how.triage && result ? earlierOf(wishChain(origin, asked), result) : {};
         const current = nextJob();
-        collected.current = {};
-        setSelected(null); setPin(null); setHover(null); setChosen(null); setLocked(false); setAdjusting(null); setScoring(null);
-        setVersionId(null);
-        setAsked(description);
+        const turnId = uid();
+        const mine = how.triage ? { id: `ask-${turnId}-user`, turn_id: turnId, route_version_id: versionId, role: 'user', text: description,
+            ...(picture ? { image: picture.thumb } : {}) } : null;
+        let started = false;
+        // The routes are planned: the turn on screen moves into the history and this one starts
+        const begin = () => {
+            started = true;
+            if (asked || askedPhoto || messages.length || failure) archiveTurn();
+            if (mine) setMessages(list => list.filter(m => m.id !== mine.id));     // it is what these routes are asked for now
+            setOrigin(next);
+            collected.current = {};
+            setSelected(null); setPin(null); setChosen(null); setAdjusting(null); setScoring(null); setTicking(null);
+            setVersionId(null);
+            setAsked(description);
+            setAskedPhoto(picture);
+            setFailure('');
+            setThinking({ start: Date.now(), end: null });
+            setValues({}); setUnderstood(null); setExpand(null); setResult(null);
+            setPhase('running');
+            setHeat('scan');
+            setScanKey(`scan-${current.id}`);
+            // The conversation opens on the right: frame the route again so it stays clear of it
+            setFocus({ key: `ask-${current.id}`, points: toLatLng([kept.shortest]) });
+            setProgress({ done: 0, total: kept.cells.length });
+        };
+        const reading = on => { setPending(on); setAdvisorSteps(on ? [{ key: 'read', text: 'Reading your message…', live: true }] : []); };
         setText('');
-        setFailure('');
-        setThinking({ start: Date.now(), end: null });
-        setValues({}); setUnderstood(null); setExpand(null); setResult(null);
-        setPhase('running');
-        setHeat('scan');
-        setScanKey(`scan-${current.id}`);
-        // The conversation opens on the right: frame the route again so it stays clear of it
-        setFocus({ key: `ask-${current.id}`, points: toLatLng([kept.shortest]) });
-        setProgress({ done: 0, total: kept.cells.length });
+        detachPhoto();
+        if (mine) {
+            // read first: the message shows while the API decides what it is for (nothing changes on the map meanwhile)
+            setMessage('');
+            setTicking(null);
+            reading(true);
+            setMessages(list => [...list, mine]);
+        } else begin();
+        let decided = null;
         try {
             await DataService.RouteStream({
-                origin: { lat: from.origin.lat, lon: from.origin.lng },
-                destination: { lat: from.destination.lat, lon: from.destination.lng },
-                text: description, region_id: kept.region_id, score_source: scoreSource, ...limitFields,
+                ...rideFields(from),
+                text: description, region_id: kept.region_id, route_mode: routeMode, ...settings, ride_id: rideRef.current,
+                ...(picture && !how.wish ? { image: picture.image } : {}),
+                ...(how.triage ? { triage: true, ...earlier } : {}),
+                ...(how.wish ? { wish: how.wish } : {}),
             }, (e) => {
                 if (current.id !== job.current.id) return;
+                if (e.type === 'understood') {
+                    decided = e;
+                    if (e.next === 'plan') { reading(false); begin(); }
+                    return;
+                }
+                if (!started) return;
                 if (e.type === 'start') setProgress({ done: 0, total: e.cells_total });
                 else if (e.type === 'preference') setUnderstood(e);
                 else if (e.type === 'expand') {
                     setExpand(e);
                     setProgress(p => ({ ...p, total: p.total + e.cells_added }));
                 } else if (e.type === 'cells') {
-                    collected.current = { ...collected.current, ...Object.fromEntries(e.values) };
-                    setValues(collected.current);
-                    setProgress(p => ({ ...p, done: p.done + e.values.length }));
+                    // Live colours: each event colours every cell scored so far again, or none while too few are back
+                    if (e.values.length) {
+                        collected.current = { ...collected.current, ...Object.fromEntries(e.values) };
+                        setValues(collected.current);
+                    }
+                    setProgress(p => ({ ...p, done: e.done ?? p.done + e.values.length }));
                 } else if (e.type === 'result') {
                     const recommended = e.routes.find(r => r.kind === e.recommended) || e.routes[0];
                     setVersionId(uid());
-                    setResult(e);
-                    setSelected(recommended.kind);
-                    setPin({ latlng: middleOf(recommended), delay: 900 });
+                    // the scores and limits it was planned with (a shorter or longer set: the API's), so a change to it later
+                    // asks for the same ones; a loop planned shorter or longer shows its new length
+                    setResult({ ...e, settings: withLimits(settings, e.planned_with) });
+                    setPoints(p => loopAfter(p, e.planned_with));
+                    setDraft(d => loopAfter(d, e.planned_with));
+                    setSelected(recommended.kind);          // drawn in the heatmap's colours; no card until it is clicked
                     setFocus({ key: `result-${current.id}`, points: toLatLng(e.routes) });
                     setThinking(t => ({ ...t, end: Date.now() }));
                     setPhase('done');
                     setHeat('settle');
                 }
             }, current.abort.signal);
+            if (current.id !== job.current.id || started || !mine) return;
+            // Nothing was planned: a question, or a change to the routes on the map with none ticked
+            reading(false);
+            if (decided?.next === 'answer' && description && decided.route_topic && decided.route_topic !== 'none') {
+                // it needs a route (the weather, the sunset, ...): kept, and asked once a route is ticked (see below)
+                setKept({ text: description, topic: decided.route_topic });
+                setMessages(list => [...list, { id: `ask-${turnId}-kept`, turn_id: turnId, route_version_id: versionId, role: 'assistant',
+                    fixed: true, text: keptReply(decided.route_topic, !!result) }]);
+            } else if (decided?.next === 'answer') {
+                setMessages(list => list.filter(m => m.id !== mine.id));
+                if (description) ask(description);
+                else { setText(description); setPhoto(picture); setMessage('Questions take words, not only a photo.'); }
+            } else if (decided?.next === 'confirm') {
+                const card = { id: `ask-${turnId}-choice`, turn_id: turnId, route_version_id: versionId, role: 'assistant', note: true,
+                    text: CHOICE_TEXT, choice: { text: description, wish: wishOf(decided), settings: result?.settings || settings,
+                        chain: wishChain(origin, asked), ...(picture ? { image: picture.thumb } : {}) } };
+                if (picture) choicePhotos.current.set(card.id, picture);
+                setMessages(list => [...list.filter(m => m.id !== mine.id), { ...mine, noted: true }, card]);
+            } else {
+                setMessages(list => list.filter(m => m.id !== mine.id));
+                setText(description); setPhoto(picture);
+            }
         } catch (error) {
             if (current.id !== job.current.id) return;
+            if (!started) {
+                // the message was not planned: it goes back into the box, with what went wrong
+                reading(false);
+                const stopped = error.name === 'AbortError';
+                setMessages(list => [...list.filter(m => m.id !== mine?.id), ...(stopped ? [] : [{ id: `ask-${turnId}-error`, turn_id: turnId,
+                    route_version_id: versionId, role: 'assistant', error: true, text: error.message || 'Something went wrong. Please try again.' }])]);
+                setText(description);
+                setPhoto(picture);
+                return;
+            }
             setPhase('ready');
             setHeat('hidden');
             setThinking(t => (t ? { ...t, end: Date.now() } : t));
             setFailure(error.message || 'Something went wrong. Please try again.');
             setText(description);
+            setPhoto(picture);
         }
+    }
+
+    // The choice card's buttons (a change to the routes on the map, none ticked). A new set: the earlier wish with the change,
+    // planned without reading it again, with the limits the routes on the map were planned with (so "shorter" is shorter than
+    // these). Tick a route: its card opens on the map; once a route is ticked the message changes it (see below).
+    function planChange(card) {
+        const c = card.choice;
+        planRoutes(c.text, choicePhotos.current.get(card.id) || (c.image ? { image: c.image, thumb: c.image } : null),
+            { wish: c.wish, settings: c.settings, chain: c.chain });
+    }
+    function tickChange(card) {
+        setTicking(card.id);
+        if (result) selectRoute(selected || result.recommended);
+    }
+    // The message the choice card is about changes the route ticked after it (in this version, by the rider: not a route that
+    // was ticked already when the ride was opened)
+    const lastTick = useRef({ version: null, chosen: null });
+    // A question kept until a route is ticked (the weather, the sunset, ...) is asked then, about that route (unless the tick
+    // is for a choice card's change: the question waits for the next tick)
+    useEffect(() => {
+        const before = lastTick.current;
+        lastTick.current = { version: versionId, chosen };
+        const card = messages.at(-1);
+        if (!chosen || before.chosen || before.version !== versionId || pending || viewing || phase !== 'done') return;
+        if (card?.choice) {
+            const c = card.choice;
+            setTicking(null);
+            followUp(c.text, choicePhotos.current.get(card.id) || (c.image ? { image: c.image, thumb: c.image } : null));
+        } else if (kept) {
+            setKept(null);
+            ask(kept.text);
+        }
+    }, [chosen, versionId]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Plan the routes on screen again: the same wish, scores and limits (the wish is not read again, so a set built on an earlier
+    // one keeps it), unless the words were never read by Gemini (it was not reachable)
+    function retryRoutes() {
+        const again = understood && !understood.used_fallback;
+        planRoutes(asked, askedPhoto, again ? { wish: wishOf(understood, 'same'), settings: result?.settings, chain: origin?.chain } : {});
     }
 
     // Route/selection writes must finish before the API loads context for this turn.
@@ -686,16 +1111,189 @@ export default function Home() {
         }
     }
 
+    // A message after a route was chosen, or while an earlier version is shown: Gemini reads it first (refine.py). A question
+    // goes to the advisor; a change gives a new version, changed from the chosen route of the version it came from, with the
+    // same area and scores (nothing is planned again). A message that changes nothing gets a note saying why.
+    async function followUp(sent, picture) {
+        const from = viewing?.ride || versionSnapshot();
+        const fromId = viewing ? viewing.id : versionId;
+        const kind = from.chosen || from.selected || from.result?.recommended;
+        const route = from.result?.routes.find(r => r.kind === kind);
+        if (!route || !from.plan) return;
+        const id = rideRef.current, current = nextJob(), turnId = uid(), started = Date.now();
+        const settings = from.result.settings || { score_source: scoreSource, ...limitFields };
+        const mine = { id: `refine-${turnId}-user`, turn_id: turnId, route_version_id: versionId, role: 'user', text: sent,
+            ...(picture ? { image: picture.thumb } : {}) };
+        const step = text => [{ key: 'refine', text, live: true }];
+        const live = () => current.id === job.current.id && rideRef.current === id;
+        const putBack = () => { setText(sent); setPhoto(picture); };
+        let handedOver = false;
+        setText(''); detachPhoto(); setMessage('');
+        setPending(true);
+        setAdvisorSteps(step('Reading your message…'));
+        setMessages(list => [...list, mine]);
+        try {
+            const out = await DataService.RouteRefine({
+                ...rideFields(withDefaults(from.points)), region_id: from.plan.region_id, ...settings, ride_id: id,
+                text: sent, ...(picture ? { image: picture.image } : {}),
+                earlier_text: wishChain(from.origin, from.asked),
+                earlier: { weights: from.result.weights || [], must_have: from.result.must_have || [] },
+                route: { coordinates: route.geometry.coordinates },
+            }, e => {
+                if (live() && e.type === 'understood' && e.intent === 'refine') setAdvisorSteps(step('Looking for ways along your route that fit better…'));
+            }, current.abort.signal);
+            if (!live()) return;
+            setMessages(list => list.filter(m => m.id !== mine.id));
+            if (out.understood?.intent !== 'refine') {
+                // the advisor answers about the latest version, in words
+                if (viewing) { putBack(); setMessage('Questions are about the latest version: use this version first to ask about it.'); }
+                else if (!sent) { putBack(); setMessage('Questions about the route take words, not only a photo.'); }
+                else { handedOver = true; ask(sent); }
+                return;
+            }
+            const changed = out.result;
+            if (changed.refine.reason !== 'changed') {
+                setMessages(list => [...list, { ...mine, noted: true }, { id: `refine-${turnId}-note`, turn_id: turnId, route_version_id: versionId,
+                    role: 'assistant', note: true, text: refineNote(changed.refine) }]);
+                return;
+            }
+            const values = Object.fromEntries(out.cells || []);
+            archiveTurn();
+            collected.current = values;
+            if (viewing) { setPoints(withDefaults(from.points)); setDraft(withDefaults(from.points)); setPlan(from.plan); }
+            setValues(values);
+            setAsked(sent); setAskedPhoto(picture); setUnderstood(out.understood); setExpand(null); setFailure('');
+            setProgress({ done: out.cells?.length || 0, total: out.cells?.length || 0 });
+            setThinking({ start: started, end: Date.now() });
+            setResult({ ...changed, settings });
+            setSelected(changed.recommended); setChosen(null); setPin(null); setTraffic(null);
+            setVersionId(uid());
+            setOrigin({ kind: 'refine', from: fromId, from_route: kind, chain: wishChain(from.origin, from.asked) });
+            setPhase('done'); setHeat('hidden'); setScanKey(`refine-${current.id}`);
+            setFocus({ key: `refine-${current.id}`, points: toLatLng(changed.routes) });
+        } catch (error) {
+            if (!live()) return;
+            setMessages(list => [...list.filter(m => m.id !== mine.id), { id: `refine-${turnId}-error`, turn_id: turnId, route_version_id: versionId,
+                role: 'assistant', error: true, text: error.code === 'scores_expired'
+                    ? 'The live scores of this ride are kept for 30 minutes, and these are gone, so the route cannot be changed now. Unchoose the route and describe the ride again.'
+                    : error.message || 'Could not change the route. Please try again.' }]);
+            putBack();
+        } finally {
+            if (live() && !handedOver) { setPending(false); setAdvisorSteps([]); }
+        }
+    }
+
+    // Show an earlier version alone on the map (the latest one, or null: back to the latest). Read from this page's copy when
+    // it was made or read here, else from the saved ride.
+    async function viewVersion(id) {
+        viewJob.current?.abort();
+        viewJob.current = null;
+        const version = versions.find(v => v.id === id);
+        if (!version || version.current) { backToLatest(); return; }
+        const kept = versionCache.current.get(id);
+        const show = ride => setFocus({ key: `view-${id}-${Date.now()}`, points: toLatLng(ride.result.routes) });
+        setViewing({ id, n: version.n, name: version.name, ride: kept || null, error: '' });
+        setPin(null);
+        if (kept) { show(kept); return; }
+        const abort = new AbortController();
+        viewJob.current = abort;
+        try {
+            const ride = await DataService.GetRideVersion(rideRef.current, id, abort.signal, user.uid);
+            if (abort.signal.aborted) return;
+            if (!ride.result) throw new Error('That version has no routes.');
+            versionCache.current.set(id, ride);
+            setViewing(v => (v?.id === id ? { ...v, ride } : v));
+            show(ride);
+        } catch (error) {
+            if (!abort.signal.aborted) setViewing(v => (v?.id === id ? { ...v, error: error.message || 'Could not open that version.' } : v));
+        }
+    }
+    function backToLatest() {
+        if (!viewing) return;
+        setViewing(null);
+        if (routes.length) setFocus({ key: `latest-${Date.now()}`, points: toLatLng(routes) });
+    }
+
+    // Use the version on show again: a copy of it becomes the newest version (nothing is planned or scored again). The tick
+    // on one of its routes does it, and that route is the one ticked in the copy (its card stays where it was clicked).
+    function reuseVersion(kind) {
+        const v = viewing?.ride;
+        if (!v?.result) return;
+        const from = viewing.id, at = viewing.pick?.latlng;
+        archiveTurn();
+        const current = nextJob();
+        loadVersion(v);
+        const pick = kind && v.result.routes.some(r => r.kind === kind) ? kind : null;
+        setSelected(pick || v.selected || v.result.recommended);
+        if (pick) setChosen(pick);
+        setPin(pick && at ? { latlng: at, delay: 0 } : null);
+        setFailure(''); setTraffic(null);
+        setVersionId(uid());
+        setOrigin({ kind: 'restore', from, ...(v.origin?.chain ? { chain: v.origin.chain } : {}) });
+        setPhase('done'); setHeat('hidden'); setScanKey(`use-${current.id}`);
+        setFocus({ key: `use-${current.id}`, points: toLatLng(v.result.routes) });
+    }
+
+    // A route of the version on show, clicked on the map: its card, whose tick uses that version again
+    function pickViewed(kind, latlng) {
+        const route = viewing?.ride?.result?.routes.find(r => r.kind === kind);
+        if (!route) return;
+        setViewing(v => (v ? { ...v, pick: { kind, latlng: latlng || middleOf(route) } } : v));
+    }
+
+    // A photo for the message box (the "+", a paste or a drop), shrunk in the browser first; a newer one replaces one still being read
+    async function attachPhoto(file) {
+        const id = ++photoJob.current;
+        setPhoto({ busy: true });
+        try {
+            const read = await readPhoto(file);
+            if (id === photoJob.current) setPhoto(read);
+        } catch (error) {
+            if (id !== photoJob.current) return;
+            setPhoto(null);
+            setMessage(error.message || 'This photo could not be opened.');
+        }
+    }
+    function detachPhoto() {
+        photoJob.current += 1;
+        setPhoto(null);
+    }
+
     function submit(event) {
         event.preventDefault();
         const sent = text.trim();
-        if (!sent || phase === 'planning' || phase === 'running' || pending || editing) return;
+        const picture = photo && !photo.busy ? photo : null;
+        if ((!sent && !picture) || phase === 'planning' || phase === 'running' || pending || editing || (viewing && !viewing.ride)) return;
         setConvoHidden(false);
-        // Before the points are set, the words wait for them; with a route but nothing locked or chosen, they describe
-        // the ride again for the same points; once a route is locked or chosen, they are questions about it
-        if (phase === 'idle' && !points.destination) { setPendingAsk(sent); setText(''); }
-        else if (plan && (phase === 'ready' || phase === 'done') && !talking) planRoutes(sent);
+        // Before the points are set (①②) the words (and the photo) wait for them, read by no model; with a route but none
+        // ticked (③④) the API reads them first (a wish, a question, or a change to these routes); once a route is ticked (or
+        // an earlier version is shown) they are a question about it or a change to it (⑤)
+        if (phase === 'idle' && !isComplete(points)) waitForPoints(sent, picture);
+        else if (viewing || talking) followUp(sent, picture);
+        else if (plan && (phase === 'ready' || phase === 'done')) planRoutes(sent, picture, { triage: true });
         else ask(sent);
+    }
+
+    // Words sent while the points are set up: each gets its own fixed reply (a question waits for the route, a wish for the
+    // points), and they are kept as the ride's wish (added to any sent before), read once the shortest route is in. A length
+    // in them ("20 km") moves the loop's slider there once its card is open, else it is where the slider starts; a message
+    // that is only a length is not a wish, and gets its own short reply.
+    function waitForPoints(sent, picture) {
+        setText('');
+        detachPhoto();
+        const length = lengthIn(sent);
+        const slider = hasLength(draft) && loopRound === 'loop';
+        if (length) {
+            setTypedKm(length.km);
+            if (slider) setLoopKm(length.km);
+        }
+        if (length?.only && !picture) {
+            setMessages(list => [...list, ...setupPair(sent, null, lengthReply(length.km, slider ? 'slider' : draft.loop ? 'loop' : null))]);
+            return;
+        }
+        setMessages(list => [...list, ...setupPair(sent, picture)]);
+        if (sent) setPendingAsk(before => (before ? `${before}\n${sent}` : sent));
+        if (picture) setPendingPhoto(picture);
     }
 
     // Effort (live scores): Extra asks for the password in the message box; Medium never does: GPUs warmed here go back
@@ -754,42 +1352,139 @@ export default function Home() {
     }
 
     function selectRoute(kind, latlng) {
-        if (locked && kind !== selected) return;
         const route = result?.routes.find(r => r.kind === kind);
         if (!route) return;
         setSelected(kind);
+        setShotKind(kind);
         setPin({ latlng: latlng || middleOf(route), delay: 0 });
     }
 
-    const areas = useMemo(() => regions.map(({ bbox: [w, s, e, n] }) => [[s, w], [n, e]]), [regions]);
+    // What the map marks: the start, the stops (an empty one keeps its place) and the destination (a round trip has none)
+    const mapPoints = useMemo(() => ({ origin: draft.origin, destination: draft.loop ? null : draft.destination, via: draft.via }), [draft]);
+    const areas = useMemo(() => regions.flatMap(r => r.rings), [regions]);
     const routes = useMemo(() => result?.routes ?? (plan ? [plan.shortest] : []), [result, plan]);
+    // The versions of the ride, and the earlier one shown alone on the map instead of the latest (read-only)
+    const versions = useMemo(() => versionList(history, { id: versionId, hasResult: !!result, origin }), [history, versionId, result, origin]);
+    const latestId = versions.at(-1)?.id || null;
+    const shown = viewing?.ride?.result ? viewing.ride : null;
+    const shownKind = shown ? viewing.pick?.kind || shown.chosen || shown.selected || shown.result.recommended : null;
+    const shownPoints = useMemo(() => {
+        if (!shown) return null;
+        const p = withDefaults(shown.points);
+        return { origin: p.origin, destination: p.loop ? null : p.destination, via: p.via };
+    }, [shown]);
+    // Where the selected route of a changed version leaves its original: lit up under it
+    const changed = useMemo(() => {
+        const of = (res, kind) => {
+            const route = res?.refine && res.routes.find(r => r.kind === kind);
+            const original = res?.routes.find(r => r.kind === 'shortest');
+            return route && original && route !== original ? changedStretches(route.geometry.coordinates, original.geometry.coordinates) : [];
+        };
+        return shown ? of(shown.result, shownKind) : of(result, chosen ?? selected);
+    }, [shown, shownKind, result, chosen, selected]);
+    const routeLabels = labelsFor(result, ROUTE_LABELS);
     const scan = useMemo(() => (scanKey && plan
         ? { key: scanKey, cells: plan.cells, route: plan.shortest.geometry.coordinates.map(([lon, lat]) => [lat, lon]) }
         : null), [scanKey, plan]);
     const hasValues = useMemo(() => Object.keys(values).length > 0, [values]);
-    const hasConvo = !!asked || messages.length > 0 || !!failure || !!pendingAsk || history.length > 0;
-    const convoOpen = hasConvo && !convoHidden;
-    const unconfirmed = !samePoint(draft.origin, points.origin) || !samePoint(draft.destination, points.destination);
+    const unconfirmed = !sameRide(draft, points);
     const editing = phase !== 'idle' && unconfirmed;         // routes on screen, and the fields no longer match them
+    // What the conversation says by itself (lib/conversation.mjs): the loop's cards while a ride back to the start is set up
+    // (②), the guide once the shortest route is in (③), the choice card's buttons while it is the last message (④), and the
+    // Next line under the newest reply: what to do now
+    const setupBusy = phase === 'planning' || phase === 'running';
+    const settingUp = view === 'map' && (phase === 'idle' || editing) && !setupBusy;
+    const lastCard = kind => [...messages].reverse().find(m => m.loop === kind)?.id || null;
+    const loopAskId = lastCard('ask');
+    const stoplessLoop = settingUp && hasLength(draft);
+    // the loop's question is live while the loop has no place to pass; its length card once "Just ride a loop" is picked
+    const loopLengthId = stoplessLoop && loopRound === 'loop' ? lastCard('length') : null;
+    const loopCards = (stoplessLoop && loopAskId) || loopLengthId ? {
+        askId: stoplessLoop ? loopAskId : null, lengthId: loopLengthId, km: draft.loop?.km || null,
+        onPick: pickLoop, onKm: setLoopKm, onGo: confirmOrAsk, canGo: !!draft.loop?.km,
+    } : null;
+    // Confirm waits for the loop's round: a pick, the length, or the place to pass
+    const roundWaiting = hasLength(draft) && (loopRound === 'asked' || loopRound === 'stop' || (loopRound === 'loop' && !draft.loop.km));
+    const roundHint = loopRound === 'asked' ? 'Choose in the conversation how to ride the loop'
+        : loopRound === 'loop' ? 'Pick a length in the conversation' : 'Set the place to pass: type it or tap the map';
+    const guide = phase === 'ready' && plan && !asked && !askedPhoto && !failure && !pendingAsk && !pendingPhoto && !editing
+        ? shortestGuide(plan.shortest.distance_m, kindOf(points) === 'loop') : null;
+    const liveChoice = phase === 'done' && !viewing && !pending && !editing && messages.at(-1)?.choice ? messages.at(-1) : null;
+    const next = pending || liveChoice || viewing || setupBusy ? null
+        : phase === 'idle' ? nextStep({ stage: 'setup', origin: !!draft.origin, destination: !!draft.destination, loop: !!draft.loop,
+            emptyStop: draft.via.findIndex(v => !v) + 1, stops: draft.via.filter(Boolean).length, round: loopRound })
+            : editing ? null
+                : phase === 'ready' && plan && !asked && !askedPhoto && !failure ? nextStep({ stage: 'shortest', kept: kept?.text })
+                    : phase === 'done' && result ? nextStep({ stage: talking ? 'ticked' : 'routes', kept: kept?.text }) : null;
+    const hasConvo = !!asked || !!askedPhoto || messages.length > 0 || !!failure || !!pendingAsk || !!pendingPhoto || history.length > 0
+        || !!guide || phase === 'planning';
+    const convoOpen = hasConvo && !convoHidden;
+
+    // Street photos: once a route is clicked, the best places along it that have a photo (the API lists the places that fit
+    // the preference best, most have no photo, so all are asked for and the first three with one are shown). Asked once per route.
+    const [shotKind, setShotKind] = useState(null);           // the route the rider clicked: its photos are shown
+    const [shots, setShots] = useState([]);
+    const photoCache = useRef(new Map());
+    // A photo opened in the street viewer (under the map's menus), and where the photo it shows now was taken
+    const [viewerShot, setViewerShot] = useState(null);
+    const [viewerAt, setViewerAt] = useState(null);
+    const closeViewer = useCallback(() => { setViewerShot(null); setViewerAt(null); }, []);
+    useEffect(() => { setShotKind(null); }, [result]);
+    const shotRoute = !editing && pin && shotKind && shotKind === selected ? result?.routes.find(r => r.kind === shotKind) : null;
+    useEffect(() => {
+        if (!shotRoute?.spots?.length) { setShots([]); return undefined; }
+        const id = routeId(result.region_id, shotRoute);
+        const known = photoCache.current.get(id);
+        if (known) { setShots(pickShots(shotRoute.spots, known)); return undefined; }
+        setShots([]);
+        const abort = new AbortController();
+        DataService.StreetPhotos(askPlacesOf(shotRoute.spots), abort.signal).then(photos => {
+            photoCache.current.set(id, photos);
+            setShots(pickShots(shotRoute.spots, photos));
+        }, () => {});                                         // no photos (not set up, or Mapillary is down): the route just has none
+        return () => abort.abort();
+    }, [shotRoute]);  // eslint-disable-line react-hooks/exhaustive-deps
+    // The viewer belongs to the photos of one route: it closes when they go (another route, the layer switched off)
+    const shownShots = layers.photos ? shots : [];
+    useEffect(() => { if (!shownShots.length) closeViewer(); }, [shownShots.length, closeViewer]);
     const planningBusy = phase === 'planning' || phase === 'running';
-    const bothDrafted = !!draft.origin && !!draft.destination;
+    // the circle a loop's length reaches, while the length is being chosen (not over the routes once they are planned)
+    const reach = useMemo(() => (phase === 'idle' || editing ? reachOf(draft) : null), [draft, phase, editing]);
+    const bothDrafted = isComplete(draft);                   // every point the ride needs is set (a loop needs only its start)
+    const loopRide = kindOf(points) === 'loop';
+    const fieldName = id => (id === 'origin' ? 'start' : id === 'destination' ? 'destination' : `stop ${Number(id.slice(3)) + 1}`);
+    // what an empty field asks for: a stop is a place to pass (optional)
+    const askFor = id => (id.startsWith('via') ? 'Add a place to pass (optional): type it or tap the map' : `Set the ${fieldName(id)}: type it or tap the map`);
     const hint = message || persistenceError
-        || (adjusting && phase !== 'idle' && !planningBusy ? `Tap the map to set the ${adjusting === 'origin' ? 'start' : 'destination'} · Esc to cancel`
-        : editing ? (bothDrafted ? 'Confirm to update the routes · Esc to cancel' : 'Set both points, or press Esc to cancel')
-        : phase === 'idle' ? (bothDrafted ? 'Check the two points, then Confirm'
-            : draft.origin ? 'Set the destination: type it or tap the map' : 'Set the start: type it or tap the map')
+        || (adjusting && phase !== 'idle' && !planningBusy ? `Tap the map to set the ${fieldName(adjusting)} · Esc to cancel`
+        : editing ? (roundWaiting ? roundHint : bothDrafted ? 'Confirm to update the routes · Esc to cancel' : 'Set every point, or press Esc to cancel')
+        : phase === 'idle' ? (bothDrafted ? (roundWaiting ? roundHint : draft.loop ? (draft.via.some(Boolean) ? 'Check the start and the stops, then Confirm' : 'Press Confirm to shape the loop') : 'Check the points, then Confirm')
+            : askFor(adjusting || fieldIds(draft).find(id => !getPoint(draft, id)) || 'origin'))
             : phase === 'planning' ? 'Finding the shortest route…'
-                : phase === 'ready' && !asked ? `Shortest route ${(plan.shortest.distance_m / 1000).toFixed(1)} km. Now describe your ride`
-                    + (scoring ? ` · reading the satellite images ${scoring.done} of ${scoring.total}` : '') : '');
-    const placeholder = pendingAsk ? (bothDrafted ? 'Confirm the two points…' : draft.origin ? 'Now set the destination…' : 'Now set the start…')
+                // the shortest route is in: the conversation says what to do next (③); here only how the scoring goes, or the
+                // same words while the conversation is hidden
+                : phase === 'ready' && !asked && !askedPhoto ? (scoring ? `Reading the satellite images ${scoring.done} of ${scoring.total}`
+                    : convoOpen ? '' : `${loopRide ? 'Loop' : 'Shortest route'} ${(plan.shortest.distance_m / 1000).toFixed(1)} km. Now describe your ride`) : '');
+    // What the words (or photo) sent before the points are waiting for: only the part still missing, which the fields light up
+    const missingField = fieldIds(draft).find(id => !getPoint(draft, id));
+    // the field to fill next pulses (in a new ride: the start, then a place to pass, then the destination)
+    const wanted = phase === 'idle' && !setupBusy ? (adjusting && !getPoint(draft, adjusting) ? adjusting : missingField) || null : null;
+    const placeholder = pendingAsk || pendingPhoto ? (bothDrafted ? 'Confirm the points…'
+        : (missingField || 'origin').startsWith('via') ? 'Now add a place to pass, or the destination…' : `Now set the ${fieldName(missingField || 'origin')}…`)
         : phase === 'planning' ? 'Finding the shortest route…'
         : phase === 'running' ? 'Working on your routes…'
-            : talking ? `Ask for advice on the ${ROUTE_LABELS[chosen || selected] || 'chosen'} route…`
-                : phase === 'ready' && !asked ? 'Describe the ride you want'
-                    : phase === 'done' ? 'Describe a different ride for these two points…'
-                        : 'Describe the ride you want';
-    const canSend = !!text.trim() && phase !== 'planning' && phase !== 'running' && !pending && !editing;
-    const legendOn = hasValues && (heat === 'scan' || heat === 'settle' || heat === 'shown');
+            : viewing ? `Say how to change ${viewing.name}…`
+            : talking ? 'Ask about this route, or say how to change it…'
+                : phase === 'ready' && !asked && !askedPhoto ? 'What would you like to ride past? Or add a photo'
+                    : phase === 'done' ? 'Describe another ride, ask, or say how to change these…'
+                        : "Describe the scenery you'd like to see";
+    const canSend = (!!text.trim() || (!!photo && !photo.busy)) && phase !== 'planning' && phase !== 'running' && !pending && !editing && !(viewing && !viewing.ride);
+    // The selected route is drawn in the heatmap's colours once the routes are in, from its weakest stretch to its best; the
+    // legend card explains them (the places' scores while the heatmap is on, the route's own range once it is off)
+    const routeHeat = shown ? Object.keys(shown.values || {}).length > 0 && layers.routes : !!result && hasValues && !editing && layers.routes;
+    const heatOnMap = !shown && (heat === 'scan' || heat === 'settle' || heat === 'shown');
+    const legendOn = shown ? routeHeat : hasValues && (heatOnMap || routeHeat);
+    const legendEnds = heatOnMap || !routeHeat ? ['Poor match', 'Good match'] : ['Weakest stretch', 'Best stretch'];
     // Colours only for the route the traffic was checked on, while that route is still the one on screen
     const trafficShown = useMemo(() => (trafficColours && !editing && traffic && traffic.version_id === versionId
         && traffic.route_kind === (chosen ?? selected) ? traffic : null), [trafficColours, editing, traffic, versionId, chosen, selected]);
@@ -799,29 +1494,44 @@ export default function Home() {
         ? { top: phase === 'idle' ? 130 : 250, right: 16, bottom: convoOpen ? window.innerHeight * 0.48 : 40, left: 16 }
         : { top: phase === 'idle' ? 72 : 190, right: 16, bottom: 120, left: (sideOpen ? sideWidth : SIDE_RAIL) + (convoOpen ? PANEL_GAP + panelW : 0) + 16 };
 
-    // The cards over the route lines: the pinned one, and the one under the pointer
-    const routeCards = project => !editing && result && result.routes.map(r => {
-        if (locked && r.kind !== selected) return null;
-        const pinned = r.kind === selected && !!pin;
-        const hovered = hover?.kind === r.kind;
-        const anchor = pinned ? pin.latlng : hovered ? hover.latlng : null;
+    // The cards over the route lines: the pinned one. An earlier version on show has the card of the route clicked on it,
+    // whose tick uses that version again (it becomes the newest, with that route ticked).
+    const viewedCard = project => {
+        const pick = viewing?.pick, r = pick && shown.result.routes.find(x => x.kind === pick.kind);
+        if (!r) return null;
+        const name = labelsFor(shown.result, ROUTE_LABELS)[r.kind];
         return (
-            <RouteInfo key={r.kind} route={r} show={pinned || hovered} point={anchor && project(anchor)} pinned={pinned}
-                delay={pinned ? pin.delay : 0} chosen={chosen === r.kind} locked={locked && r.kind === selected}
-                onChoose={() => setChosen(c => (c === r.kind ? null : r.kind))} onLock={() => setLocked(l => !l)} />
+            <RouteInfo key={`v-${viewing.id}-${r.kind}`} route={r} label={name} show point={project(pick.latlng)} pinned
+                chosen={false} actionLabel={`Go back to ${viewing.name} with the ${name} route`} onChoose={() => reuseVersion(r.kind)} />
         );
-    });
+    };
+    const routeCards = project => (shown ? !editing && layers.routes && viewedCard(project) : !editing && layers.routes && result && result.routes.map(r => {
+        // Only a clicked route has a card (hovering a line just thickens it)
+        const pinned = r.kind === selected && !!pin;
+        const anchor = pinned ? pin.latlng : null;
+        return (
+            <RouteInfo key={r.kind} route={r} label={routeLabels[r.kind]} show={pinned} point={anchor && project(anchor)} pinned={pinned}
+                delay={pinned ? pin.delay : 0} chosen={chosen === r.kind}
+                onChoose={() => setChosen(c => (c === r.kind ? null : r.kind))} />
+        );
+    }));
 
     return (
+        <RouteColours.Provider value={routeLook}>
         <main ref={appRef} className="app" data-view={view} data-side={sidebarOpen === null ? 'auto' : sideOpen ? 'open' : 'closed'} data-convo={convoOpen ? 'open' : 'closed'}
             data-tone={basemap === 'satellite' || theme === 'dark' ? 'dark' : 'light'} data-base={basemap} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px` }}>
-            <div className="map-area">
-                <HexMap traffic={trafficShown} scan={scan} values={values} heat={heat} colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
-                    points={draft} onPick={pickPoint} routes={routes} selected={selected ?? 'shortest'} chosen={chosen} locked={locked}
-                    onRouteHover={(kind, latlng) => setHover(kind ? { kind, latlng } : null)} onRouteSelect={selectRoute}
-                    adjustable={!!points.destination && (phase === 'ready' || phase === 'done') && !adjusting && !editing} onPointHover={hoverPoint} faded={editing || phase === 'planning'}
+            <div className="map-area" data-hide={[!layers.routes && 'routes', !layers.points && phase !== 'idle' && !adjusting && 'points', !layers.areas && 'areas']
+                .filter(Boolean).join(' ') || undefined}>
+                <HexMap traffic={shown ? null : trafficShown} scan={shown ? null : scan} values={shown ? shown.values || {} : values} heat={shown ? 'hidden' : heat}
+                    colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
+                    points={shownPoints || mapPoints} reach={shown ? null : reach} me={location.me} onMeCentred={c => { meCentred.current = c; }} onPick={pickPoint}
+                    shots={shown ? [] : shownShots} onShot={shot => setViewerShot(shot)} viewer={viewerShot && viewerAt} routeHeat={routeHeat}
+                    routes={shown ? shown.result.routes : routes} changed={changed} selected={shown ? shownKind : selected ?? 'shortest'}
+                    chosen={shown ? (viewing.pick ? null : chosenOf(shown)) : chosen}
+                    onRouteSelect={shown ? pickViewed : selectRoute}
+                    adjustable={!shown && isComplete(points) && (phase === 'ready' || phase === 'done') && !adjusting && !editing} onPointHover={hoverPoint} faded={editing || phase === 'planning'}
                     basemap={basemap} labels={labels} mapColours={mapColours} areas={areas} onCentre={c => { mapCentre.current = c; }}
-                    focus={focus} inset={inset} overlay={project => (
+                    routeColours={routeLook} zoomRef={zoom} focus={focus} inset={inset} overlay={project => (
                         <>
                             {routeCards(project)}
                             {pointHover && !adjusting && (
@@ -834,34 +1544,34 @@ export default function Home() {
 
                 {hint && (
                     <div key={`${phase}-${message || persistenceError ? 'm' : ''}`} className={message || persistenceError ? 'status warn' : 'status'} role="status">
-                        {phase === 'planning' && <span className="spinner" />}{hint}
+                        {(phase === 'planning' || scoring) && <Spinner />}{hint}
                     </div>
                 )}
 
                 <div className="map-controls">
-                    <div className="segmented three" role="group" aria-label="Map style" data-pos={BASEMAP_NAMES.findIndex(([id]) => id === basemap)}>
-                        <span className="segmented-thumb" aria-hidden="true" />
-                        {BASEMAP_NAMES.map(([id, name]) => (
-                            <button key={id} type="button" className={basemap === id ? 'on' : ''} aria-pressed={basemap === id} onClick={() => setBasemap(id)}>{name}</button>
-                        ))}
-                    </div>
-                    <button type="button" className={labels ? 'ctl-button on' : 'ctl-button'} aria-pressed={labels} onClick={() => setLabels(v => !v)}
-                        title={labels ? 'Hide place names' : 'Show place names'}>
-                        <Icon name="labels" size={18} />Place names
-                    </button>
-                    {heatToggle && (
-                        <button type="button" className={heat === 'shown' ? 'ctl-button pop on' : 'ctl-button pop'}
-                            aria-pressed={heat === 'shown'} onClick={() => setHeat(h => (h === 'shown' ? 'hidden' : 'shown'))}>
-                            <Icon name="hex" size={18} />Heatmap
-                        </button>
-                    )}
+                    <MapBar basemap={basemap} setBasemap={setBasemap} scheme={scheme} setScheme={setScheme} routeColours={routeLook}
+                        areas={regions} onArea={showArea} whereNow={areaHere}
+                        layers={{ ...layers, labels, traffic: trafficColours }}
+                        onLayer={(key, on) => {
+                            if (key === 'labels') setLabels(on);
+                            else if (key === 'traffic') setTrafficColours(on);
+                            else setLayers(current => ({ ...current, [key]: on }));
+                        }}
+                        heat={{ on: heat === 'shown' || heat === 'scan' || heat === 'settle', available: heatToggle,
+                            onChange: on => setHeat(on ? 'shown' : 'hidden') }} />
                     <div className="legend" data-visible={legendOn} aria-hidden={!legendOn}>
                         <i style={{ background: scale.gradient }} />
-                        <span>Poor match</span><span>Good match</span>
+                        <span>{legendEnds[0]}</span><span>{legendEnds[1]}</span>
                     </div>
+                    {viewerShot && <StreetViewer shot={viewerShot} onAt={setViewerAt} onClose={closeViewer} />}
                 </div>
 
                 {trafficShown && <TrafficLegend traffic={trafficShown} />}
+
+                <MapCorner basemap={basemap} labels={labels} mapColours={mapColours} routeColours={routeLook} gradient={scale.gradient}
+                    onZoomIn={() => zoom.current?.zoomIn()} onZoomOut={() => zoom.current?.zoomOut()}
+                    locate={{ status: location.status, onPress: pressLocate }}
+                    photos={shots.length ? { on: layers.photos, onToggle: () => setLayers(current => ({ ...current, photos: !current.photos })) } : null} />
 
                 {hasConvo && convoHidden && (
                     <button type="button" className="ctl-button convo-tab pop" onClick={() => setConvoHidden(false)} aria-controls="conversation">
@@ -872,26 +1582,33 @@ export default function Home() {
                 {/* Bottom up: how to search, the message box, and the two ends of the ride just above it */}
                 <div className="dock" ref={dock}>
                     {view === 'map' && (
-                        <RoutePicker draft={draft} armed={adjusting} busy={planningBusy} canConfirm={unconfirmed && bothDrafted && !planningBusy}
+                        <RoutePicker draft={draft} armed={adjusting} wanted={wanted} busy={planningBusy} canConfirm={unconfirmed && bothDrafted && !planningBusy && !roundWaiting}
                             canCancel={editing && !planningBusy} within={covered} regionFor={searchRegion} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
-                            onSwap={swapPoints} onConfirm={confirmPoints} onCancel={cancelPoints} />
+                            onMove={moveDraftPoint} onConfirm={confirmOrAsk} onCancel={cancelPoints}
+                            onAddStop={addDraftStop} onRemoveStop={removeDraftStop} onBackToStart={startLoopDraft} onEndElsewhere={endElsewhere} />
                     )}
                     <Composer inputRef={composerInput} pulse={pulse} value={text} onChange={setText} onSubmit={submit} placeholder={placeholder} disabled={false}
                         canSend={canSend} running={busy} glow={glow} failed={!!message}
                         secret={secret && { ...secret, placeholder: `Password to warm up ${gpu.gpus} GPUs · about $8.50 an hour` }}
-                        onSecret={sendSecret} onSecretCancel={() => setSecret(null)} />
-                    <SearchMenu limits={limits} onLimits={setLimits} source={scoreSource} onSource={chooseSource} gpu={gpu}
-                        effort={effort} onEffort={chooseEffort} />
+                        onSecret={sendSecret} onSecretCancel={() => setSecret(null)}
+                        onAttach={attachPhoto} onDetach={detachPhoto} attachment={photo} />
+                    <SearchMenu limits={limits} onLimits={setLimits} routeMode={routeMode} onRouteMode={setRouteMode}
+                        source={scoreSource} onSource={chooseSource} gpu={gpu}
+                        effort={effort} onEffort={chooseEffort} liveScores={liveScores} />
                 </div>
             </div>
 
             <HomeScreen open={view === 'home'} value={homeText} onChange={setHomeText} onStart={startFromHome} onExplore={() => setView('map')} />
 
-            <ConversationPanel open={convoOpen} history={history} waiting={pendingAsk} asked={asked} phase={phase} plan={plan} understood={understood} progress={progress}
-                expand={expand} result={result} selected={selected} chosen={chosen} locked={locked} thinking={thinking} failure={failure}
+            <ConversationPanel open={convoOpen} history={history} asked={asked}
+                askedImage={askedPhoto?.thumb} phase={phase} plan={plan} points={points} understood={understood} progress={progress}
+                expand={expand} result={result} selected={selected} chosen={chosen} thinking={thinking} failure={failure}
                 messages={messages} pending={pending} advisorSteps={advisorSteps} onSelect={kind => selectRoute(kind)} onRetry={m => ask(m.question, m.id)}
-                onRetryRoutes={phase === 'done' && plan ? () => planRoutes(asked) : null} onQuote={quote} onClose={() => setConvoHidden(true)}
-                memories={memories} onRemember={turnId => remember(turnId, rideRef.current)} />
+                onRetryRoutes={phase === 'done' && plan ? retryRoutes : null} onQuote={quote} onClose={() => setConvoHidden(true)}
+                memories={memories} onRemember={turnId => remember(turnId, rideRef.current)} glow={glow} pulse={pulse}
+                versions={versions} viewing={viewing} onView={viewVersion}
+                loop={loopCards} guide={guide} next={next}
+                choice={liveChoice && { id: liveChoice.id, ticking: ticking === liveChoice.id }} onPlanChange={planChange} onTickChange={tickChange} />
 
             <div className="side-scrim" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
             <div className="side-resizer" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabIndex={0}
@@ -903,6 +1620,7 @@ export default function Home() {
                 onDeleteRide={async id => { if (id === rideId) { clearRide(); setRideId(newId()); } await deleteRide(id); }}
                 basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels}
                 theme={theme} setTheme={setTheme} scheme={scheme} setScheme={setScheme} gradient={scale.gradient} mapColours={mapColours} setMapColours={setMapColours}
+                routeColours={routeColours} setRouteColours={setRouteColours} onForkRide={forkRide}
                 onClearRides={async () => { clearRide(); setRideId(newId()); await clearSavedRides(); }} onHome={goHome}
                 memories={memories} memoryError={memoryError} onForget={forget} onForgetAll={forgetAll}
                 trafficColours={trafficColours} setTrafficColours={setTrafficColours} />
@@ -920,5 +1638,6 @@ export default function Home() {
                 </defs>
             </svg>
         </main>
+        </RouteColours.Provider>
     );
 }

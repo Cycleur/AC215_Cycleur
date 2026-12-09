@@ -159,6 +159,27 @@ def test_nested_arrays_versions_and_completed_conversation_round_trip(database):
     assert isinstance(database.data['users/owner/rides/ride-1/route_versions/version-1']['payload'], bytes)
 
 
+def test_a_ride_described_by_a_photo_keeps_its_small_copy(database):
+    photo = mutation()
+    photo.version.data['asked'] = ''
+    photo.version.data['asked_image'] = 'data:image/jpeg;base64,/9j/4AAQ'
+    ride_store.save_ride('owner', 'ride-1', photo)
+    ride = ride_store.get_ride('owner', 'ride-1')
+    assert ride['asked_image'] == 'data:image/jpeg;base64,/9j/4AAQ' and ride['asked'] == ''
+    unknown = mutation(1, 'save-2', 'version-2')
+    unknown.version.data['photo'] = 'not a field'
+    with pytest.raises(Exception) as refused:
+        ride_store.save_ride('owner', 'ride-1', unknown)
+    assert refused.value.status_code == 422
+
+
+def test_a_version_keeps_where_it_came_from(database):
+    refined = mutation()
+    refined.version.data['origin'] = {'kind': 'refine', 'from': 'version-0', 'from_route': 'balanced', 'note': 'more water'}
+    ride_store.save_ride('owner', 'ride-1', refined)
+    assert ride_store.get_ride('owner', 'ride-1')['origin']['from'] == 'version-0'
+
+
 def test_stale_updates_and_version_replacement_are_rejected(database):
     ride_store.save_ride('owner', 'ride-1', mutation())
     with pytest.raises(Exception) as stale:

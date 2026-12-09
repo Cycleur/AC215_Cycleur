@@ -1,6 +1,6 @@
 outs:
-- md5: 5da08eaef527c2b0a78cf2a30b745d50.dir
-  size: 32901828
-  nfiles: 285
+- md5: 50d119d28e895dcdd973c5b3063a724f.dir
+  size: 2937131977
+  nfiles: 25383
   hash: md5
   path: greenpath_dataset

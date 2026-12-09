@@ -28,6 +28,7 @@ jobs:
         include:
           - dir: src/data-processor
           - dir: src/deployment
+          - dir: src/region-builder
           - dir: src/routing-graph
             project: ../region-builder      # routing-graph has no pyproject: region-builder runs its code
     defaults:

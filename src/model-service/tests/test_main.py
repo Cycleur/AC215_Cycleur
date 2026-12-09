@@ -18,7 +18,7 @@ def logged(capsys, event):
 
 def test_health_names_the_model_and_how_many_cells_it_knows():
     assert client.get("/health").json() == {"status": "ok", "run_id": "test-run", "training_id": "test-training",
-                                            "targets": TARGETS, "cells": 4, "device": "cpu"}
+                                            "targets": TARGETS, "cells": 4, "image_format": "png", "device": "cpu"}
 
 
 def test_predict_answers_every_cell_and_logs_one_line(capsys):
@@ -29,6 +29,7 @@ def test_predict_answers_every_cell_and_logs_one_line(capsys):
     [line] = logged(capsys, "prediction_completed")
     assert (line["request_id"], line["input_count"], line["success_count"], line["unscored_count"]) == ("req-1", 3, 1, 2)
     assert {"download_ms", "decode_ms", "inference_ms", "latency_ms"} <= set(line)
+    assert line["download_mb"] == round(len(png(255)) / 1e6, 2)                 # one tile, cell a's
 
 
 @pytest.mark.parametrize("cells", [[], ["a"] * (main.MAX_CELLS + 1)])

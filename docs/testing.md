@@ -7,11 +7,11 @@ services (frontend, api-service, model-service, rag-service), the data pipeline 
 
 | Component | Test suite | Tests | Line coverage | CI workflow |
 |---|---|---|---|---|
-| api-service | `src/api-service/tests/` | 318 | 95% | `api-service.yml` |
+| api-service | `src/api-service/tests/` | 424 | 96% | `api-service.yml` |
 | rag-service | `src/rag-service/tests/` | 55 (+1 opt-in) | 87% | `rag-service.yml` |
-| model-service | `src/model-service/tests/` | 14 | 99% | `model-service.yml` |
+| model-service | `src/model-service/tests/` | 19 | 99% | `model-service.yml` |
 | frontend | `src/frontend/tests/` | 48 | not measured | `frontend.yml` |
-| data-processor, deployment, routing-graph | `tests/` in each folder | 11, 14, 11 | not measured | `data-pipeline.yml` |
+| data-processor, deployment, region-builder, routing-graph | `tests/` in each folder | 11, 16, 5, 16 | not measured | `data-pipeline.yml` |
 | whole application | `tests/system/` | 5 | n/a | `system-test.yml` |
 | whole repository | lint only | n/a | n/a | `lint.yml` |
 
@@ -73,7 +73,8 @@ CPU build of PyTorch for tests and copies the training network into the build co
 | Level | Scope | Examples |
 |---|---|---|
 | Unit | a single function or class, no I/O | `api-service/tests/test_route_search.py`, `test_road_graph.py`, `test_score_math.py`; `rag-service/tests/test_indexing.py`; `model-service/tests/test_scorer.py`; `data-processor/tests/`; `routing-graph/tests/` |
-| Integration | several modules through the HTTP API (FastAPI `TestClient`), external services replaced | `api-service/tests/test_route.py` (route planning, road graph, scoring and the NDJSON stream), `test_advisor*.py` (agent loop, tools, persistence), `test_rides.py`; `rag-service/tests/test_service.py`; `model-service/tests/test_main.py` |
+| Integration | several modules through the HTTP API (FastAPI `TestClient`), external services replaced | `api-service/tests/test_route.py` (route planning, road graph, scoring and the NDJSON stream), `test_network.py` (the state network in tiles: same rides as on the whole graph, error codes, caches, baseline), `test_advisor*.py` (agent loop, tools, persistence), `test_rides.py`; `rag-service/tests/test_service.py`; `model-service/tests/test_main.py` |
+| Invariants | the rules every route search keeps, on the fixed regression cases of the Boston test region with every preference ([docs/routing/search-interface.md](routing/search-interface.md)) | `api-service/tests/test_route_invariants.py` |
 | System | the deployed containers, through the frontend | `tests/system/test_app.py` |
 
 ### 4.2 Test doubles
@@ -165,7 +166,7 @@ npm run lint
 npm test
 ```
 
-data-processor and deployment, from the component folder; routing-graph uses region-builder's environment:
+data-processor, deployment and region-builder, from the component folder; routing-graph uses region-builder's environment:
 
 ```sh
 uv run --with pytest python -m pytest tests

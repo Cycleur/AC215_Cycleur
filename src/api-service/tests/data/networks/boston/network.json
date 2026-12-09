@@ -1,0 +1,116 @@
+{
+  "network": "boston",
+  "name": "Boston, Massachusetts",
+  "tile_res": 7,
+  "regions": [
+    "city_ma_boston_big"
+  ],
+  "source": "region city_ma_boston_big",
+  "ref_lat": 42.355816808535295,
+  "graph": {
+    "nodes": 49102,
+    "edges": 53347,
+    "km": 936.2
+  },
+  "tiles": {
+    "872a30640ffffff": {
+      "nodes": 2819,
+      "edges": 2988
+    },
+    "872a30644ffffff": {
+      "nodes": 5436,
+      "edges": 5865
+    },
+    "872a30645ffffff": {
+      "nodes": 4609,
+      "edges": 4937
+    },
+    "872a30646ffffff": {
+      "nodes": 12,
+      "edges": 5
+    },
+    "872a30660ffffff": {
+      "nodes": 7617,
+      "edges": 8154
+    },
+    "872a30661ffffff": {
+      "nodes": 3590,
+      "edges": 3877
+    },
+    "872a30662ffffff": {
+      "nodes": 6646,
+      "edges": 7304
+    },
+    "872a30663ffffff": {
+      "nodes": 5876,
+      "edges": 6299
+    },
+    "872a30664ffffff": {
+      "nodes": 480,
+      "edges": 496
+    },
+    "872a30666ffffff": {
+      "nodes": 2236,
+      "edges": 2391
+    },
+    "872a3066cffffff": {
+      "nodes": 105,
+      "edges": 103
+    },
+    "872a3066effffff": {
+      "nodes": 4497,
+      "edges": 4943
+    },
+    "872a30670ffffff": {
+      "nodes": 31,
+      "edges": 24
+    },
+    "872a30671ffffff": {
+      "nodes": 3700,
+      "edges": 3935
+    },
+    "872a30675ffffff": {
+      "nodes": 1904,
+      "edges": 2026
+    }
+  },
+  "built_at": "2026-12-05T06:37:33+00:00",
+  "cells": 2009,
+  "scores": {
+    "dinov2_s-linear-seed42-ebcc811f": 2009
+  },
+  "baselines": {
+    "dinov2_s-linear-seed42-ebcc811f": 2000
+  },
+  "synced_at": "2026-12-05T08:20:32+00:00",
+  "cell_tiles": [
+    "872a30640ffffff",
+    "872a30644ffffff",
+    "872a30645ffffff",
+    "872a30660ffffff",
+    "872a30661ffffff",
+    "872a30662ffffff",
+    "872a30663ffffff",
+    "872a30664ffffff",
+    "872a30666ffffff",
+    "872a3066effffff",
+    "872a30671ffffff",
+    "872a30675ffffff"
+  ],
+  "score_tiles": {
+    "dinov2_s-linear-seed42-ebcc811f": [
+      "872a30640ffffff",
+      "872a30644ffffff",
+      "872a30645ffffff",
+      "872a30660ffffff",
+      "872a30661ffffff",
+      "872a30662ffffff",
+      "872a30663ffffff",
+      "872a30664ffffff",
+      "872a30666ffffff",
+      "872a3066effffff",
+      "872a30671ffffff",
+      "872a30675ffffff"
+    ]
+  }
+}

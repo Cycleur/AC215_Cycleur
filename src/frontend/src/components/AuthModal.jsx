@@ -7,9 +7,11 @@ import { firebaseAuth, googleSignIn } from '@/lib/firebase';
 import { sendVerification, verificationRetryAt } from '@/lib/verification-email.mjs';
 import { messageFor } from '@/lib/auth-errors.mjs';
 import { useAuth } from './AuthProvider';
+import Avatar, { displayName } from './Avatar';
 import { Icon } from './icons';
 
-export default function AuthModal({ onClose }) {
+// start: 'switch' opens on signing in to another account (Add account in the account card)
+export default function AuthModal({ onClose, start }) {
     const { user, logout, refreshUser, removeAccount, deleting } = useAuth();
     const [mode, setMode] = useState('login');
     const [email, setEmail] = useState('');
@@ -18,6 +20,7 @@ export default function AuthModal({ onClose }) {
     const [notice, setNotice] = useState('');
     const [failure, setFailure] = useState('');
     const [switchAccount, setSwitchAccount] = useState(false);
+    const [adding, setAdding] = useState(start === 'switch');
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [retryAt, setRetryAt] = useState(verificationRetryAt(user));
     const [now, setNow] = useState(Date.now());
@@ -54,7 +57,7 @@ export default function AuthModal({ onClose }) {
     }
     const guest = user?.isAnonymous;
     async function google() {
-        await googleSignIn(switchAccount);
+        await googleSignIn(switchAccount || adding);
         await refreshUser(); onClose?.();
     }
     async function submit(e) {
@@ -78,10 +81,14 @@ export default function AuthModal({ onClose }) {
     return <div className="auth-backdrop">
         <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" tabIndex={-1} ref={box}>
             {onClose && <button className="auth-close side-icon" aria-label="Close account" disabled={busy || deleting} onClick={onClose}><Icon name="close" /></button>}
-            <h2 id="auth-title">{user && !guest ? 'Your account' : mode === 'reset' ? 'Reset password' : guest && !switchAccount ? 'Upgrade your guest account' : mode === 'register' ? 'Create an account' : 'Welcome to Cycleur'}</h2>
-            {user && !guest ? <>
-                <p>{user.email || user.displayName}</p>
-                <p>{user.emailVerified ? 'Email verified' : 'Email not verified'}</p>
+            <h2 id="auth-title">{user && !guest && !adding ? 'Manage account' : adding && mode !== 'reset' ? 'Add another account' : mode === 'reset' ? 'Reset password' : guest && !switchAccount ? 'Upgrade your guest account' : mode === 'register' ? 'Create an account' : 'Welcome to Cycleur'}</h2>
+            {user && !guest && !adding ? <>
+                <div className="auth-who">
+                    <Avatar user={user} size={56} />
+                    <b>{displayName(user)}</b>
+                    <span>{user.email}</span>
+                    <small className={user.emailVerified ? 'ok' : 'warn'}>{user.emailVerified ? 'Email verified' : 'Email not verified'}</small>
+                </div>
                 {!user.emailVerified && <>
                     <button disabled={busy || verificationWait > 0} onClick={() => run(() => verifyEmail(firebaseAuth().currentUser))}>{verificationWait > 0 ? `Resend email in ${verificationWait}s` : 'Send verification email'}</button>
                     <button disabled={busy} onClick={() => run(async () => { const current = firebaseAuth().currentUser; await reload(current); await current.getIdToken(true); await refreshUser(); setNotice(current.emailVerified ? 'Email verified.' : 'Email is not verified yet. Check your inbox.'); })}>I verified my email</button>
@@ -97,6 +104,7 @@ export default function AuthModal({ onClose }) {
                     {!deleting && <button type="button" disabled={busy} onClick={() => { setConfirmDelete(false); setPassword(''); }}>Cancel</button>}
                 </form> : <button className="settings-danger" disabled={busy} onClick={() => { setConfirmDelete(true); setPassword(''); setFailure(''); setNotice(''); }}>Delete account</button>}
             </> : <>
+                {adding && <p>You will switch to the account you sign in with. Your current account and its rides stay as they are.</p>}
                 {guest && <p>{switchAccount ? 'Signing in switches accounts. Guest rides will not transfer, and you may not be able to return to this guest.' : 'Keep your guest rides and conversations by adding a sign-in method.'}</p>}
                 {mode !== 'reset' && <button disabled={busy} onClick={() => run(google)}>Continue with Google</button>}
                 <form onSubmit={submit}>
@@ -109,7 +117,8 @@ export default function AuthModal({ onClose }) {
                 {guest ? <>
                     <button disabled={busy} onClick={() => { setSwitchAccount(s => !s); setMode('login'); setPassword(''); setFailure(''); }}>{switchAccount ? 'Keep and upgrade this guest instead' : 'Sign in to an existing account instead'}</button>
                     <button disabled={busy} onClick={() => run(logout)}>Sign out of guest</button>
-                </> : <button disabled={busy} onClick={() => run(async () => { await signInAnonymously(firebaseAuth()); onClose?.(); })}>Continue as guest</button>}
+                </> : adding ? <button disabled={busy} onClick={() => { setAdding(false); setMode('login'); setFailure(''); setNotice(''); }}>Back to your account</button>
+                    : <button disabled={busy} onClick={() => run(async () => { await signInAnonymously(firebaseAuth()); onClose?.(); })}>Continue as guest</button>}
             </>}
             {notice && <p role="status">{notice}</p>}
             {failure && <p className="auth-error" role="alert">{failure}</p>}

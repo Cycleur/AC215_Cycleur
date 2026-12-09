@@ -1,161 +1,114 @@
 'use client';
 // The left sidebar, full height and solid white like a chat app's: start a new ride, open an earlier ride (each ride
-// is one conversation), and settings. Collapsed, it narrows to a rail of icons.
-import { useEffect, useRef, useState } from 'react';
+// is one conversation), and at the bottom, under a thin line, the account and Settings. Collapsed, it narrows to a
+// rail of icons. Each ride has a "⋯" button (on hover, on the open ride, and while its menu is open) whose menu can
+// fork the ride or delete it.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useAuth } from './AuthProvider';
+import AccountMenu from './AccountMenu';
+import Avatar, { displayName } from './Avatar';
 import { Icon } from './icons';
+import LegalDialog from './LegalDialog';
+import SettingsDialog from './SettingsDialog';
 import Wordmark from './Wordmark';
-import { DEFAULT_MAP_COLOURS, MAP_COLOURS } from './mapStyle';
 
-function Switch({ checked, onChange, label, disabled }) {
-    return (
-        <button type="button" role="switch" aria-checked={checked} className="switch" disabled={disabled} onClick={() => onChange(!checked)}
-            title={disabled ? 'Names are part of this map' : undefined}>
-            <span>{label}</span><i aria-hidden="true" />
-        </button>
-    );
-}
+const MENU_W = 196;
 
-const SCHEME_NAMES = [['aurora', 'Aurora'], ['viridis', 'Viridis'], ['custom', 'Custom']];
-const STOP_NAMES = [['poor', 'Poor'], ['middle', 'Middle'], ['good', 'Good']];
-
-// What the advisor keeps about how the rider rides: each entry can be deleted, or all of them
-function Memory({ memories, loadError, onForget, onForgetAll }) {
-    const [open, setOpen] = useState(false);
-    const [confirm, setConfirm] = useState(false);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState('');
-    async function run(change) {
-        setBusy(true); setError('');
-        try { await change(); }
-        catch (failure) { setError(failure.message || 'Could not delete that. Please try again.'); }
-        finally { setBusy(false); setConfirm(false); }
-    }
-    return (
-        <>
-            <button type="button" className="settings-disclosure" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-                <span>Memory</span><small>{memories.length ? `${memories.length} kept` : 'nothing kept'}</small><Icon name="chevron" size={14} />
-            </button>
-            {open && (
-                <div className="memory-list">
-                    {memories.length ? (
-                        <>
-                            <ul>
-                                {memories.map(m => (
-                                    <li key={m.id}>
-                                        <span>{m.text}</span>
-                                        <button type="button" className="side-icon side-delete" disabled={busy} aria-label={`Forget: ${m.text}`}
-                                            title="Forget this" onClick={() => run(() => onForget(m.id))}><Icon name="trash" size={14} /></button>
-                                    </li>
-                                ))}
-                            </ul>
-                            <button type="button" className="text-button" disabled={busy}
-                                onClick={() => (confirm ? run(onForgetAll) : setConfirm(true))}>
-                                {confirm ? 'Click again to forget everything' : 'Forget everything'}
-                            </button>
-                        </>
-                    ) : <p>Tell the advisor how you ride, then tap Remember.</p>}
-                </div>
-            )}
-            {(error || loadError) && <p className="settings-note error" role="alert">{error || loadError}</p>}
-        </>
-    );
-}
-
-function Settings({ memory, trafficColours, setTrafficColours, basemap, setBasemap, labels, setLabels, theme, setTheme, scheme, setScheme, gradient, mapColours, setMapColours, rideCount, onClear, onClose }) {
-    const [confirm, setConfirm] = useState(false);
-    const [palette, setPalette] = useState(false);
+// The menu of one ride, below its "⋯" button (above it near the bottom of the window)
+function RideMenu({ anchor, onFork, onDelete, onClose }) {
     const box = useRef(null);
+    const [place, setPlace] = useState(null);
+    useLayoutEffect(() => {
+        const rect = anchor.getBoundingClientRect();
+        const height = box.current?.offsetHeight || 90;
+        const below = rect.bottom + 4 + height < window.innerHeight - 8;
+        setPlace({ left: Math.min(rect.left - 6, window.innerWidth - MENU_W - 8), top: below ? rect.bottom + 4 : rect.top - height - 4, origin: below ? 'top left' : 'bottom left' });
+    }, [anchor]);
     useEffect(() => {
-        const away = e => { if (!box.current?.contains(e.target) && !e.target.closest?.('[data-settings-trigger]')) onClose(); };
-        const key = e => { if (e.key === 'Escape') onClose(); };
+        box.current?.querySelector('button')?.focus({ preventScroll: true });
+        const away = e => { if (!box.current?.contains(e.target) && !anchor.contains(e.target)) onClose(); };
+        const key = e => {
+            if (e.key === 'Escape') { onClose(); anchor.focus(); return; }
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            e.preventDefault();
+            const items = [...box.current.querySelectorAll('button')];
+            const i = items.indexOf(document.activeElement);
+            items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+        };
+        const scrolled = () => onClose();
         document.addEventListener('pointerdown', away);
         document.addEventListener('keydown', key);
-        return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
-    }, [onClose]);
-    return (
-        <div className="settings" ref={box} role="dialog" aria-label="Settings">
-            <div className="settings-row">
-                <span>Appearance</span>
-                <div className="segmented small" role="group" aria-label="Appearance" data-pos={theme === 'dark' ? 1 : 0}>
-                    <span className="segmented-thumb" aria-hidden="true" />
-                    {[['light', 'Light'], ['dark', 'Dark']].map(([id, name]) => (
-                        <button key={id} type="button" className={theme === id ? 'on' : ''} aria-pressed={theme === id} onClick={() => setTheme(id)}>{name}</button>
-                    ))}
-                </div>
-            </div>
-            <div className="settings-row">
-                <span>Map</span>
-                <div className="segmented small three" role="group" aria-label="Map style" data-pos={['satellite', 'street', 'plain'].indexOf(basemap)}>
-                    <span className="segmented-thumb" aria-hidden="true" />
-                    {[['satellite', 'Satellite'], ['street', 'Map'], ['plain', 'Plain']].map(([id, name]) => (
-                        <button key={id} type="button" className={basemap === id ? 'on' : ''} aria-pressed={basemap === id} onClick={() => setBasemap(id)}>{name}</button>
-                    ))}
-                </div>
-            </div>
-            <Switch checked={labels} onChange={setLabels} label="Place names" />
-            <Switch checked={trafficColours} onChange={setTrafficColours} label="Traffic colours" />
-            <hr />
-            <div className="settings-row">
-                <span>Heatmap</span>
-                <div className="segmented small three" role="group" aria-label="Heatmap colours" data-pos={SCHEME_NAMES.findIndex(([id]) => id === scheme.id)}>
-                    <span className="segmented-thumb" aria-hidden="true" />
-                    {SCHEME_NAMES.map(([id, name]) => (
-                        <button key={id} type="button" className={scheme.id === id ? 'on' : ''} aria-pressed={scheme.id === id}
-                            onClick={() => setScheme(current => ({ ...current, id }))}>{name}</button>
-                    ))}
-                </div>
-            </div>
-            <div className="settings-scale">
-                <i style={{ background: gradient }} aria-hidden="true" />
-                {scheme.id === 'custom' ? (
-                    <div className="colour-picks">
-                        {STOP_NAMES.map(([key, name]) => (
-                            <label key={key} className="colour-pick">
-                                <input type="color" value={scheme.custom[key]} aria-label={`${name} match colour`}
-                                    onChange={e => setScheme(current => ({ ...current, custom: { ...current.custom, [key]: e.target.value } }))} />
-                                <span>{name}</span>
-                            </label>
-                        ))}
-                    </div>
-                ) : <div className="scale-ends"><span>Poor match</span><span>Good match</span></div>}
-            </div>
-            <hr />
-            <button type="button" className="settings-disclosure" aria-expanded={palette} onClick={() => setPalette(p => !p)}>
-                <span>Map colours</span><small>for the Map style</small><Icon name="chevron" size={14} />
+        window.addEventListener('resize', scrolled);
+        return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); window.removeEventListener('resize', scrolled); };
+    }, [anchor, onClose]);
+    return createPortal(
+        <div className="ride-menu" role="menu" ref={box} style={place ? { left: place.left, top: place.top, transformOrigin: place.origin } : { visibility: 'hidden' }}>
+            <button type="button" role="menuitem" onClick={onFork} title="A new ride with this ride's start, destination and routes">
+                <Icon name="fork" size={17} /><span>Fork</span>
             </button>
-            {palette && (
-                <div className="map-colours">
-                    {MAP_COLOURS.map(entry => (
-                        <label key={entry.key} className="colour-pick">
-                            <input type="color" value={mapColours[entry.key] || entry.value} aria-label={`${entry.name} colour`}
-                                onChange={e => setMapColours(current => ({ ...current, [entry.key]: e.target.value }))} />
-                            <span>{entry.name}</span>
-                        </label>
-                    ))}
-                    <button type="button" className="text-button" onClick={() => setMapColours(DEFAULT_MAP_COLOURS)}>Reset to default</button>
+            <hr />
+            <button type="button" role="menuitem" className="danger" onClick={onDelete}><Icon name="trash" size={17} /><span>Delete</span></button>
+        </div>,
+        document.body,
+    );
+}
+
+// Asked before a ride is deleted for good
+function ConfirmDelete({ ride, onCancel, onConfirm }) {
+    const [busy, setBusy] = useState(false);
+    const box = useRef(null);
+    useEffect(() => {
+        const previous = document.activeElement;
+        box.current?.querySelector('.cd-confirm')?.focus();
+        const key = e => { if (e.key === 'Escape' && !busy) onCancel(); };
+        document.addEventListener('keydown', key);
+        return () => { document.removeEventListener('keydown', key); previous?.focus?.(); };
+    }, [onCancel, busy]);
+    return createPortal(
+        <div className="dialog-backdrop" onPointerDown={e => { if (e.target === e.currentTarget && !busy) onCancel(); }}>
+            <section className="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="cd-title" aria-describedby="cd-text" ref={box}>
+                <h2 id="cd-title">Delete ride?</h2>
+                <p id="cd-text">“{ride.text}” and its conversation will be deleted permanently. This cannot be undone.</p>
+                <div className="cd-actions">
+                    <button type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+                    <button type="button" className="cd-confirm" disabled={busy}
+                        onClick={async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); } }}>{busy ? 'Deleting…' : 'Delete'}</button>
                 </div>
-            )}
-            <hr />
-            <Memory {...memory} />
-            <hr />
-            <button type="button" className={confirm ? 'settings-danger armed' : 'settings-danger'} disabled={!rideCount}
-                onClick={() => { if (confirm) { onClear(); setConfirm(false); } else setConfirm(true); }}>
-                {confirm ? 'Click again to delete all rides and chats' : 'Clear rides and conversations'}
-            </button>
-        </div>
+            </section>
+        </div>,
+        document.body,
     );
 }
 
 export default function Sidebar({
     open, onToggle, rides, currentId, onRestore, onPrefetch, onNewRide, basemap, setBasemap, labels, setLabels, theme, setTheme, scheme, setScheme, gradient,
-    mapColours, setMapColours, onClearRides, onDeleteRide, onHome, memories = [], memoryError, onForget, onForgetAll,
+    mapColours, setMapColours, routeColours, setRouteColours, onClearRides, onDeleteRide, onForkRide, onHome, memories = [], memoryError, onForget, onForgetAll,
     trafficColours = true, setTrafficColours,
 }) {
-    const { user, openAccount } = useAuth();
+    const { user, openAccount, logout } = useAuth();
     const [settings, setSettings] = useState(false);
-    const [deleteId, setDeleteId] = useState(null);
+    const [account, setAccount] = useState(false);
+    const [legal, setLegal] = useState(null);
+    const [menu, setMenu] = useState(null);              // {ride, anchor}: the ride whose "⋯" menu is open
+    const [confirm, setConfirm] = useState(null);        // the ride asked about before deleting
     const [deletingId, setDeletingId] = useState(null);
+    const accountButton = useRef(null);
+    const closeMenu = useCallback(() => setMenu(null), []);
+    const closeAccount = useCallback(() => setAccount(false), []);
+    const closeSettings = useCallback(() => setSettings(false), []);
+    const closeLegal = useCallback(() => setLegal(null), []);
+    const cancelDelete = useCallback(() => setConfirm(null), []);
+
+    // The menu belongs to a place in the list: scrolling the list closes it
+    const list = useRef(null);
+    useEffect(() => {
+        const el = list.current;
+        if (!menu || !el) return undefined;
+        el.addEventListener('scroll', closeMenu, { passive: true });
+        return () => el.removeEventListener('scroll', closeMenu);
+    }, [menu, closeMenu]);
+
     return (
         <nav id="sidebar" className="sidebar" aria-label="Rides">
             <div className="side-top">
@@ -171,43 +124,69 @@ export default function Sidebar({
             <button type="button" className="side-item side-new" onClick={onNewRide} title="New ride">
                 <Icon name="wheel" /><span>New ride</span>
             </button>
-            <div className="side-rides">
+            <div className="side-rides" ref={list}>
                 {rides.length > 0 && <h3>Rides</h3>}
                 <ul>
-                    {rides.map(ride => (
-                        <li key={ride.id} className="side-ride-row">
-                            <button type="button" className={ride.id === currentId ? 'side-ride on' : 'side-ride'} aria-current={ride.id === currentId || undefined}
-                                disabled={deletingId === ride.id} onClick={() => { setDeleteId(null); onRestore(ride); }} title={ride.text}
-                                onPointerEnter={() => onPrefetch?.(ride)} onPointerLeave={() => onPrefetch?.(null)} onFocus={() => onPrefetch?.(ride)}>
-                                <span>{ride.text}</span><Icon name="chevron" size={14} />
-                            </button>
-                            <button type="button" className="side-icon side-delete" disabled={deletingId === ride.id}
-                                aria-label={deleteId === ride.id ? 'Confirm delete ride and conversation' : 'Delete ride and conversation'}
-                                title={deleteId === ride.id ? 'Click again to permanently delete this ride and conversation' : 'Delete ride and conversation'}
-                                onClick={async () => {
-                                    if (deleteId !== ride.id) { setDeleteId(ride.id); return; }
-                                    setDeletingId(ride.id);
-                                    try { await onDeleteRide(ride.id); } finally { setDeleteId(null); setDeletingId(null); }
-                                }}><Icon name={deleteId === ride.id ? 'check' : 'trash'} size={16} /></button>
-                        </li>
-                    ))}
+                    {rides.map(ride => {
+                        const current = ride.id === currentId, opened = menu?.ride.id === ride.id;
+                        return (
+                            <li key={ride.id} className="side-ride-row" data-current={current || undefined} data-menu={opened || undefined}>
+                                <button type="button" className={current ? 'side-ride on' : 'side-ride'} aria-current={current || undefined}
+                                    disabled={deletingId === ride.id} onClick={() => onRestore(ride)} title={ride.text}
+                                    onPointerEnter={() => onPrefetch?.(ride)} onPointerLeave={() => onPrefetch?.(null)} onFocus={() => onPrefetch?.(ride)}>
+                                    <span>{ride.text}</span>
+                                </button>
+                                <button type="button" className="side-more" aria-label={`More options for ${ride.text}`} aria-haspopup="menu" aria-expanded={opened}
+                                    disabled={deletingId === ride.id} title="More"
+                                    onClick={e => { const anchor = e.currentTarget; setMenu(m => (m?.ride.id === ride.id ? null : { ride, anchor })); }}>
+                                    <Icon name="more" size={18} />
+                                </button>
+                            </li>
+                        );
+                    })}
                 </ul>
             </div>
             <div className="side-bottom">
                 {user?.isAnonymous && <p className="side-auth-hint">Keep access to your guest rides. <button type="button" onClick={openAccount}>Sign in to continue across devices.</button></p>}
-                <button type="button" className="side-item" onClick={openAccount} title={user?.email || 'Account'} aria-label="Account">
-                    <Icon name="account" /><span>{user?.isAnonymous ? 'Guest account' : user?.email || 'Account'}</span>
+                <hr className="side-divider" />
+                <button type="button" ref={accountButton} className="side-item side-account" aria-haspopup="dialog" aria-expanded={account}
+                    onClick={() => setAccount(a => !a)} title={user?.isAnonymous ? 'Guest account' : user?.email || 'Account'} aria-label="Account">
+                    <Avatar user={user} size={24} /><span>{displayName(user)}</span><Icon name="chevronUpDown" size={16} />
                 </button>
-                <button type="button" className="side-item" data-settings-trigger aria-expanded={settings} onClick={() => setSettings(s => !s)} title="Settings">
+                <button type="button" className="side-item" aria-haspopup="dialog" aria-expanded={settings} onClick={() => setSettings(true)} title="Settings">
                     <Icon name="gear" /><span>Settings</span>
                 </button>
-                {settings && (
-                    <Settings memory={{ memories, loadError: memoryError, onForget, onForgetAll }}
-                        trafficColours={trafficColours} setTrafficColours={setTrafficColours} basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels}
-                        theme={theme} setTheme={setTheme} scheme={scheme} setScheme={setScheme} gradient={gradient} mapColours={mapColours} setMapColours={setMapColours} rideCount={rides.length}
-                        onClear={onClearRides} onClose={() => setSettings(false)} />
-                )}
             </div>
+
+            {menu && (
+                <RideMenu anchor={menu.anchor} onClose={closeMenu}
+                    onFork={() => { const { ride } = menu; setMenu(null); onForkRide?.(ride); }}
+                    onDelete={() => { setConfirm(menu.ride); setMenu(null); }} />
+            )}
+            {confirm && (
+                <ConfirmDelete ride={confirm} onCancel={cancelDelete} onConfirm={async () => {
+                    setDeletingId(confirm.id);
+                    try { await onDeleteRide(confirm.id); } finally { setDeletingId(null); setConfirm(null); }
+                }} />
+            )}
+            {account && (
+                <AccountMenu user={user} anchorRef={accountButton} onClose={closeAccount}
+                    onManage={() => { setAccount(false); openAccount('manage'); }}
+                    onAddAccount={() => { setAccount(false); openAccount('switch'); }}
+                    onSignIn={() => { setAccount(false); openAccount(); }}
+                    onSignOut={async () => { setAccount(false); await logout(); }}
+                    onLegal={which => { setAccount(false); setLegal(which); }} />
+            )}
+            {settings && (
+                <SettingsDialog onClose={closeSettings} user={user}
+                    onManage={() => { setSettings(false); openAccount(user?.isAnonymous ? undefined : 'manage'); }}
+                    onSignOut={async () => { setSettings(false); await logout(); }} onLegal={setLegal}
+                    memory={{ memories, loadError: memoryError, onForget, onForgetAll }}
+                    trafficColours={trafficColours} setTrafficColours={setTrafficColours} basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels}
+                    theme={theme} setTheme={setTheme} scheme={scheme} setScheme={setScheme} gradient={gradient} mapColours={mapColours} setMapColours={setMapColours}
+                    routeColours={routeColours} setRouteColours={setRouteColours} rideCount={rides.length} onClear={onClearRides} />
+            )}
+            {legal && <LegalDialog which={legal} onClose={closeLegal} />}
         </nav>
     );
 }

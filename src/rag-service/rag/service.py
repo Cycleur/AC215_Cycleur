@@ -11,7 +11,7 @@ from starlette.responses import JSONResponse
 from rag.generators import get_generator
 from rag.indexing import close_online_clients
 from rag.settings import CHUNK_TYPE, COLLECTION, GENERATIVE_MODEL, generator_name, gcp_project
-from rag.schemas import Question, Result, sources_from
+from rag.schemas import ChatQuestion, Question, Result, sources_from
 from rag import retrieval
 from rag.logging import record_fields, request_context
 
@@ -102,7 +102,7 @@ def run(request, generate=False):
         stage = "generation"
         if generate:
             record_fields(generator_model=GENERATIVE_MODEL)
-        answer = app.state.generator.generate(request.question, results) if generate else None
+        answer = app.state.generator.generate(request.question, results, no_route=request.no_route) if generate else None
         return Result(question=request.question, sources=sources_from(results), answer=answer,
                       generator=generator_name() if generate else None)
     except Exception as error:
@@ -117,5 +117,5 @@ def query(request: Question):
 
 
 @app.post("/chat", response_model=Result)
-def chat(request: Question):
+def chat(request: ChatQuestion):
     return run(request, generate=True)

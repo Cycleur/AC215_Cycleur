@@ -33,5 +33,6 @@ def test_region_and_routing_contracts():
     assert [r["region_id"] for r in client.get("/regions").json()["regions"]] == ["city_ma_boston_big"]
     assert client.post("/route", json={}).status_code == 422
     # Without text only the shortest route is computed, so no Gemini or Model Service call is made.
-    response = client.post("/route", json={"origin": {"lat": 42.36, "lon": -71.06}, "destination": {"lat": 42.37, "lon": -71.07}})
+    response = client.post("/route", json={"origin": {"lat": 42.36, "lon": -71.06}, "destination": {"lat": 42.37, "lon": -71.07},
+                                            "region_id": "city_ma_boston_big"})
     assert response.status_code == 200 and [r["kind"] for r in response.json()["routes"]] == ["shortest"]

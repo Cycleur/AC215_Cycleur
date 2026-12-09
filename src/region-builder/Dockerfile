@@ -26,7 +26,7 @@ COPY --chown=app:app region-builder/pyproject.toml region-builder/uv.lock ./
 RUN uv sync --frozen
 COPY --chown=app:app data-collector/cli.py /src/data-collector/cli.py
 COPY --chown=app:app data-collector/configs /src/data-collector/configs
-COPY --chown=app:app routing-graph/build_graph.py routing-graph/attributes.py /src/routing-graph/
+COPY --chown=app:app routing-graph/build_graph.py routing-graph/attributes.py routing-graph/tiles.py /src/routing-graph/
 COPY --chown=app:app region-builder/ ./
 
 ENTRYPOINT ["/bin/bash", "docker-entrypoint.sh"]

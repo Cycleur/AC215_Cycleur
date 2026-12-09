@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 742" width="1600" height="742" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" role="img" aria-label="GreenPath deployment choices"><title>GreenPath deployment choices</title><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#6b7782"/></marker><marker id="aw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#d9692c"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0.5 L10,5 L0,9.5 z" fill="#3567e8"/></marker></defs><rect width="1600" height="742" fill="#ffffff"/><text x="40" y="52" font-size="28" font-weight="750" fill="#1f2933" text-anchor="start">GreenPath · Deployment Choices</text>
+<text x="40" y="78" font-size="14.5" font-weight="400" fill="#5d6974" text-anchor="start">Two places to run and two ways to get the scores, and why we keep each one</text>
+<text x="78" y="132" font-size="15" font-weight="700" fill="#5d6974" text-anchor="start">Choice</text>
+<text x="400" y="132" font-size="15" font-weight="700" fill="#5d6974" text-anchor="start">How it works</text>
+<text x="828" y="132" font-size="15" font-weight="700" fill="#5d6974" text-anchor="start">Why</text>
+<text x="1188" y="132" font-size="15" font-weight="700" fill="#5d6974" text-anchor="start">Trade-off</text>
+<rect x="40" y="148" width="1520" height="264" rx="12" fill="#e4ecff" stroke="#7f9ff0" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="58" y="176" font-size="15" font-weight="700" fill="#2a55c9" text-anchor="start">Where it runs</text>
+<rect x="58" y="190" width="1484" height="92" rx="10" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.3"/>
+<text x="78" y="232" font-size="19" font-weight="750" fill="#1f2933" text-anchor="start">Cloud Run · GPU</text>
+<rect x="78" y="244" width="49" height="24" rx="12" fill="#e4ecff" stroke="#7f9ff0" stroke-width="1"/>
+<text x="102.5" y="260.5" font-size="12.5" font-weight="600" fill="#2a55c9" text-anchor="middle">main</text>
+<polyline points="380,206 380,266" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<polyline points="820,206 820,266" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<polyline points="1180,206 1180,266" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="400" y="230" font-size="15" font-weight="400" fill="#1f2933" text-anchor="start">Model Service on 0–6 L4 GPUs,</text>
+<text x="400" y="252" font-size="15" font-weight="400" fill="#1f2933" text-anchor="start">scales to zero when idle</text>
+<text x="828" y="230" font-size="16" font-weight="700" fill="#2a55c9" text-anchor="start">✓</text>
+<text x="850" y="230" font-size="15" font-weight="500" fill="#2a55c9" text-anchor="start">Our GPU quota is here:</text>
+<text x="850" y="252" font-size="15" font-weight="500" fill="#2a55c9" text-anchor="start">6 × L4</text>
+<text x="1188" y="230" font-size="16" font-weight="700" fill="#c4561d" text-anchor="start">–</text>
+<text x="1210" y="230" font-size="15" font-weight="500" fill="#c4561d" text-anchor="start">GPUs start cold (about 40 s)</text>
+<text x="1210" y="252" font-size="15" font-weight="500" fill="#c4561d" text-anchor="start">unless warmed up first</text>
+<rect x="58" y="294" width="1484" height="92" rx="10" fill="#ffffff" stroke="#7f9ff0" stroke-width="1.3"/>
+<text x="78" y="336" font-size="19" font-weight="750" fill="#1f2933" text-anchor="start">GKE · Kubernetes</text>
+<rect x="78" y="348" width="74.9375" height="24" rx="12" fill="#e4ecff" stroke="#7f9ff0" stroke-width="1"/>
+<text x="115.469" y="364.5" font-size="12.5" font-weight="600" fill="#2a55c9" text-anchor="middle">standard</text>
+<polyline points="380,310 380,370" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<polyline points="820,310 820,370" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<polyline points="1180,310 1180,370" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="400" y="334" font-size="15" font-weight="400" fill="#1f2933" text-anchor="start">Same images in one cluster, one IP</text>
+<text x="400" y="356" font-size="15" font-weight="400" fill="#1f2933" text-anchor="start">through a Gateway; 4 CPU model pods</text>
+<text x="828" y="334" font-size="16" font-weight="700" fill="#2a55c9" text-anchor="start">✓</text>
+<text x="850" y="334" font-size="15" font-weight="500" fill="#2a55c9" text-anchor="start">Standard Kubernetes,</text>
+<text x="850" y="356" font-size="15" font-weight="500" fill="#2a55c9" text-anchor="start">one entrance for everything</text>
+<text x="1188" y="334" font-size="16" font-weight="700" fill="#c4561d" text-anchor="start">–</text>
+<text x="1210" y="334" font-size="15" font-weight="500" fill="#c4561d" text-anchor="start">Only 1 GPU of quota → CPU,</text>
+<text x="1210" y="356" font-size="15" font-weight="500" fill="#c4561d" text-anchor="start">so live scoring is slow</text>
+<rect x="40" y="430" width="1520" height="264" rx="12" fill="#fff0e4" stroke="#f0a06a" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="58" y="458" font-size="15" font-weight="700" fill="#b8561c" text-anchor="start">Where the scores come from</text>
+<rect x="58" y="472" width="1484" height="92" rx="10" fill="#ffffff" stroke="#f0a06a" stroke-width="1.3"/>
+<text x="78" y="514" font-size="19" font-weight="750" fill="#1f2933" text-anchor="start">Precomputed</text>
+<rect x="78" y="526" width="60.5" height="24" rx="12" fill="#fff0e4" stroke="#f0a06a" stroke-width="1"/>
+<text x="108.25" y="542.5" font-size="12.5" font-weight="600" fill="#b8561c" text-anchor="middle">default</text>
+<polyline points="380,488 380,548" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<polyline points="820,488 820,548" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<polyline points="1180,488 1180,548" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="400" y="512" font-size="15" font-weight="400" fill="#1f2933" text-anchor="start">Every cell in a region scored ahead,</text>
+<text x="400" y="534" font-size="15" font-weight="400" fill="#1f2933" text-anchor="start">stored as a file, looked up per request</text>
+<text x="828" y="512" font-size="16" font-weight="700" fill="#2a55c9" text-anchor="start">✓</text>
+<text x="850" y="512" font-size="15" font-weight="500" fill="#2a55c9" text-anchor="start">Fastest once the model is stable:</text>
+<text x="850" y="534" font-size="15" font-weight="500" fill="#2a55c9" text-anchor="start">scores ready in seconds</text>
+<text x="1188" y="512" font-size="16" font-weight="700" fill="#c4561d" text-anchor="start">–</text>
+<text x="1210" y="512" font-size="15" font-weight="500" fill="#c4561d" text-anchor="start">The whole region is rescored</text>
+<text x="1210" y="534" font-size="15" font-weight="500" fill="#c4561d" text-anchor="start">after each retrain</text>
+<rect x="58" y="576" width="1484" height="92" rx="10" fill="#ffffff" stroke="#f0a06a" stroke-width="1.3"/>
+<text x="78" y="618" font-size="19" font-weight="750" fill="#1f2933" text-anchor="start">Live</text>
+<rect x="78" y="630" width="92.625" height="24" rx="12" fill="#fff0e4" stroke="#f0a06a" stroke-width="1"/>
+<text x="124.312" y="646.5" font-size="12.5" font-weight="600" fill="#b8561c" text-anchor="middle">new models</text>
+<polyline points="380,592 380,652" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<polyline points="820,592 820,652" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<polyline points="1180,592 1180,652" fill="none" stroke="#e2e6eb" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="400" y="616" font-size="15" font-weight="400" fill="#1f2933" text-anchor="start">The Model Service scores only</text>
+<text x="400" y="638" font-size="15" font-weight="400" fill="#1f2933" text-anchor="start">the cells this request needs</text>
+<text x="828" y="616" font-size="16" font-weight="700" fill="#2a55c9" text-anchor="start">✓</text>
+<text x="850" y="616" font-size="15" font-weight="500" fill="#2a55c9" text-anchor="start">Cheapest while the model changes;</text>
+<text x="850" y="638" font-size="15" font-weight="500" fill="#2a55c9" text-anchor="start">always the current model</text>
+<text x="1188" y="616" font-size="16" font-weight="700" fill="#c4561d" text-anchor="start">–</text>
+<text x="1210" y="616" font-size="15" font-weight="500" fill="#c4561d" text-anchor="start">Slower: the model runs</text>
+<text x="1210" y="638" font-size="15" font-weight="500" fill="#c4561d" text-anchor="start">on every request</text></svg>

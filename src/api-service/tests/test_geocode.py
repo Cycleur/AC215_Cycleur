@@ -29,7 +29,7 @@ def photon(monkeypatch):
 
 
 def ask(q):
-    return client.post("/geocode", json={"q": q})
+    return client.post("/geocode", json={"q": q, "region_id": "city_ma_boston_big"})
 
 
 def test_returns_named_places_inside_the_area_without_repeats(photon):

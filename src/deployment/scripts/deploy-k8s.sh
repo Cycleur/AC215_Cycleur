@@ -82,9 +82,10 @@ fi
 
 kubectl --context "${context}" apply -k "${overlay}"
 
-# Wait for every workload, Chroma first (RAG needs it), then for the Gateway's load balancer
+# Wait for every workload, Chroma first (RAG needs it), then for the Gateway's load balancer. 15 minutes: an update
+# of the 56 API pods goes 8 at a time, each old pod leaving 30 s or more after its replacement is ready.
 for deployment in vector-db rag-service model-service api-service frontend; do
-    kubectl --context "${context}" -n greenpath rollout status "deployment/${deployment}" --timeout=600s
+    kubectl --context "${context}" -n greenpath rollout status "deployment/${deployment}" --timeout=900s
 done
 kubectl --context "${context}" -n greenpath wait gateway/greenpath --for=condition=Programmed --timeout=600s
 

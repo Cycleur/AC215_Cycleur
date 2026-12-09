@@ -25,7 +25,7 @@ rider asked for. It is part of the API service (`src/api-service`) and is shown 
 | **Input** | Start and end coordinates, and a text describing the ride |
 | **Output** | The shortest route, plus three options named `efficient`, `balanced` and `preferred`. Each has its geometry, length, extra length over the shortest route, a *match* score (how well it fits the ride) and the average scenery values along it |
 | **Recommendation** | One of the options is recommended: a mild wish recommends `efficient`, a strong wish `preferred` |
-| **Supported area** | The area covered by the road graph and by downloaded aerial imagery: Boston, about 5.8 km × 5.6 km (longitude −71.1224 to −71.0522, latitude 42.3309 to 42.3815) |
+| **Supported area** | The regions a state road network serves (`GET /regions`): rides on the whole state's roads; scores where aerial tiles were cropped (a box, or every road cell of the state) |
 
 Properties of the result:
 
@@ -62,23 +62,27 @@ Browser ──► Next.js (frontend) ──► API service ──┬──► Mo
   tap start/end        proxy adds an ID token    │
   describe the ride                              ├──► Gemini (Vertex AI): text → preference weights
   ◄── progress events, routes ◄──────────────────┘
-                                                 └──► road graph + area scores (gs://<bucket>/regions/<region>/)
+                                                 └──► state road network in tiles + scores (gs://<bucket>/networks/<network>/)
 ```
 
 | Component | Where | Role |
 |---|---|---|
-| Road graph | `regions/<region>/graph/{nodes,edges,restrictions}.parquet` in the bucket | Roads as nodes and edges; each edge knows the H3 cells it passes through |
-| Area scores | `regions/<region>/scores/<model_run_id>.parquet` in the bucket | Every cell scored in advance: used directly (precomputed mode) and as the yardstick for "good" and "poor" |
-| `regions.py` | `src/api-service/api/` | Reading a region's files (on first use, then kept in memory), the list of regions, the area baseline |
-| `road_graph.py` | `src/api-service/api/` | Loading the graph, snapping points, shortest paths, the detour ellipse |
+| Road network | `networks/<network>/graph/<tile>/{nodes,edges}.parquet` in the bucket | A state's roads as nodes and edges, cut into H3 tiles; each edge knows the H3 cells it passes through |
+| Area scores | `networks/<network>/scores/<model_run_id>/<tile>.parquet` in the bucket | Cells scored in advance (precomputed mode), copied from the regions by region-builder's `network-sync` |
+| `network.py` | `src/api-service/api/` | Reading the tiles around a ride (on first use, then kept in memory), which regions each network serves |
+| `regions.py` | `src/api-service/api/` | A region's `region.json` (name, box, time zone) |
+| `yardstick.py` | `src/api-service/api/` | The model's yardstick: what every cell is measured against (read once from the training run's predictions) |
+| `road_graph.py` | `src/api-service/api/` | The graph in arrays (from the tiles' tables), snapping points, shortest paths, the detour ellipse |
 | `route_search.py` | `src/api-service/api/` | Preference to mismatch, road costs, candidate routes, choosing and naming the options |
 | `routing.py` | `src/api-service/api/` | Request and response models, orchestration of Gemini, the Model Service and the search, event stream |
 | `routers/route.py` | `src/api-service/api/` | HTTP endpoints |
-| `src/region-builder/` | offline tool | Builds a region: road graph (with `src/routing-graph`), aerial tiles, scores |
+| `src/region-builder/` | offline tool | Builds a region (aerial tiles and scores, for a box or every road cell of a state) and the state network (with `src/routing-graph`) |
 | Frontend | `src/frontend/src/` | Map, route cards, explanation panel, proxy routes `/api/route/plan` and `/api/route/stream` |
 
-Every region is a folder made by `src/region-builder`; the API reads it the first time the region is used and keeps it in
-memory, so a new region needs no new image. `GET /regions` lists them for the map.
+Every region the app serves is listed by a state network (its `network.json`, written by region-builder's `network-sync`), and
+every ride is planned on that network's tiles: the API has no other road graph. A region no network lists is not served
+(`GET /regions` leaves it out, a ride or a place search there is a 404). A new region needs no new image, only a restart of
+the API after `network-sync` (it reads `network.json` once).
 
 ---
 
@@ -109,8 +113,9 @@ FastAPI also publishes the schemas at `/docs` (OpenAPI).
 |---|---|
 | `origin`, `destination` | Latitude −90…90, longitude −180…180 |
 | `text` | Up to 2,000 characters. Optional for `/route` and `/route/stream`: without text only the shortest route is returned, and neither Gemini nor the Model Service is called. Not used by `/route/plan` |
-| `region_id` | A region of `GET /regions` (default `DEFAULT_REGION`, `city_ma_greater_boston`). Selects the road graph, the precomputed scores and the baseline |
+| `region_id` | A region of `GET /regions`, required: no region is the default. Selects the road graph, the precomputed scores and the baseline |
 | `score_source` | `precomputed` (default) or `live`, see [7.2](#72-precomputed-and-live-scores) |
+| `route_mode` | `standard` (default) or `scenic`, for a ride from one point to another (rides through points and loops are the same either way). `scenic` also offers routes that go out of their way to the stretches of road that fit best (`api/attractors.py`): on the 29 Greater Boston regression rides the preferred option was matched better in about a third of them, but it was a median 69 % longer than the shortest route (31 % with `standard`), and the search took about 11 times as long. The app's Search menu offers it as Routes › Scenic; the log line has `route_mode` |
 | `max_detour`, `max_extra_m` | How much longer than the shortest route the options may be: a share of it (0–1, default 0.5) and metres (up to 10,000, default 2,000); the smaller one wins. The app's settings offer +50/75/100 % and +2/5/10 km. A wider limit searches and scores more cells. Send the same values to `/route/plan`, `/route/prescore` and `/route/stream`, since they decide the cells |
 
 ### 3.3 Response of `/route` (and the `result` event)
@@ -129,6 +134,7 @@ FastAPI also publishes the schemas at `/docs` (OpenAPI).
 | `improved` | `true` when at least one option fits the ride better than the shortest route |
 | `area_mean` | Area-wide mean score of each dimension the rider cares about, for comparison |
 | `cells_scored`, `cells_without_score` | Cells examined, and how many of them have no prediction (no usable imagery) |
+| `too_few_scores` | `true` when fewer than 20 % of the cells have a score (`routing.MIN_SCORED_SHARE`, a place not scored yet): the preference cannot tell routes apart, so there is no search and only the shortest route is returned, its match measured as usual |
 | `timings_ms` | Time spent in `prepare`, `parse_and_predict`, `search`, `response` |
 
 Each entry of `routes`:
@@ -154,12 +160,14 @@ lists the H3 cells of the first detour limit, nearest to the shortest route firs
 |---|---|---|
 | `start` | `cells_total` | Immediately (only when there is a text) |
 | `preference` | `weights`, `must_have`, `intensity`, `used_fallback` | When Gemini has answered |
-| `cells` | `values`: `[[h3_index, match], ...]` | For every batch of cells the Model Service finishes. `match` is 0 (poor) to 1 (good), `null` when the cell has no score. A batch waits for the preference, because colours depend on it |
+| `cells` | `values`: `[[h3_index, match], ...]`, `done` | For every batch of cells the Model Service finishes. `match` is 0 (poor) to 1 (good), `null` when the cell has no score; `done` is the number of cells back so far. A batch waits for the preference, because colours depend on it |
 | `expand` | `max_detour`, `cells_added` | When the search widens the detour limit; the new cells are scored afterwards |
 | `result` | the `/route` response | At the end |
 | `error` | `status`, `detail` | Instead of `result` when something fails after the stream has started |
 
-Without an area baseline file, the `cells` event is sent once, at the end, with values relative to the cells of the request.
+`values` holds the cells of that batch, each coloured once on the model's yardstick
+([4.5](#45-from-scores-to-mismatch-and-match)), for live and precomputed scores alike. A cell without a score is sent with
+`null`. Without a preference, `values` is empty and the event carries only `done`.
 
 ### 3.5 Errors
 
@@ -168,7 +176,7 @@ Errors caused by the input are plain HTTP errors sent before any event.
 | Status | Cause |
 |---|---|
 | 404 | Unknown region |
-| 422 | Invalid body; start or end more than 500 m from the road graph (outside the supported area); start and end not connected |
+| 422 | Invalid body; start or end more than 500 m from any road (`too_far_from_road`) or beyond the network's tiles (`outside_coverage`); start and end not connected |
 | 502 / 504 | The Model Service failed / timed out (on `/route/stream` after the start: an `error` event with the same status) |
 
 ### 3.6 Examples
@@ -233,7 +241,7 @@ Shape of a `/route` response (abridged):
   link between roads and scenery: a road's score is read from the cells under it.
 - Boston (`city_ma_boston_big`): 49,102 nodes, 53,347 edges, 936 km of roads, 2,568 cells under roads.
 - Start and end are **snapped** to the nearest graph node (flat-earth distance in metres). A point farther than 500 m from the
-  graph is outside the supported area (HTTP 422).
+  roads is too far from a road (HTTP 422); a point beyond the network's tiles is outside the area covered (HTTP 422).
 
 ### 4.2 Shortest route and detour limit
 
@@ -248,11 +256,12 @@ Shape of a `/route` response (abridged):
 ### 4.3 Which cells are scored
 
 - The cells to score are those under the ellipse edges: for a 3 km trip about 450 cells at +50 % and about 1,000 at +100 %.
-- They are **ordered by distance from the cell centre to the shortest route** (nearest first). The Model Service receives them
-  in that order, so the first batches describe the surroundings of the route and the map fills outwards from it.
+- They are **ordered by distance from the cell centre to the shortest route** (nearest first).
 - Cells depend only on geometry, not on the text, so the Model Service is called **at the same time** as Gemini.
-- The API client splits the cells into at most 30 contiguous, equally sized batches (each at most 2,000 cells) and sends them
-  concurrently (`MODEL_MAX_CONCURRENCY`). Each result is either a set of 15 scores or `null` for a cell without usable imagery
+- The API client splits the cells into at most 30 equally sized batches (each at most 2,000 cells) and sends them
+  concurrently (`MODEL_MAX_CONCURRENCY`). Batch i holds every 30th cell from cell i on, so each batch is a sample of the
+  whole area: the batches come back in any order, and contiguous slices (bands at one distance from the route) made the
+  map fill in stripes. A sample fills it evenly and gives live colours a fair scale from the first batch on. Each result is either a set of 15 scores or `null` for a cell without usable imagery
   (`not_downloaded`, `no_naip_coverage`, `mostly_black`). Cells without scores are treated as neutral in the search ([4.5](#45-from-scores-to-mismatch-and-match)).
 
 ### 4.4 Understanding the ride
@@ -276,16 +285,18 @@ Shape of a `/route` response (abridged):
 
 For every cell with scores `x` (15 values):
 
-1. **Standardize against the area baseline.** For each dimension, `z = clip((x − mean) / σ, −3, 3)`, where `mean` and `σ` come from the
-   baseline cells of the region and `σ` has a floor of 0.05 (so that dimensions that barely vary in the area are not blown up).
+1. **Standardize against the yardstick.** For each dimension, `z = clip((x − mean) / σ, −3, 3)`, where `mean` and `σ` come
+   from the yardstick cells and `σ` has a floor of 0.05 (so that dimensions that barely vary are not blown up). The
+   yardstick is the model's own predictions on its training places (`api/yardstick.py`: about 21,000 cells from 25 places
+   in 6 states for the current model), the same for live and precomputed scores and for every place.
 2. **Weighted sum.** `t = Σ direction_d × z_d`. A higher `t` means a better fit.
-3. **Stretch to 0–1.** `lo` and `hi` are the 10th and 90th percentile of `t` over the baseline cells. The mismatch is
-   `1 − clip((t − lo) / (hi − lo), 0, 1)`: a cell as poor as the worst 10 % of the area has mismatch 1, one as good as the best
-   10 % has mismatch 0. (If `hi − lo` is practically zero, every mismatch is 0.)
+3. **Stretch to 0–1.** `lo` and `hi` are the 2nd and 98th percentile of `t` over the yardstick cells (`route_search.STRETCH`).
+   The mismatch is `1 − clip((t − lo) / (hi − lo), 0, 1)`: a cell as poor as the worst 2 % of the yardstick has mismatch 1,
+   one as good as the best 2 % has mismatch 0. (If `hi − lo` is practically zero, every mismatch is 0.)
 4. **Must-have.** If a `must_have` dimension has a raw score below 0.1, the cell's mismatch is 1.
 
-Because the yardstick is the whole area (not just the cells of this request), a cell's value depends only on its own scores and
-the preference. It does not change while other cells are still being scored, and it means the same for every trip.
+Because the yardstick is fixed (not the cells of this request or this place), a cell's value depends only on its own scores
+and the preference. It does not change while other cells are still being scored, and it means the same for every trip.
 
 Then:
 
@@ -375,8 +386,9 @@ start        preference         cells  cells  cells ...        expand        cel
 ```
 
 - The first event is sent immediately. A `cells` batch is coloured as soon as the preference is known (usually before the
-  first batch is back), using the area baseline.
-- Batches arrive in completion order, so the map fills from the shortest route outwards.
+  first batch is back), on the model's yardstick ([3.4](#34-events-of-routestream)).
+- Batches arrive in completion order. Each is a sample of the whole area, so the map fills in evenly; the app reveals the
+  colours from the shortest route outwards as the count of cells back grows.
 - When the detour limit widens, an `expand` event adds the new cells to the progress total, and their batches follow.
 - The `result` event closes the stream. A failure after the stream has started is reported as an `error` event.
 - Responses are not buffered (`Cache-Control: no-store`, `X-Accel-Buffering: no`), and the Next.js proxy passes the stream through.
@@ -389,7 +401,7 @@ The app shows an iPhone-sized map with an explanation panel beside it.
 
 | Step | What happens |
 |---|---|
-| Tap the map | Sets the start, then the end. A third tap starts over. A tap outside the dashed outline (the supported area) is refused with a hint |
+| Tap the map | Sets the start, then the end. A third tap starts over. A tap outside the dashed outline (the supported area: a state's shape, or a box) is refused with a hint |
 | Both points set | `/route/plan` returns the shortest route at once; it is drawn and the map zooms to it. The cells that will be scored are known but not drawn yet |
 | Describe the ride | The text field is enabled once the shortest route is shown |
 | Submit | The stream starts. The hint reads "Calculating your best route…" with the stage: "Understanding your ride…", "Analyzing places… k/N", "Looking further (up to +75 % longer)…", "Finding your best routes…" |
@@ -423,36 +435,39 @@ without buffering.
 
 ### 7.1 Regions
 
-A region is a folder `gs://<bucket>/regions/<region_id>/` made by `src/region-builder` (see its README):
+A region is a folder `gs://<bucket>/regions/<region_id>/` made by `src/region-builder` (see its README): a box of
+coordinates, or every road cell of a state (`--network`). The API reads only its `region.json` and `outline.json`; the rest goes to the
+Model Service (the aerial tiles of its cells) and, through `network-sync`, to the state network:
 
 | File | Contents |
 |---|---|
-| `region.json` | `bbox` [west, south, east, north], `name`, `timezone` (used by the advisor), counts |
+| `region.json` | `bbox` [west, south, east, north], `name`, `timezone` (used by the advisor and the place search), counts; `network` for a whole state |
+| `outline.json` | a whole state only: its shape (GeoJSON MultiPolygon, lon/lat, about 30 KB), given as `outline` by `GET /regions`; the map draws it and takes points only inside it. A box region has none (`outline: null`): it is drawn as its box. A region whose middle lies inside a larger outline (Greater Boston in Massachusetts) is not drawn: rides there go to the larger region (`src/frontend/src/lib/areas.mjs`) |
 | `cells.parquet` | one row per H3 cell: its aerial tile (`tile_path`, `tile_ok`) |
-| `graph/nodes.parquet` | `node` (0…N−1), `lon`, `lat`, `signal` |
-| `graph/edges.parquet` | `u`, `v` (node numbers), `length_m`, `highway`, `cells` (H3 ids in travel order), `coords` (flat `lon, lat, …`), OSM attributes |
-| `graph/restrictions.parquet` | turn restrictions |
 | `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores of every cell with a usable tile |
+| `graph/` | a box's own road graph (none for a whole state): not read by the API; the tests compare the network's tiles with it |
 
-The model is the one named in `data/baselines/manifest.json`, which `src/deployment` checks against the live Model Service.
-A graph is read straight from Parquet into numpy arrays (per-edge points and cells as two arrays each, attributes as one
-array each), so an edge costs tens of bytes: the inner Boston region (440,000 nodes, 470,000 edges) loads in 0.3 s and
-takes about 160 MB (600 MB as Python lists before). The API has 8 GiB for up to four loaded regions.
+The state network (`gs://<bucket>/networks/<network>/`, [docs/routing/network.md](../../docs/routing/network.md)) holds the
+roads in tiles, and per tile the cells with an aerial tile and the scores computed in advance. The model is the one named
+in `data/baselines/manifest.json`, which `src/deployment` checks against the live Model Service. Tiles are read straight
+from Parquet into numpy arrays (per-edge points and cells as two arrays each, attributes as one array each), so an edge
+costs tens of bytes; the API keeps up to 400 tiles and 3 million nodes of joined graphs in memory (about 4 GB of its 8 GiB).
 
 ### 7.2 Precomputed and live scores
 
-`score_source` in the request (`precomputed` by default): precomputed reads the region's scores (instant) and sends only the
+`score_source` in the request (`precomputed` by default): precomputed reads the network's scores of the ride's tiles (instant) and sends only the
 cells without one to the Model Service; `live` sends every cell, every time (it skips the score cache, and the app does
 not score ahead in live mode), so a live request always shows the GPUs' real speed. Each `route_completed` log line
 has `score_source`, `cells_precomputed`, `cells_cached`, `model_batch_count` and `timings_ms` (prepare, parse_and_predict,
-search, response). The same scores are the area baseline that defines "good" and
-"poor" ([4.5](#45-from-scores-to-mismatch-and-match)). Without them the search still works, with values relative to the cells of
-each request, and colours are sent once at the end instead of per batch.
+search, response). Both modes measure "good" and "poor" against the model's yardstick
+([4.5](#45-from-scores-to-mismatch-and-match)), so a cell has the same colour in both and in every ride: they differ only in
+where the scores come from.
 
 ### 7.3 Adding another area
 
-Run `src/region-builder` for its box (`python cli.py all --region <name> --bbox W S E N`). The map, the API and the Model
-Service pick it up by themselves; a rebuilt region is read again after the API restarts.
+Run `src/region-builder` for its box (`python cli.py all --region <name> --bbox W S E N`) or for a whole state
+(`sh cloud-run.sh state state_<xx> us_<xx> 32`, after `network-build`), then `network-sync` with every region the network
+serves, then restart the API (it reads `network.json` once). The Model Service finds the new cells by itself.
 
 ### 7.4 Environment variables
 
@@ -462,8 +477,9 @@ Service pick it up by themselves; a rebuilt region is read again after the API r
 | `MODEL_MAX_CONCURRENCY` | API | Concurrent batch requests to the Model Service, 1–30 (default 3; the deployment tool passes its own value) |
 | `GCP_PROJECT`, `GEMINI_MODEL`, `GEMINI_LOCATION` | API | Vertex AI project, model and location for Gemini (`gemini-3.1-flash-lite`, `global`); authentication is your Google login, no API key |
 | `LLM_PROVIDER` | API | `gemini` (default) or `mock` (offline keyword substitute for tests and demos) |
-| `GREENPATH_BUCKET` | API | The bucket with the regions (`regions/<region_id>/`) |
-| `REGIONS_ROOT` | API | A local folder with the same layout instead of the bucket (tests use `tests/data/regions`) |
+| `GREENPATH_BUCKET` | API | The bucket with the regions (`regions/<region_id>/`) and the networks (`networks/<network>/`) |
+| `REGIONS_ROOT` | API | A local folder of regions instead of the bucket (tests use `tests/data/regions`) |
+| `NETWORKS_ROOT` | API | A local folder of networks instead of the bucket (tests use `tests/data/networks`) |
 | `API_SERVICE_URL` | frontend | Where the Next.js proxy forwards to (default `http://localhost:9000`) |
 
 ### 7.5 Tunable constants (`api/route_search.py`)

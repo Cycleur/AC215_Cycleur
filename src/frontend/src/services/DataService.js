@@ -53,8 +53,15 @@ const DataService = {
     Remember: (turnId, rideId, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(turnId), 'PUT', { ride_id: rideId }, undefined, expectedUid),
     Forget: (id, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(id), 'DELETE', undefined, undefined, expectedUid),
     ForgetAll: expectedUid => historyRequest('/users/me/memories', 'DELETE', undefined, undefined, expectedUid),
+    // The profile picture chosen in the app: {avatar: data URL or null}
+    Avatar: (signal, expectedUid) => historyRequest('/users/me/avatar', 'GET', undefined, signal, expectedUid),
+    SetAvatar: (image, expectedUid) => historyRequest('/users/me/avatar', 'PUT', { image }, undefined, expectedUid),
+    RemoveAvatar: expectedUid => historyRequest('/users/me/avatar', 'DELETE', undefined, undefined, expectedUid),
     Rides: (signal, expectedUid) => historyRequest('/rides', 'GET', undefined, signal, expectedUid),
     GetRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'GET', undefined, signal, expectedUid),
+    // One saved version of a ride (its routes, scores and the route chosen in it), its conversation as `messages`
+    GetRideVersion: (id, versionId, signal, expectedUid) => historyRequest(`/rides/${encodeURIComponent(id)}?version_id=${encodeURIComponent(versionId)}`,
+        'GET', undefined, signal, expectedUid),
     SaveRide: (id, body, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'PUT', body, signal, expectedUid),
     DeleteRide: (id, signal, expectedUid) => historyRequest('/rides/' + encodeURIComponent(id), 'DELETE', undefined, signal, expectedUid),
     ClearRides: (signal, expectedUid) => historyRequest('/rides', 'DELETE', undefined, signal, expectedUid),
@@ -82,6 +89,13 @@ const DataService = {
     },
     // Places matching what has been typed, inside the region
     Geocode: async (q, regionId, signal) => (await (await post('/geocode', { q, region_id: regionId }, signal)).json()).places,
+    // The street photo nearest to each place ({lat, lon}), in order; null where there is none. Rejects with status 503 where
+    // photos are not set up or Mapillary is down.
+    StreetPhotos: async (places, signal) => (await (await post('/street-photos', { places }, signal)).json()).photos,
+    // The photos taken just before and after one (its Mapillary sequence), to step along the street: {sequence_id, total, start,
+    // index, images: [{id, at, lat, lon, compass, captured_at, is_pano, thumb, large, pano, creator, link}]}; pano: a 360-degree
+    // panorama's whole picture (2048 px), null for a flat photo
+    StreetSequence: (imageId, around, signal) => historyRequest(`/street-photos/${encodeURIComponent(imageId)}/sequence?around=${around}`, 'GET', undefined, signal),
     // Score the places around two points before the ride is described. onEvent gets {type: 'progress', done, total}; an
     // `error` event rejects. Planning works without it, it just has to score then.
     Prescore: async (body, onEvent, signal) => {
@@ -104,8 +118,25 @@ const DataService = {
             onEvent(event);
         }
     },
+    // A message after a route was chosen: resolves with {understood, cells, result}. understood.intent 'question': nothing
+    // else came (ask the advisor); 'refine': result is the changed routes (result.refine says how it went). Rejects on an
+    // `error` event, with its status and code (409 scores_expired: the ride's live scores are no longer kept).
+    RouteRefine: async (body, onEvent, signal) => {
+        const response = await post('/route/refine', body, signal);
+        const out = { understood: null, cells: null, result: null };
+        for await (const event of readNdjson(response.body)) {
+            if (event.type === 'error') throw Object.assign(new Error(event.detail), { status: event.status, code: event.code });
+            if (event.type === 'understood') out.understood = event;
+            else if (event.type === 'cells') out.cells = event.values;
+            else if (event.type === 'result') out.result = event;
+            onEvent(event);
+        }
+        return out;
+    },
     // The areas we cover: [{region_id, name, bbox: [west, south, east, north], timezone}]
     Regions: async () => (await request('/regions')).regions,
+    // What this deployment offers: {live_scores} (false on GKE: precomputed scores only). Needs no sign-in.
+    Config: async () => (await fetch(BASE_API_URL + '/config', { cache: 'no-store' })).json(),
     // Warm GPUs for live scores: {configured, on, gpus, starting, off_in_s, ...}; warming and turning off need the password
     GpuStatus: () => request('/gpu'),
     GpuWarm: async (password) => (await post('/gpu/warm', { password })).json(),

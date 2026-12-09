@@ -40,11 +40,13 @@ TRAINING_ID = "full_v2"
 RUN_ID = "dinov2_s-linear-seed42-ebcc811f"     # "latest" = the run recorded in latest.json
 # Areas the model can score: the datasets the collector downloaded tiles for. To add a city, add its dataset and redeploy the model
 DATASETS = ["1026_Full_data"]
+IMAGE_FORMAT = "webp"     # the region tiles the Model Service downloads: their WebP copies (region-builder webp), a quarter of the PNG bytes
 ARTIFACTS = "../model-service/artifacts"                       # --prepare puts the model here, the image build copies it in
 NETWORK_PY = "../model-training/package/trainer/network.py"    # same model code as training, so preprocessing matches
 N_TEST = 50          # --test --service model checks this many validation cells
 TOLERANCE = 0.01     # training ran in float16 on a GPU, the service runs float32 on CPU, so scores differ a tiny bit
 BASELINE_MANIFEST = Path(__file__).resolve().parents[1] / "api-service" / "data" / "baselines" / "manifest.json"
+YARDSTICK_MIN_CELLS = 500   # the API's yardstick needs at least this many cells (api-service/api/yardstick.py MIN_CELLS)
 
 # Everything that differs between the three services
 #   invoker: who may call it, "allUsers" means public, otherwise the service account of the caller
@@ -54,7 +56,9 @@ BASELINE_MANIFEST = Path(__file__).resolve().parents[1] / "api-service" / "data"
 #          time, so some batches download their tiles while the GPU scores others (16 was tried: an instance is already
 #          full at 8, each batch just took twice as long, and Cloud Run scaled out later)
 #   api: a single instance, so all users share one budget of MODEL_MAX_CONCURRENCY model calls; 20 requests at a time;
-#        8 GiB so several large regions' road graphs fit at once (memory is only billed while a request runs)
+#        8 GiB so the state network's tiles and joined graphs kept in memory (api/network.py: up to 400 tiles, about 1.8 GB,
+#        and 3 million nodes of graphs, about 2 GB) fit with room to spare: every region is routed on its network (memory
+#        is only billed while a request runs)
 SERVICES = {
     "model": dict(name="greenpath-model-service", cpu="8", memory="32Gi", max_instances=6, concurrency=8, timeout=300,
                   region="us-east4", gpu="nvidia-l4", tag="gpu",
@@ -103,7 +107,8 @@ def prepare(fs):
 # Environment variables for each service. Upstream URLs are looked up from Cloud Run, never hard-coded
 def env_for(service, client, model_concurrency):
     if service == "model":
-        return {"GREENPATH_BUCKET": BUCKET, "DATASETS": ",".join(DATASETS), "TORCH_THREADS": SERVICES["model"]["cpu"]}
+        return {"GREENPATH_BUCKET": BUCKET, "DATASETS": ",".join(DATASETS), "IMAGE_FORMAT": IMAGE_FORMAT,
+                "TORCH_THREADS": SERVICES["model"]["cpu"]}
     if service == "frontend":
         return {"API_SERVICE_URL": client.get_service(name=full_name("api")).uri}
     model = client.get_service(name=full_name("model"))
@@ -119,10 +124,14 @@ def env_for(service, client, model_concurrency):
             "RAG_SERVICE_URL": client.get_service(name=f"{PARENT}/services/greenpath-rag-service").uri,
             "LLM_PROVIDER": "gemini", "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
             "GEMINI_LOCATION": os.getenv("GEMINI_LOCATION", "global"),
+            # optional, from .env: the advisor's own model (one tuned to its way of speaking); the parser keeps GEMINI_MODEL
+            **{key: os.environ[key] for key in ("ADVISOR_MODEL", "ADVISOR_LOCATION") if os.getenv(key)},
             # optional, from .env: without it the advisor computes sunset times itself
             **({"SUNSETHUE_API_KEY": os.environ["SUNSETHUE_API_KEY"]} if os.getenv("SUNSETHUE_API_KEY") else {}),
             # optional, from .env: without it the advisor cannot check live traffic
             **({"TOMTOM_API_KEY": os.environ["TOMTOM_API_KEY"]} if os.getenv("TOMTOM_API_KEY") else {}),
+            # optional, from .env: without it a clicked route shows no street photos (api/street_photos.py)
+            **({"MAPILLARY_TOKEN": os.environ["MAPILLARY_TOKEN"]} if os.getenv("MAPILLARY_TOKEN") else {}),
             # optional, from .env: the password of the GPU warm-up for live demos (api/gpu_warm.py); without it there is none
             **({"GPU_WARM_PASSWORD": os.environ["GPU_WARM_PASSWORD"]} if os.getenv("GPU_WARM_PASSWORD") else {})}
 
@@ -220,8 +229,9 @@ def service_url(service, local):
     return url, ({} if service == "frontend" else {"Authorization": f"Bearer {id_token(url)}"})
 
 
-def check_baseline_model(health=None, local=False):
-    """Deployment validation only; route requests never perform this comparison."""
+def check_baseline_model(health=None, local=False, fs=None):
+    """Deployment validation only; route requests never perform this comparison. Not local: the model's yardstick must
+    be in the bucket too (check_yardstick)."""
     try:
         manifest = json.loads(BASELINE_MANIFEST.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -240,6 +250,28 @@ def check_baseline_model(health=None, local=False):
         raise RuntimeError(f"Routing baseline/model version mismatch: expected {expected}; Model Service /health returned {actual}. "
                            "Deployment is not valid; use a matching model and baseline before proceeding.")
     print(f"PASS: routing baselines match model {expected['run_id']} (training set {expected['training_id']})", flush=True)
+    if not local:
+        check_yardstick(expected["run_id"], expected["training_id"], fs)
+
+
+def check_yardstick(run_id, training_id, fs=None):
+    """The API measures every ride, live or precomputed, against the model's own predictions on its training places
+    (api-service/api/yardstick.py): predictions.parquet in the model's training run, with the scores the Model Service
+    returns (config.json targets). Without it every ride with a preference fails."""
+    fs = fs or gcsfs.GCSFileSystem(token="google_default")
+    src = f"{BUCKET}/results/{training_id}/final/{run_id}"
+    if not fs.exists(f"{src}/predictions.parquet"):
+        raise RuntimeError(f"Model {run_id} has no predictions.parquet in gs://{src}/, the yardstick the API measures rides "
+                           "against. Deployment is not valid.")
+    targets = json.loads(fs.cat(f"{src}/config.json"))["targets"]
+    frame = pd.read_parquet(io.BytesIO(fs.cat(f"{src}/predictions.parquet")))
+    if missing := [t for t in targets if t not in frame.columns]:
+        raise RuntimeError(f"gs://{src}/predictions.parquet has no column {missing[0]}: the yardstick needs the scores the "
+                           "Model Service returns. Deployment is not valid.")
+    if len(frame) < YARDSTICK_MIN_CELLS:
+        raise RuntimeError(f"gs://{src}/predictions.parquet has {len(frame)} cells, the yardstick needs at least "
+                           f"{YARDSTICK_MIN_CELLS}. Deployment is not valid.")
+    print(f"PASS: model {run_id} has its yardstick ({len(frame):,} validation cells with its {len(targets)} scores)", flush=True)
 
 
 # --test --service model: feature parity check. The service has to give the same scores as training did for 50 validation cells
@@ -248,7 +280,7 @@ def test_model(fs, local):
     health = requests.get(f"{url}/health", headers=headers, timeout=300)
     health.raise_for_status()
     h = health.json()
-    check_baseline_model(h)
+    check_baseline_model(h, local=local, fs=fs)
     print(f"model {h['run_id']} (training set {h['training_id']}) on {h.get('device', 'cpu')} · {h['cells']:,} cells can be scored")
 
     expected = pd.read_parquet(io.BytesIO(fs.cat(f"{BUCKET}/results/{h['training_id']}/final/{h['run_id']}/predictions.parquet")))

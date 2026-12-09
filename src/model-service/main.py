@@ -42,7 +42,7 @@ class PredictRequest(BaseModel):
 @app.get("/health")
 def health():
     return {"status": "ok", "run_id": scorer.RUN_ID, "training_id": scorer.TRAINING_ID,
-            "targets": scorer.TARGETS, "cells": len(scorer.INDEX), "device": scorer.DEVICE}
+            "targets": scorer.TARGETS, "cells": len(scorer.INDEX), "image_format": scorer.IMAGE_FORMAT, "device": scorer.DEVICE}
 
 
 # The real endpoint: cells in, scores out. Answer: {"run_id", "results": [{"h3_index", "status", "scores"}, ...]}, same order as the request
@@ -64,6 +64,8 @@ def predict(req: PredictRequest, request: Request):
     unscored_count = len(results) - counts["ok"]
     fields.update({f"{name}_ms": round(timings[key] * 1000, 2)
                    for key, name in (("download", "download"), ("decode", "decode"), ("model", "inference")) if key in timings})
+    if "download_bytes" in timings:
+        fields["download_mb"] = round(timings["download_bytes"] / 1e6, 2)
     _log_event({**fields, "severity": "INFO", "message": "Prediction completed", "event": "prediction_completed",
                       "success_count": counts["ok"], "unavailable_count": unscored_count,
                       "unscored_count": unscored_count, "unscored_share": unscored_count / fields["input_count"],

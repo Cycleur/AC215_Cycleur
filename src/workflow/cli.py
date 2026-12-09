@@ -38,9 +38,13 @@ AREAS = ["city_wa_laconner_edge"]              # for the real run switch to the 
 DATASET = "Yue_20261108_test_collector"        #collector creates it, labeler writes labels/, processor reads it, collection also gets it via --dataset, rename only here
 TRAINING_ID = "Yue_20261108_test_collector"    #processor writes dataset.parquet, exclusions.parquet, meta.json, an existing folder under training/ is never overwritten, to rerun processing use a new name
 
+# Training-only runs read this training set (full_v2 = the set behind ce6b1994; full_v3 = full_v2 areas + 2026-12-06 street-view areas)
+MODEL_TRAINING_ID = "full_v3"
+
 # Training: True = dry run (CPU, 96+48 cells, 2 epochs, just proves it runs); False = real training (needs GPU and T4 quota)
-# Results go to gs://<bucket>/results/<TRAINING_ID>/{dry|final}/<run_id>/
-DRY_RUN = True
+# Results go to gs://<bucket>/results/full_v2_multitask/<experiment>/{dry|final}/<run_id>/
+DRY_RUN = os.environ.get("DRY_RUN", "false").lower() != "false"
+ACCELERATOR = os.environ.get("ACCELERATOR", "t4")
 
 
 def generate_uuid(length: int = 8) -> str:
@@ -92,28 +96,32 @@ STEPS = {
     "collector": lambda: data_collector().set_display_name("Data Collector").set_cpu_limit("4").set_memory_limit("16G"),
     "labeler": lambda: data_labeler().set_display_name("Data Labeler"),
     "processor": lambda: data_processor().set_display_name("Data Processor"),
-    "training": lambda: model_training_job(
+    "training": lambda accelerator=ACCELERATOR: model_training_job(
         project=GCP_PROJECT,
         location=GCP_REGION,
         bucket_name=GCS_BUCKET_NAME,
-        training_id=TRAINING_ID,
+        training_id=MODEL_TRAINING_ID,
         dry_run=DRY_RUN,
         service_account=GCS_SERVICE_ACCOUNT,
-    ).set_display_name("Model Training"),
+        accelerator=accelerator,
+    ).set_display_name("DINOv2-S + MLP (2 unfrozen blocks)"),
 }
 
 
 # ---------- Layer 2: chain the steps from a list into a pipeline, compile, submit ----------
 
-def run(name, steps):
-    print(f"{name}: {' → '.join(steps)}")
+def run(name, steps, accelerator=ACCELERATOR):
+    if accelerator not in ("t4", "l4"):
+        raise ValueError("accelerator must be t4 or l4")
+    print(f"{name}: {' -> '.join(steps)}")
 
     # Define the pipeline: build each step in order, each step waits for the previous one to finish (.after)
     @dsl.pipeline(name=name.replace("_", "-"))
     def ml_pipeline():
         prev = None
         for step in steps:
-            task = STEPS[step]().set_env_variable("GOOGLE_CLOUD_PROJECT", GCP_PROJECT)
+            task = STEPS[step](accelerator) if step == "training" else STEPS[step]()
+            task = task.set_env_variable("GOOGLE_CLOUD_PROJECT", GCP_PROJECT)
             if prev is not None:
                 task.after(prev)
             prev = task
@@ -154,15 +162,16 @@ def main(args=None):
     # Run the list for whichever flag is on
     for name, steps in PIPELINES.items():
         if getattr(args, name):
-            run(name, steps)
+            run(name, steps, accelerator=args.accelerator)
 
 
 if __name__ == "__main__":
     # python cli.py --help shows these flags (generated from PIPELINES)
     parser = argparse.ArgumentParser(description="GreenPath Workflow CLI")
+    parser.add_argument("--accelerator", choices=("t4", "l4"), default=ACCELERATOR)
 
     for name, steps in PIPELINES.items():
-        parser.add_argument(f"--{name}", action="store_true", help=" → ".join(steps))
+        parser.add_argument(f"--{name}", action="store_true", help=" -> ".join(steps))
 
     args = parser.parse_args()
 

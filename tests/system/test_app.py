@@ -16,7 +16,7 @@ APP = os.environ.get("APP_URL", "http://localhost:3000")
 PROJECT = os.environ.get("FIREBASE_PROJECT_ID", "organic-victory-508017-v9")
 # A 1.6 km ride in the Boston test area whose cells all have precomputed scores, so no Model Service is needed
 RIDE = {"origin": {"lat": 42.3685, "lon": -71.0932}, "destination": {"lat": 42.3636, "lon": -71.1050},
-        "text": "quiet shady streets"}
+        "text": "quiet shady streets", "region_id": "city_ma_boston_big"}
 
 
 def guest_token():
@@ -66,6 +66,28 @@ def test_a_route_streams_events_then_one_result():
     assert set(routes) == {"shortest", "efficient", "balanced", "preferred"}
     assert all(len(r["geometry"]["coordinates"]) >= 2 for r in routes.values())
     assert routes["preferred"]["distance_m"] >= routes["shortest"]["distance_m"]
+
+
+def test_a_ride_through_a_stop_and_a_loop_are_planned():
+    """Stops and loops go through the frontend's proxy to the API unchanged (the plan: the shortest route, no scoring)."""
+    start, end, region = RIDE["origin"], RIDE["destination"], "city_ma_boston_big"
+    stop = {"lat": 42.3660, "lon": -71.1000}
+    status, text = call("/api/route/plan", {"origin": start, "destination": end, "via": [stop], "region_id": region})
+    assert status == 200
+    through = json.loads(text)["shortest"]
+    status, text = call("/api/route/plan", {"origin": start, "destination": end, "region_id": region})
+    assert status == 200 and through["distance_m"] > json.loads(text)["shortest"]["distance_m"]     # it goes by the stop
+    status, text = call("/api/route/plan", {"origin": start, "loop_m": 6000, "region_id": region})
+    assert status == 200
+    loop = json.loads(text)["shortest"]
+    coordinates = loop["geometry"]["coordinates"]
+    assert coordinates[0] == coordinates[-1] and 4500 <= loop["distance_m"] <= 7500       # a loop of about the length asked for
+
+
+def test_a_loop_that_cannot_be_made_says_why():
+    status, text = call("/api/route/plan", {"origin": RIDE["origin"], "loop_m": 60000, "region_id": "city_ma_boston_big"})
+    body = json.loads(text)
+    assert status == 422 and body["code"] == "no_loop" and "km" in body["detail"]
 
 
 def test_a_ride_outside_the_area_is_refused_before_streaming():

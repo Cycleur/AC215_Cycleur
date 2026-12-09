@@ -79,7 +79,7 @@ def test_deploy_settings_and_access(monkeypatch, service, new, baseline_check):
     env = {v.name: v.value for v in container.env}
     assert "GOOGLE_APPLICATION_CREDENTIALS" not in env
     if service == "model":
-        assert env == {"GREENPATH_BUCKET": cli.BUCKET, "DATASETS": "1026_Full_data", "TORCH_THREADS": "8"}
+        assert env == {"GREENPATH_BUCKET": cli.BUCKET, "DATASETS": "1026_Full_data", "IMAGE_FORMAT": "webp", "TORCH_THREADS": "8"}
     elif service == "api":
         assert env["MODEL_MAX_CONCURRENCY"] == "48" and env["MODEL_SERVICE_URL"] == "https://model.run.app"
         assert env["FIREBASE_PROJECT_ID"] == cli.GCP_PROJECT
@@ -206,3 +206,41 @@ def test_api_version_mismatch_prevents_deployment(monkeypatch):
         cli.deploy("api")
     client.update_service.assert_not_called()
     client.create_service.assert_not_called()
+
+
+def test_the_model_needs_its_yardstick_in_the_bucket(monkeypatch, capsys):
+    src = f"{cli.BUCKET}/results/set-1/final/run-1"
+    files = {f"{src}/config.json": json.dumps({"targets": ["tree_canopy", "water_access"]}).encode()}
+    fs = Mock()
+    fs.exists.side_effect = lambda path: path in files
+    fs.cat.side_effect = lambda path: files[path]
+
+    def predictions(rows, columns=("tree_canopy", "water_access")):
+        out = io.BytesIO()
+        pd.DataFrame({c: [0.5] * rows for c in columns}).to_parquet(out)
+        files[f"{src}/predictions.parquet"] = out.getvalue()
+
+    with pytest.raises(RuntimeError, match="no predictions.parquet"):
+        cli.check_yardstick("run-1", "set-1", fs)
+    predictions(1000, ["tree_canopy"])
+    with pytest.raises(RuntimeError, match="no column water_access"):
+        cli.check_yardstick("run-1", "set-1", fs)
+    predictions(cli.YARDSTICK_MIN_CELLS - 1)
+    with pytest.raises(RuntimeError, match="needs at least 500"):
+        cli.check_yardstick("run-1", "set-1", fs)
+    predictions(1000)
+    cli.check_yardstick("run-1", "set-1", fs)
+    assert "PASS: model run-1 has its yardstick (1,000 validation cells with its 2 scores)" in capsys.readouterr().out
+
+
+def test_the_yardstick_check_runs_for_cloud_deploys_only(monkeypatch, tmp_path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"model_run_id": cli.RUN_ID, "training_id": cli.TRAINING_ID}))
+    monkeypatch.setattr(cli, "BASELINE_MANIFEST", manifest)
+    check = Mock()
+    monkeypatch.setattr(cli, "check_yardstick", check)
+    health = {"run_id": cli.RUN_ID, "training_id": cli.TRAINING_ID}
+    cli.check_baseline_model(health, local=True)
+    check.assert_not_called()
+    cli.check_baseline_model(health)
+    check.assert_called_once_with(cli.RUN_ID, cli.TRAINING_ID, None)

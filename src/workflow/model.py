@@ -18,22 +18,32 @@ def model_training(
     training_id: str = "",
     dry_run: bool = True,
     service_account: str = "",
+    accelerator: str = "t4",
 ):
-    print("Model Training Job")
+    print("Model Training Job: full_v2_multitask")
 
     # A Python component function runs on its own in another container, so the libraries it uses have to be imported inside the function
     import time
     from google.cloud import aiplatform_v1 as v1
 
-    # Training machine image: the CPU dry run uses the scikit-learn image (torch gets installed at startup); real training uses the PyTorch GPU image + one T4
+    experiment = "dinov2_s-mlp-unfreeze2"
+    if accelerator not in ("t4", "l4"):
+        raise ValueError("accelerator must be t4 or l4")
+
+    # One GPU per experiment: T4 uses N1, L4 uses G2. CPU dry runs stay unchanged.
     cpu_image = "us-docker.pkg.dev/vertex-ai/training/sklearn-cpu.1-6:latest"
     gpu_image = "us-docker.pkg.dev/vertex-ai/training/pytorch-gpu.2-4.py310:latest"
     machine = v1.MachineSpec(machine_type="n1-standard-4")
     if not dry_run:
-        machine = v1.MachineSpec(machine_type="n1-standard-4", accelerator_type=v1.AcceleratorType.NVIDIA_TESLA_T4, accelerator_count=1)
+        machine = v1.MachineSpec(
+            machine_type="g2-standard-4" if accelerator == "l4" else "n1-standard-4",
+            accelerator_type=v1.AcceleratorType.NVIDIA_L4 if accelerator == "l4" else v1.AcceleratorType.NVIDIA_TESLA_T4,
+            accelerator_count=1,
+        )
 
-    # Args for trainer.task: read training/<training_id>/, write results/<training_id>/{dry|final}/
-    args = [f"--bucket={bucket_name}", f"--training-id={training_id}", "--dry-run" if dry_run else "--no-dry-run"]
+    # Keep each experiment under its own results/full_v2_multitask/ prefix.
+    args = [f"--bucket={bucket_name}", f"--training-id={training_id}", "--dry-run" if dry_run else "--no-dry-run",
+            "--backbone=dinov2_s", "--head-type=mlp", "--unfreeze-blocks=2"]
 
     # One training job = one machine + image + code package + running python -m trainer.task with the args at startup
     spec = v1.WorkerPoolSpec(
@@ -54,7 +64,7 @@ def model_training(
     client = v1.JobServiceClient(client_options={"api_endpoint": f"{location}-aiplatform.googleapis.com"})
     job = client.create_custom_job(
         parent=f"projects/{project}/locations/{location}",
-        custom_job=v1.CustomJob(display_name="greenpath-training",
+        custom_job=v1.CustomJob(display_name=f"greenpath-training-{experiment}",
                                 job_spec=v1.CustomJobSpec(worker_pool_specs=[spec], service_account=service_account)),
     )
     print("Custom job:", job.name, "args:", args, flush=True)

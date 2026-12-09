@@ -2,12 +2,18 @@
 // and zooms with the map). Drawing the cells ourselves is what lets the scan move smoothly:
 //
 //   scan    every cell that will be predicted appears as frosted glass, rippling out from the shortest route, with a band
-//           of light sweeping outward over it. A "front" travels outward from the route as predictions come back; each
-//           predicted cell it passes turns into its colour with a small springy lift, so the colour rolls out like a wave.
+//           of light sweeping outward over it. A "front" travels outward from the route as predictions come back; the
+//           predicted cells it passes turn into their colours. The colours are not poured out in one smooth wave: they
+//           come in batches, a tick at a time, patch by patch (each patch of cells, an H3 parent, is a little ahead or
+//           behind the others), so the coloured edge is ragged and grows outward the way a computation fills in, never
+//           faster than MIN_REVEAL seconds across. Each cell clicks in with a quick lift and a brief light.
+//           Live colours are measured against the cells scored so far, so a coloured cell can change: it blends into its
+//           new colour, in a wave outward from the route.
 //   settle  the routes are in: the front finishes, then the cells fade away from the outside in.
-//   shown / hidden   the heatmap toggle: cells rise in from the route outward, and fade from the outside in.
+//   shown / hidden   the heatmap toggle: cells come in batch by batch from the route outward (the same ragged order), and
+//           fade from the outside in.
 import L from 'leaflet';
-import { cellToBoundary, cellToLatLng } from 'h3-js';
+import { cellToBoundary, cellToLatLng, cellToParent, getResolution } from 'h3-js';
 import { spring, settleTime, reducedMotion } from './spring';
 import { matchColor } from './palette';
 
@@ -21,7 +27,21 @@ const SHEEN_PERIOD = 2.2;        // seconds for one band of light to cross the f
 const WAVE_SPREAD = 0.32;        // seconds between the nearest and the farthest cell when showing or hiding
 const HOLD_AFTER_SCAN = 0.7;     // seconds the finished heatmap stays before it fades
 const FADE_TIME = WAVE_SPREAD + settleTime(1, 0.45);
-const SHOW_TIME = WAVE_SPREAD + settleTime(0.62, 0.5);
+const RECOLOR_SPREAD = 0.35;     // seconds between the nearest and the farthest cell when colours change
+const RECOLOR_RESPONSE = 0.5;    // the blend from the old colour to the new one (a spring without overshoot)
+const RECOLOR_TIME = RECOLOR_SPREAD + settleTime(1, RECOLOR_RESPONSE);
+// The colours coming in: the front is let out in ticks of TICK_MIN..TICK_MAX ms, takes at least MIN_REVEAL seconds to cross
+// the field, and each cell is put PATCH_JAG (its patch) and CELL_JAG (its own) cell sizes ahead or behind, which makes the edge ragged
+const TICK_MIN = 70, TICK_MAX = 160, MIN_REVEAL = 2.6, PATCH_JAG = 3.2, CELL_JAG = 0.9;
+const SHOW_SPREAD = 0.75, SHOW_STEP = 0.09;      // the toggle: seconds from the nearest to the farthest batch, and between batches
+const SHOW_TIME = SHOW_SPREAD + settleTime(1, 0.2);
+
+// A steady number in 0..1 for an H3 index (FNV-1a), so a cell and its patch keep their place from one scan to the next
+function hash(text) {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    return (h >>> 0) / 4294967296;
+}
 
 const KY = 110540;               // metres per degree of latitude
 
@@ -42,8 +62,12 @@ export const HexField = L.Renderer.extend({
         L.Renderer.prototype.initialize.call(this, options);
         this._cells = new Map();
         this._sorted = [];
+        this._sortedJ = [];
         this._arrived = 0;
         this._maxD = 1;
+        this._maxJ = 1;
+        this._shownFront = 0;
+        this._nextTick = 0;
         this._line = null;
         this._mode = 'off';
         this._tick = this._tick.bind(this);
@@ -88,12 +112,20 @@ export const HexField = L.Renderer.extend({
         L.DomUtil.setPosition(this._container, this._bounds.min);
         if (size.x !== this._w || size.y !== this._h || dpr !== this._dpr) {
             this._w = size.x; this._h = size.y; this._dpr = dpr;
-            this._container.width = Math.round(size.x * dpr);
-            this._container.height = Math.round(size.y * dpr);
             this._container.style.width = `${size.x}px`;
             this._container.style.height = `${size.y}px`;
         }
         if (!this._raf) this._draw(performance.now());
+    },
+
+    // The canvas holds pixels only while there are cells to draw. It is larger than the window and drawn at twice its
+    // resolution, so even blank it kept tens of MB of graphics memory; with the map tiles and the panels on top, Chrome
+    // ran short while the map zoomed and drew panels blank and tiles missing. (Resizing a canvas clears it, so its size
+    // is only set when it changes.)
+    _hold(active) {
+        const c = this._container;
+        const w = active ? Math.round(this._w * this._dpr) : 0, h = active ? Math.round(this._h * this._dpr) : 0;
+        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     },
 
     // ---- data -------------------------------------------------------------------------------------------------------
@@ -102,9 +134,11 @@ export const HexField = L.Renderer.extend({
     setScan(scan) {
         this._cells.clear();
         this._sorted = [];
+        this._sortedJ = [];
         this._arrived = 0;
         this._line = null;
         this._mode = 'off';
+        this._cellM = null;
         if (scan?.route?.length) {
             this._lat0 = scan.route[0][0];
             this._kx = 111320 * Math.cos((this._lat0 * Math.PI) / 180);
@@ -116,18 +150,29 @@ export const HexField = L.Renderer.extend({
 
     _add(id, appearAt) {
         const [lat, lng] = cellToLatLng(id);
+        const ring = cellToBoundary(id);
         const d = this._line ? nearest(lng * this._kx, lat * KY, this._line) : 0;
-        const cell = { id, ring: cellToBoundary(id), center: [lat, lng], d, appearAt, arrive: null, reveal: null, value: null, color: null, proj: null, z: null };
+        if (this._cellM === null) {                    // the size of a cell (centre to corner), from the first one
+            const kx = 111320 * Math.cos((lat * Math.PI) / 180);
+            this._cellM = Math.hypot((ring[0][1] - lng) * kx, (ring[0][0] - lat) * KY) || 100;
+        }
+        const patch = cellToParent(id, Math.max(0, getResolution(id) - 2));
+        const jag = ((hash(patch) - 0.5) * PATCH_JAG + (hash(id) - 0.5) * CELL_JAG) * this._cellM;
+        const cell = { id, ring, center: [lat, lng], d, dj: Math.max(0, d + jag), appearAt, arrive: null, reveal: null, value: null, color: null,
+            from: null, recolorAt: null, proj: null, z: null };
         this._cells.set(id, cell);
         return cell;
     },
 
     _resort() {
         this._sorted = [...this._cells.values()].map(c => c.d).sort((a, b) => a - b);
+        this._sortedJ = [...this._cells.values()].map(c => c.dj).sort((a, b) => a - b);
         this._maxD = Math.max(1, this._sorted[this._sorted.length - 1] ?? 1);
+        this._maxJ = Math.max(1, this._sortedJ[this._sortedJ.length - 1] ?? 1);
     },
 
-    // values: {h3_index: match 0..1 or null}. Only grows during a scan; new cells (a wider search) are added on the fly.
+    // values: {h3_index: match 0..1 or null}. Grows during a scan; new cells (a wider search) are added on the fly. A cell
+    // whose value changes (live colours, measured against the cells scored so far) blends into its new colour.
     setValues(values) {
         const now = performance.now();
         let added = false;
@@ -139,10 +184,25 @@ export const HexField = L.Renderer.extend({
                 cell.value = value;
                 cell.color = this.options.colorFor(value);
                 this._arrived++;
+            } else if (value !== cell.value) {
+                cell.from = this._shownValue(cell, now);
+                cell.value = value;
+                cell.color = this.options.colorFor(value);
+                cell.recolorAt = now + (cell.d / this._maxD) * RECOLOR_SPREAD * 1000;
+                this._recolorUntil = now + RECOLOR_TIME * 1000;
             }
         }
         if (added) this._resort();
         this._kick();
+    },
+
+    // The value a cell shows now: on its way from the old value to the new one while its colour changes
+    _shownValue(cell, now) {
+        if (cell.recolorAt === null) return cell.value;
+        const k = spring((now - cell.recolorAt) / 1000, 1, RECOLOR_RESPONSE);
+        if (k > 0.998) { cell.recolorAt = null; return cell.value; }
+        if (cell.from === null || cell.value === null) return k < 0.5 ? cell.from : cell.value;     // no score: no blend
+        return cell.from + (cell.value - cell.from) * k;
     },
 
     // colorFor(value) -> CSS colour: a new colour scheme recolours every cell at once
@@ -161,6 +221,8 @@ export const HexField = L.Renderer.extend({
         if (mode === 'scan') {
             this._t0 = now;
             this._front = 0;
+            this._shownFront = 0;
+            this._nextTick = now;
             this._lastReveal = now;
             for (const cell of this._cells.values()) {
                 cell.appearAt = now + (cell.d / this._maxD) * GLASS_RIPPLE * 1000;
@@ -194,11 +256,18 @@ export const HexField = L.Renderer.extend({
         this._last = now;
         const mode = this._mode;
         if (mode === 'scan' || mode === 'settle') {
-            const n = this._sorted.length;
-            const target = mode === 'settle' ? this._maxD : this._arrived ? this._sorted[Math.min(this._arrived, n) - 1] : 0;
-            this._front = Math.max(this._front, this._front + (target - this._front) * (1 - Math.exp(-dt / 0.3)));
-            if (mode === 'settle' && this._front > this._maxD - 2) this._front = this._maxD;
-            if (mode === 'settle' && this._front === this._maxD && now - (this._lastReveal ?? 0) > HOLD_AFTER_SCAN * 1000) {
+            // The front (in the ragged distances) heads for the farthest cell that is back, never faster than MIN_REVEAL
+            // seconds across; what is drawn only catches up with it at each tick, so the colours come in batches
+            const n = this._sortedJ.length;
+            const target = mode === 'settle' ? this._maxJ : this._arrived ? this._sortedJ[Math.min(this._arrived, n) - 1] : 0;
+            const pace = (this._maxJ / MIN_REVEAL) * dt;
+            this._front = Math.max(this._front, Math.min(this._front + pace, this._front + (target - this._front) * (1 - Math.exp(-dt / 0.3))));
+            if (mode === 'settle' && this._front > this._maxJ - 2) this._front = this._maxJ;
+            if (now >= this._nextTick || this._front === this._maxJ) {
+                this._shownFront = this._front;
+                this._nextTick = now + TICK_MIN + Math.random() * (TICK_MAX - TICK_MIN);
+            }
+            if (mode === 'settle' && this._shownFront === this._maxJ && now - (this._lastReveal ?? 0) > HOLD_AFTER_SCAN * 1000) {
                 this._mode = 'fade';
                 this._fadeStart = now;
             }
@@ -207,17 +276,20 @@ export const HexField = L.Renderer.extend({
             this.options.onSettled?.();
         }
         const settling = this._mode === 'shown' && now - this._showStart < SHOW_TIME * 1000;
-        return this._mode === 'scan' || this._mode === 'settle' || this._mode === 'fade' || settling;
+        const recoloring = now < (this._recolorUntil ?? 0);
+        return this._mode === 'scan' || this._mode === 'settle' || this._mode === 'fade' || settling || recoloring;
     },
 
     _draw(now) {
         const ctx = this._ctx;
         if (!ctx || !this._map || !this._w) return false;
         const moving = this._advance(now);
+        const mode = this._mode;
+        const idle = mode === 'off' || mode === 'hidden' || !this._cells.size;
+        this._hold(!idle);
+        if (idle) return moving;
         ctx.setTransform(this._dpr, 0, 0, this._dpr, 0, 0);
         ctx.clearRect(0, 0, this._w, this._h);
-        const mode = this._mode;
-        if (mode === 'off' || mode === 'hidden' || !this._cells.size) return moving;
 
         const map = this._map;
         const zoom = map.getZoom();
@@ -239,29 +311,31 @@ export const HexField = L.Renderer.extend({
             if (cx < -60 || cy < -60 || cx > this._w + 60 || cy > this._h + 60) continue;
             const dn = cell.d / this._maxD;
 
-            // How visible the whole cell is (showing / hiding as a wave)
+            // How visible the whole cell is: hiding as a wave from the outside in; showing in batches, the ragged order outward
             let visible = 1, lift = 1;
             if (mode === 'fade') visible = 1 - spring(t - this._fadeStart / 1000 - (1 - dn) * WAVE_SPREAD, 1, 0.45);
             else if (mode === 'shown') {
-                const s = t - this._showStart / 1000 - dn * WAVE_SPREAD;
-                visible = spring(s, 1, 0.5);
-                lift = 0.86 + 0.14 * spring(s, 0.62, 0.5);
+                const batch = Math.ceil(((cell.dj / this._maxJ) * SHOW_SPREAD) / SHOW_STEP) * SHOW_STEP;
+                const s = t - this._showStart / 1000 - batch;
+                visible = spring(s, 1, 0.2);
+                lift = 0.78 + 0.22 * spring(s, 0.7, 0.28);
             }
             if (visible < 0.004) continue;
 
             // Colour: the front reveals a cell once its prediction is back
-            if (scanning && cell.reveal === null && cell.d <= this._front + 1 && (cell.arrive !== null || mode === 'settle')) {
+            if (scanning && cell.reveal === null && cell.dj <= this._shownFront + 1 && (cell.arrive !== null || mode === 'settle')) {
                 cell.reveal = now;
                 this._lastReveal = now;
             }
             let colour = 0, glass = 0, scale = lift;
             if (scanning || (mode === 'fade' && cell.reveal !== null) || (mode === 'fade' && cell.arrive === null)) {
                 const g = spring(t - cell.appearAt / 1000, 1, 0.55);
-                const r = cell.reveal === null ? 0 : spring(t - cell.reveal / 1000, 1, 0.55);
+                // a revealed cell clicks in: its colour in a fifth of a second, with a quick lift
+                const r = cell.reveal === null ? 0 : spring(t - cell.reveal / 1000, 1, 0.2);
                 colour = cell.color ? r : 0;
                 glass = g * (1 - r);
                 scale = cell.reveal === null ? 0.9 + 0.1 * spring(t - cell.appearAt / 1000, 0.7, 0.5)
-                    : 0.8 + 0.2 * spring(t - cell.reveal / 1000, 0.55, 0.5);
+                    : 0.74 + 0.26 * spring(t - cell.reveal / 1000, 0.7, 0.26);
             } else if (cell.color) {
                 colour = 1;
             }
@@ -281,7 +355,7 @@ export const HexField = L.Renderer.extend({
             if (colour > 0.004) {
                 this._path(ctx, cell, ox, oy, scale);
                 ctx.globalAlpha = (COLOR_ALPHA + ZOOMED_OUT_ALPHA * (1 - edge)) * colour * visible;
-                ctx.fillStyle = cell.color;
+                ctx.fillStyle = cell.recolorAt === null ? cell.color : this.options.colorFor(this._shownValue(cell, now));
                 ctx.fill();
                 if (edge > 0.02) {
                     ctx.globalAlpha = 0.5 * edge * colour * visible;

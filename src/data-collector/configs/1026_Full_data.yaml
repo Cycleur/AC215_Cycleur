@@ -44,3 +44,58 @@ areas:
   - {area_id: city_fl_gainesvillesw_mid, area_type: city,   area_subtype: small_city, bbox: [-82.389307, 29.608238, -82.355232, 29.637115]}
   - {area_id: city_fl_staugustine_mid,   area_type: city,   area_subtype: small_city, bbox: [-81.337452, 29.856127, -81.311016, 29.921019]}
   - {area_id: city_fl_keywest_mid,       area_type: city,   area_subtype: small_city, bbox: [-81.799564, 24.545016, -81.767464, 24.566176]}
+  # added 2026-12-06: more street view (picked in tools/area-explorer); suburbs need --street-view-suburbs
+  - {area_id: city_ca_sanjose_big,       area_type: city,   area_subtype: big_city,   bbox: [-121.978890, 37.315143, -121.853613, 37.355533]}
+  - {area_id: city_ca_sandiego_big,      area_type: city,   area_subtype: big_city,   bbox: [-117.164587, 32.711043, -117.107027, 32.780680]}
+  - {area_id: city_tx_houston_big,       area_type: city,   area_subtype: big_city,   bbox: [-95.411519, 29.741660, -95.350964, 29.779263]}
+  - {area_id: city_co_denver_big,        area_type: city,   area_subtype: big_city,   bbox: [-105.008591, 39.738588, -104.965414, 39.784548]}
+  - {area_id: city_ca_losangeles_big,    area_type: city,   area_subtype: big_city,   bbox: [-118.357434, 34.150244, -118.297284, 34.176706]}
+  - {area_id: city_ma_concord_mid,       area_type: city,   area_subtype: small_city, bbox: [-71.335993, 42.465821, -71.319116, 42.482534]}
+  - {area_id: city_ma_gloucester_mid,    area_type: city,   area_subtype: small_city, bbox: [-70.686653, 42.608787, -70.632137, 42.625499]}
+  - {area_id: city_tx_sanmarcos_mid,     area_type: city,   area_subtype: small_city, bbox: [-97.933600, 29.881757, -97.916049, 29.894292]}
+  - {area_id: city_ny_beacon_mid,        area_type: city,   area_subtype: small_city, bbox: [-73.999367, 41.515792, -73.964269, 41.526934]}
+  - {area_id: sub_wa_northbend_forest,   area_type: suburb, area_subtype: forest,     bbox: [-121.852613, 47.488946, -121.778916, 47.526549]}
+  - {area_id: sub_ny_newpaltz_farm,      area_type: suburb, area_subtype: farm,       bbox: [-74.075228, 41.723388, -74.049266, 41.820879]}
+  - {area_id: sub_co_salida_farm,        area_type: suburb, area_subtype: farm,       bbox: [-106.046581, 38.539346, -106.000597, 38.565808]}
+  - {area_id: sub_ca_sebastopol_farm,    area_type: suburb, area_subtype: farm,       bbox: [-122.878457, 38.388959, -122.841382, 38.432134]}
+  - {area_id: sub_tx_bastrop_forest,     area_type: suburb, area_subtype: forest,     bbox: [-97.304168, 30.099850, -97.275385, 30.122134]}
+  - {area_id: sub_fl_islamorada_water,   area_type: suburb, area_subtype: water,      bbox: [-80.619501, 24.931814, -80.605771, 24.944348]}
+  - {area_id: sub_ma_brewster_water,     area_type: suburb, area_subtype: water,      bbox: [-70.054316, 41.770421, -70.000529, 41.782956]}
+  - {area_id: sub_ma_cheshire_water,     area_type: suburb, area_subtype: water,      bbox: [-73.190286, 42.555923, -73.130175, 42.567065]}
+  # backup rural areas found 2026-12-06 (national Mapillary scan). street_cells_only: only the cells that will get street photos are kept
+  # (no aerial tiles for the rest of the box); each box is the rectangle in the scanned area with the most rural minus built-up street cells
+  - {area_id: sub_ca_madera_farm,          area_type: suburb, area_subtype: farm,     bbox: [-120.245000, 37.030000, -120.155000, 37.120000], street_cells_only: true}
+  - {area_id: sub_oh_marion_farm,          area_type: suburb, area_subtype: farm,     bbox: [-83.020000, 40.505000, -82.930000, 40.595000], street_cells_only: true}
+  - {area_id: sub_nd_cavalier_farm,        area_type: suburb, area_subtype: farm,     bbox: [-98.120000, 48.880000, -98.030000, 48.970000], street_cells_only: true}
+  - {area_id: sub_id_ada_farm,             area_type: suburb, area_subtype: farm,     bbox: [-116.495000, 43.512500, -116.432500, 43.575000], street_cells_only: true}
+  - {area_id: sub_co_pueblo_farm,          area_type: suburb, area_subtype: farm,     bbox: [-104.472500, 38.205000, -104.405000, 38.295000], street_cells_only: true}
+  - {area_id: sub_pa_berks_farm,           area_type: suburb, area_subtype: farm,     bbox: [-75.720000, 40.507500, -75.640000, 40.565000], street_cells_only: true}
+  - {area_id: sub_md_worcester_farm,       area_type: suburb, area_subtype: farm,     bbox: [-75.295000, 38.327500, -75.222500, 38.395000], street_cells_only: true}
+  - {area_id: sub_ks_wabaunsee_range,      area_type: suburb, area_subtype: range,    bbox: [-96.520000, 38.905000, -96.430000, 38.995000], street_cells_only: true}
+  - {area_id: sub_or_klamath_range,        area_type: suburb, area_subtype: range,    bbox: [-121.945000, 42.530000, -121.855000, 42.620000], street_cells_only: true}
+  - {area_id: sub_fl_manatee_range,        area_type: suburb, area_subtype: range,    bbox: [-82.170000, 27.530000, -82.080000, 27.620000], street_cells_only: true}
+  - {area_id: sub_ut_grand_range,          area_type: suburb, area_subtype: range,    bbox: [-109.645000, 38.505000, -109.567500, 38.595000], street_cells_only: true}
+  - {area_id: sub_nh_francestown_forest,   area_type: suburb, area_subtype: forest,   bbox: [-71.795000, 42.930000, -71.705000, 43.020000], street_cells_only: true}
+  - {area_id: sub_sc_greenville_forest,    area_type: suburb, area_subtype: forest,   bbox: [-82.367500, 35.032500, -82.315000, 35.090000], street_cells_only: true}
+  - {area_id: sub_ga_jones_forest,         area_type: suburb, area_subtype: forest,   bbox: [-83.620000, 32.930000, -83.537500, 32.977500], street_cells_only: true}
+  - {area_id: sub_ny_greene_forest,        area_type: suburb, area_subtype: forest,   bbox: [-74.160000, 42.130000, -74.080000, 42.192500], street_cells_only: true}
+  - {area_id: sub_wa_pierce_mountain,      area_type: suburb, area_subtype: mountain, bbox: [-121.645000, 46.855000, -121.555000, 46.945000], street_cells_only: true}
+  - {area_id: sub_mt_carbon_mountain,      area_type: suburb, area_subtype: mountain, bbox: [-109.470000, 45.005000, -109.380000, 45.095000], street_cells_only: true}
+  - {area_id: sub_mt_flathead_mountain,    area_type: suburb, area_subtype: mountain, bbox: [-113.820000, 48.680000, -113.730000, 48.770000], street_cells_only: true}
+  - {area_id: sub_nh_newlondon_water,      area_type: suburb, area_subtype: water,    bbox: [-72.070000, 43.355000, -71.980000, 43.427500], street_cells_only: true}
+  - {area_id: sub_wi_door_water,           area_type: suburb, area_subtype: water,    bbox: [-86.970000, 45.330000, -86.880000, 45.420000], street_cells_only: true}
+  - {area_id: sub_ut_davis_water,          area_type: suburb, area_subtype: water,    bbox: [-112.295000, 41.005000, -112.205000, 41.095000], street_cells_only: true}
+  # small cities found 2026-12-06 (national Mapillary scan): standalone towns with a historic or main-street downtown, in regions with no
+  # small city yet, >= 50 km from the Test areas. street_cells_only; each box sits on downtown and holds about 330 street cells (no town dominates)
+  - {area_id: city_me_portland_mid,        area_type: city,   area_subtype: small_city, bbox: [-70.330500, 43.649000, -70.258000, 43.701500], street_cells_only: true}
+  - {area_id: city_md_frederick_mid,       area_type: city,   area_subtype: small_city, bbox: [-77.447500, 39.376500, -77.412500, 39.421500], street_cells_only: true}
+  - {area_id: city_wv_huntington_mid,      area_type: city,   area_subtype: small_city, bbox: [-82.472500, 38.400000, -82.427500, 38.420000], street_cells_only: true}
+  - {area_id: city_nc_asheville_mid,       area_type: city,   area_subtype: small_city, bbox: [-82.593000, 35.575000, -82.538000, 35.600000], street_cells_only: true}
+  - {area_id: city_ga_savannah_mid,        area_type: city,   area_subtype: small_city, bbox: [-81.100500, 32.054500, -81.080500, 32.079500], street_cells_only: true}
+  - {area_id: city_ms_hattiesburg_mid,     area_type: city,   area_subtype: small_city, bbox: [-89.332500, 31.307500, -89.287500, 31.337500], street_cells_only: true}
+  - {area_id: city_il_bloomington_mid,     area_type: city,   area_subtype: small_city, bbox: [-89.002500, 40.462500, -88.970000, 40.485000], street_cells_only: true}
+  - {area_id: city_mn_duluth_mid,          area_type: city,   area_subtype: small_city, bbox: [-92.122500, 46.770000, -92.077500, 46.825000], street_cells_only: true}
+  - {area_id: city_ks_lawrence_mid,        area_type: city,   area_subtype: small_city, bbox: [-95.252500, 38.942500, -95.230000, 38.972500], street_cells_only: true}
+  - {area_id: city_co_pueblo_mid,          area_type: city,   area_subtype: small_city, bbox: [-104.649200, 38.241500, -104.579200, 38.294000], street_cells_only: true}
+  - {area_id: city_or_bend_mid,            area_type: city,   area_subtype: small_city, bbox: [-121.327500, 44.037500, -121.292500, 44.065000], street_cells_only: true}
+  - {area_id: city_ca_santabarbara_mid,    area_type: city,   area_subtype: small_city, bbox: [-119.737500, 34.415000, -119.695000, 34.435000], street_cells_only: true}

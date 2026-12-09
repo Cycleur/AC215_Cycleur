@@ -1,8 +1,12 @@
 """How scorer.py finds each cell's tile and scores it (stand-ins: conftest.py)."""
+import io
 import time
 
 import pandas as pd
 import pytest
+import torch
+from PIL import Image
+from torchvision.transforms import Compose, Normalize, Resize, ToTensor
 
 import scorer
 from conftest import Bucket, cells, png
@@ -16,6 +20,37 @@ def test_a_usable_tile_wins_when_a_cell_is_in_two_files():
     both = pd.DataFrame({"h3_index": ["x", "x"], "tile_path": [None, "t.png"], "tile_ok": [False, True],
                          "tile_reason": ["mostly_black", None]})
     assert scorer.best(both).loc["x", "tile_path"] == "t.png"
+
+
+def test_a_region_tile_wins_over_the_dataset_tile_of_the_same_cell(bucket):
+    # region r2 has cell a too, with its own (black) tile: the region's is newer and makes its precomputed scores
+    bucket.put("regions/r2/cells.parquet", cells(("a", "tiles/b.png", True, None)))
+    scorer.INDEX = scorer.load_index()
+    assert scorer.score_cells(["a"])[0]["scores"]["score_0"] == 0.0
+
+
+def webp(brightness):
+    out = io.BytesIO()
+    Image.new("RGB", (4, 4), (brightness,) * 3).save(out, "WEBP", lossless=True)
+    return out.getvalue()
+
+
+def region_with_webp(bucket):
+    """Region r3 after region-builder webp: cell f has a WebP (black, so a test can tell it from its white PNG), cell g none"""
+    out = io.BytesIO()
+    pd.DataFrame({"h3_index": ["f", "g"], "tile_path": ["tiles/a.png", "tiles/a.png"], "tile_ok": [True, True],
+                  "tile_reason": [None, None], "tile_path_webp": ["webp/f.webp", None]}).to_parquet(out)
+    bucket.put("regions/r3/cells.parquet", out.getvalue())
+    bucket.put("webp/f.webp", webp(0))
+
+
+@pytest.mark.parametrize("image_format, f_score", [("png", 1.0), ("webp", 0.0)])
+def test_with_webp_a_region_cell_is_scored_from_its_webp_and_a_cell_without_one_from_its_png(bucket, monkeypatch, image_format, f_score):
+    region_with_webp(bucket)
+    monkeypatch.setattr(scorer, "IMAGE_FORMAT", image_format)
+    scorer.INDEX = scorer.load_index()
+    f, g, a = scorer.score_cells(["f", "g", "a"])                    # a: a dataset cell, which has no WebP: always its PNG
+    assert (f["scores"]["score_0"], g["scores"]["score_0"], a["scores"]["score_0"]) == (f_score, 1.0, 1.0)
 
 
 def test_cells_come_back_in_request_order_with_the_reason_when_unscored():
@@ -37,6 +72,23 @@ def test_images_are_scored_in_batches(monkeypatch):
     rows = scorer.score_images([png(0), png(255), png(0), png(255), png(0)], timings)
     assert [row["score_0"] for row in rows] == [0.0, 1.0, 0.0, 1.0, 0.0]
     assert timings["decode"] >= 0 and timings["model"] >= 0
+
+
+def test_the_model_gets_exactly_the_input_of_the_training_preprocessing(monkeypatch):
+    # resize on the CPU, ToTensor and Normalize on the device for the whole batch: the same numbers, bit for bit
+    training = Compose([Resize(3), ToTensor(), Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])])
+    for name, value in zip(("IMAGE_STEPS", "MEAN", "STD"), scorer.split_transform(training)):
+        monkeypatch.setattr(scorer, name, value)
+    tiles = [webp(30), png(200), webp(255)]
+    decoded = torch.stack([scorer.decode(b) for b in tiles])
+    assert decoded.dtype == torch.uint8 and decoded.shape == (3, 3, 3, 3)
+    expected = torch.stack([training(Image.open(io.BytesIO(b)).convert("RGB")) for b in tiles])
+    assert torch.equal(scorer.model_input(decoded), expected)
+
+
+def test_a_preprocessing_of_another_shape_is_refused_at_startup():
+    with pytest.raises(AssertionError, match="unexpected preprocessing"):
+        scorer.split_transform(Compose([ToTensor()]))
 
 
 def test_nothing_is_downloaded_when_no_cell_is_usable(bucket, monkeypatch):

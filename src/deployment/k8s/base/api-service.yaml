@@ -1,5 +1,6 @@
 # The API: reads the ride with Gemini, plans the routes, and sends the cells to model-service in batches.
-# Nothing is kept between requests, so either copy can answer any request.
+# Any copy can answer any request. Each copy keeps the tiles it has read and the ride it has just prepared, so the
+# Gateway sends a rider's route requests to the same copy (k8s/gke/gateway.yaml).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -11,7 +12,7 @@ metadata:
   name: api-config
 data:
   MODEL_SERVICE_URL: http://model-service:8080 # plain http inside the cluster: no Cloud Run ID token needed
-  MODEL_MAX_CONCURRENCY: "4" # batches sent at once by each copy: one per model pod
+  MODEL_MAX_CONCURRENCY: "1" # batches sent at once by each copy: there is one model pod (live scores are off here)
   RAG_SERVICE_URL: http://rag-service:8001
   LLM_PROVIDER: gemini
   GEMINI_MODEL: gemini-3.1-flash-lite
@@ -28,18 +29,31 @@ metadata:
   name: api-service
   labels: { app: api-service }
 spec:
-  # Fixed: the model pods, not the API, set the speed. Two copies, so one crash is never an outage.
-  replicas: 2
+  # Fixed (no HPA, so no cold copy appears in the middle of a demo). A route search keeps one CPU busy for seconds and
+  # a copy plans one route at a time, so 56 copies (7 on each of the 8 api nodes) plan 56 routes at once, for an event
+  # of a hundred people or more. The Gateway spreads riders by cookie, not by load, so two can still share a copy.
+  # Warm every copy before the event: scripts/warm-api.sh.
+  replicas: 56
   selector:
     matchLabels: { app: api-service } # the glue: the Service uses the same label
   strategy:
     type: RollingUpdate
-    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } # a new pod is ready before an old one leaves
+    # New pods are ready before old ones leave; each api node has room for one pod more than its 7 (900m CPU each),
+    # so 8 new pods at a time, one per node
+    rollingUpdate: { maxSurge: 8, maxUnavailable: 0 }
   template:
     metadata:
       labels: { app: api-service }
     spec:
       serviceAccountName: api-service
+      nodeSelector: { pool: api } # the api node pool (deploy_k8s/create_cluster.py)
+      tolerations: # which is tainted, so only these pods run there
+        - { key: pool, operator: Equal, value: api, effect: NoSchedule }
+      topologySpreadConstraints: # the same number on each api node
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchLabels: { app: api-service } }
       containers:
         - name: api-service
           image: greenpath-api-service # pinned to the pushed image by deploy-k8s.sh
@@ -51,14 +65,26 @@ spec:
               valueFrom: { secretKeyRef: { name: sunsethue, key: api-key, optional: true } }
             - name: TOMTOM_API_KEY # deploy-k8s.sh makes the Secret from .env; without it there is no live traffic
               valueFrom: { secretKeyRef: { name: tomtom, key: api-key, optional: true } }
+            # The state network's tiles (about 4.5 MB each in memory) and joined graphs (about 650 bytes a node) kept in
+            # memory, smaller than on Cloud Run (400 tiles, 3 million nodes) to fit the 4 GiB limit below
+            - { name: NETWORK_MAX_TILES, value: "150" }
+            - { name: NETWORK_MAX_NODES, value: "1500000" }
           resources:
-            requests: { cpu: 500m, memory: 1Gi } # about what it uses with one region loaded (Cloud Run p99 ~1 GiB)
-            # Each region it serves stays in memory (road graph, scores), so switching areas adds up. Cloud Run gives it
-            # 8 GiB; a web node (e2-standard-2) has only about 6 GiB for all its pods, so 4 GiB here.
+            # 900m: 7 copies per n2-standard-8 with room left for GKE's own pods and a rolling update. No CPU limit,
+            # so a copy may use a CPU its neighbours leave idle.
+            # Memory: on Cloud Run (400 tiles, 3 million nodes) it reaches about 4 GiB (p99, December 2026); with the
+            # smaller caches above, about 2-3 GiB. 7 x 3 GiB fits the node's ~28 GiB.
+            requests: { cpu: 900m, memory: 3Gi }
             limits: { memory: 4Gi }
           readinessProbe:
             httpGet: { path: /, port: http }
             periodSeconds: 5
+          lifecycle:
+            # The Gateway sends route requests straight to these pods: keep serving while Google's load balancer
+            # detaches the pod, which can take well over 15 s. Without this, a rolling update drops requests.
+            preStop:
+              sleep: { seconds: 30 }
+      terminationGracePeriodSeconds: 120 # then up to 90 s more to finish the routes being planned
 ---
 apiVersion: v1
 kind: Service

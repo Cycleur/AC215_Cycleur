@@ -21,7 +21,7 @@ import pandas as pd
 import pytest
 import torch
 from PIL import Image
-from torchvision.transforms import ToTensor
+from torchvision.transforms import Compose, Normalize, ToTensor
 
 TARGETS = [f"score_{i}" for i in range(15)]
 BUCKET = "test-bucket"
@@ -80,7 +80,8 @@ for name, brightness in (("a", 255), ("b", 0), ("d", 255)):
     BUCKET_FILES.put(f"tiles/{name}.png", png(brightness))
 
 network = types.ModuleType("artifacts.network")
-network.build_model, network.eval_transform = Brightness, ToTensor
+network.build_model = Brightness
+network.eval_transform = lambda: Compose([ToTensor(), Normalize([0.0] * 3, [1.0] * 3)])   # the shape of the real one (it also resizes)
 network.load_weights = lambda model, path: None
 sys.modules["artifacts"] = types.SimpleNamespace(network=network)
 sys.modules["artifacts.network"] = network

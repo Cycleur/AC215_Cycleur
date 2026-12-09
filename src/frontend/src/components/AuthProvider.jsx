@@ -118,18 +118,19 @@ export default function AuthProvider({ children }) {
     }
     // Only authenticated application state mounts; the public hero needs no API requests.
     return <AuthContext.Provider value={{ user, ready, busy, error, entry: entry || (visitorText ? { view: 'home', text: visitorText } : null), deleting, removeAccount, registerHistoryFlush, consumeEntry: () => { setEntry(null); setVisitorText(''); },
-        openAccount: () => setModal(true),
+        // openAccount(): sign in (or the account); 'manage': the account's details; 'switch': sign in to another account
+        openAccount: mode => setModal(typeof mode === 'string' ? mode : true),
         refreshUser: async () => {
             const current = firebaseAuth().currentUser;
             if (current) await current.getIdToken(true); // Linking must refresh the provider/verification claims.
             if (firebaseAuth().currentUser?.uid === current?.uid) { setUser(current); setRevision(r => r + 1); }
         },
         logout: () => signOut(firebaseAuth()), revision }}>
-        {user && !deleting ? <AccountScope key={`account:${user.uid}:${session}`} blocked={modal}>{children}</AccountScope>
+        {user && !deleting ? <AccountScope key={`account:${user.uid}:${session}`} blocked={!!modal}>{children}</AccountScope>
             : <main key={`visitor:${session}`} className="app" data-view="home" inert={modal || undefined}>
                 <HomeScreen open value={visitorText} onChange={setVisitorText} onStart={enterGuest} onExplore={() => enterGuest(visitorText.trim())} />
             </main>}
-        {modal && <AuthModal key={`modal:${user?.uid || 'signed-out'}:${session}`} onClose={() => setModal(false)} />}
+        {modal && <AuthModal key={`modal:${user?.uid || 'signed-out'}:${session}`} start={typeof modal === 'string' ? modal : undefined} onClose={() => setModal(false)} />}
     </AuthContext.Provider>;
 }
 function AccountScope({ children, blocked }) { return <div inert={blocked || undefined}>{children}</div>; }

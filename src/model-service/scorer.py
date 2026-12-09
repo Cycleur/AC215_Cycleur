@@ -3,16 +3,20 @@ The Model Service's "kitchen": at startup it gets the model and the cell index r
 At startup (on import, once, about 10-20 s): read artifacts/config.json (run_id, names and order of the 15 scores), build the model and load the trained weights
 with the training network.py, then build the cell index (which aerial tile in the bucket belongs to each H3 cell) from cells/*.parquet
 of each dataset in DATASETS and from regions/*/cells.parquet (region-builder); regions added later are read when first asked for.
+With IMAGE_FORMAT=webp a region's cells are scored from the WebP copies of their tiles (region-builder webp), a quarter of the bytes to download.
 The 3 files in artifacts/ (best_model.pt, config.json, network.py) are prepared by `python cli.py --prepare` in src/deployment and baked into the image at build time.
 """
 import io
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 import gcsfs
+import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 import torch
 from PIL import Image
 
@@ -22,6 +26,10 @@ BUCKET = os.environ["GREENPATH_BUCKET"]
 DATASETS = os.environ["DATASETS"].split(",")      # areas that can be scored = cells in these datasets with downloaded aerial tiles, e.g. 1026_Full_data
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"   # the L4 GPU on Cloud Run; the CPU on a laptop or in tests
 BATCH_SIZE = 256 if DEVICE == "cuda" else 64      # how many images the model computes at once
+# Which copy of a region's tiles to download: png, or webp (region-builder's WebP 95 copy, tile_path_webp in cells.parquet;
+# a cell without one keeps its PNG). Dataset cells are always PNG. Scores move about 0.005 on average (0-1) with webp
+IMAGE_FORMAT = os.environ.get("IMAGE_FORMAT", "png")
+assert IMAGE_FORMAT in ("png", "webp"), f"IMAGE_FORMAT is png or webp, not {IMAGE_FORMAT}"
 
 # How many CPU threads to use: on Cloud Run --deploy sets it to the number of CPUs this instance gets; not set locally, so torch's default
 if os.environ.get("TORCH_THREADS"):
@@ -39,20 +47,49 @@ N.load_weights(MODEL, "artifacts/best_model.pt")
 MODEL.to(DEVICE).eval()
 TRANSFORM = N.eval_transform()                    # preprocessing: resize to 224x224, normalize
 
+
+def split_transform(transform):
+    # The training preprocessing is: steps on the image (resize to 224), then ToTensor (0-255 -> 0-1) and Normalize. The
+    # image steps run on the CPU, one image at a time; ToTensor and Normalize run on the device, on a whole batch at once,
+    # with the same arithmetic as torchvision's (to float32, / 255, - mean, / std), so the scores do not change
+    steps = list(getattr(transform, "transforms", [transform]))
+    last = [type(step).__name__ for step in steps[-2:]]
+    assert last[:1] in (["ToTensor"], ["MaybeToTensor"]) and last[1:] == ["Normalize"], f"unexpected preprocessing: {transform}"
+    *image_steps, _, normalize = steps
+    as_tensor = lambda v: torch.as_tensor(v, dtype=torch.float32, device=DEVICE).view(1, -1, 1, 1)
+    return image_steps, as_tensor(normalize.mean), as_tensor(normalize.std)
+
+
+IMAGE_STEPS, MEAN, STD = split_transform(TRANSFORM)
+# One pool for every request, a thread per CPU: decoding and resizing (Pillow lets go of the GIL) use all CPUs, and
+# concurrent requests take turns instead of each starting its own threads
+DECODE_POOL = ThreadPoolExecutor(int(os.environ.get("TORCH_THREADS") or os.cpu_count()), thread_name_prefix="decode")
+
 # Tool to read/write the bucket. Identity: locally = the mounted gcloud login; Cloud Run = the service account attached to the service
 FS = gcsfs.GCSFileSystem(token="google_default")
 
 
 # Step 3: cell index. Outputs one table: rows = H3 cells, columns = tile_path (path of the aerial tile in the bucket), tile_ok (can the image be used), tile_reason (why it can't)
-# It comes from the training datasets in DATASETS and from the regions made by region-builder, which can be added while
+# It comes from the regions made by region-builder and from the training datasets in DATASETS. Regions can be added while
 # the service runs: a request with cells the index does not know makes it look for new regions (at most once a minute).
+# A cell in both keeps the region's tile: the newest NAIP, the one the region's precomputed scores are made from.
 REGION_CELLS = f"{BUCKET}/regions/*/cells.parquet"
 SEEN = {}                                                         # region cells file -> when it was last written
 
 
 def read_cells(files):
     data = FS.cat(files)                                          # download these small files in parallel: {path: file bytes}
-    return pd.concat(pd.read_parquet(io.BytesIO(b), columns=["h3_index", "tile_path", "tile_ok", "tile_reason"]) for b in data.values())
+    return pd.concat(cells_of(data[f]) for f in files)           # in the order given
+
+
+def cells_of(data):
+    # h3_index, tile_path, tile_ok, tile_reason; with IMAGE_FORMAT=webp, tile_path is the WebP where the file lists one
+    columns = ["h3_index", "tile_path", "tile_ok", "tile_reason"]
+    webp = IMAGE_FORMAT == "webp" and "tile_path_webp" in pq.read_schema(io.BytesIO(data)).names
+    cells = pd.read_parquet(io.BytesIO(data), columns=columns + ["tile_path_webp"] * webp)
+    if webp:
+        cells["tile_path"] = cells.pop("tile_path_webp").fillna(cells.tile_path)
+    return cells
 
 
 def best(cells):
@@ -69,7 +106,7 @@ def load_index():
     files = [f for d in DATASETS for f in FS.glob(f"{BUCKET}/datasets/{d}/cells/*.parquet")]   # one file per area
     assert files, f"no cells found in gs://{BUCKET}/datasets/{{{','.join(DATASETS)}}}/cells/"
     SEEN.update(region_files())
-    return best(read_cells(files + list(SEEN)))
+    return best(read_cells(list(SEEN) + files))                  # regions first: they win when a cell is in both
 
 
 INDEX = load_index()
@@ -90,21 +127,39 @@ def add_new_regions():
             SEEN.update(files)
 print(json.dumps({"severity": "INFO", "message": "Model ready", "service": "model-service", "event": "model_ready",
                   "request_id": None, "trace_id": None, "model_run_id": RUN_ID, "training_id": TRAINING_ID,
-                  "target_count": len(TARGETS), "cell_count": len(INDEX), "device": DEVICE}), flush=True)
+                  "target_count": len(TARGETS), "cell_count": len(INDEX), "image_format": IMAGE_FORMAT,
+                  "webp_cell_count": int(INDEX.tile_path.str.endswith(".webp").sum()), "device": DEVICE}), flush=True)
 
 
-# A batch of images (raw bytes of PNG files), one set of scores per image {score name: 0-1}
-# Same as in training: open image, convert to RGB, preprocess (on the CPU), model (on the GPU if there is one); BATCH_SIZE images at a time
-# timings: when given, the seconds spent decoding images (CPU) and running the model (GPU) are added to it, for the log line in main.py
+def decode(data):
+    # image bytes -> 3 x 224 x 224, 0-255 (uint8): open, convert to RGB and resize as in training, on the CPU
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    for step in IMAGE_STEPS:
+        img = step(img)
+    return torch.from_numpy(np.array(img, dtype=np.uint8)).permute(2, 0, 1)
+
+
+def model_input(batch):
+    # decoded images (N x 3 x 224 x 224, uint8) -> the model's input on the device: ToTensor and Normalize of the whole batch
+    return batch.to(DEVICE).float().div_(255).sub_(MEAN).div_(STD)  # 4 times fewer bytes to the GPU than float32
+
+
+# A batch of images (raw bytes of PNG or WebP files), one set of scores per image {score name: 0-1}
+# BATCH_SIZE images at a time: the decode pool decodes them, then the device turns them into the model's input (ToTensor,
+# Normalize) and runs the model; while it does, the pool already decodes the next BATCH_SIZE
+# timings: when given, the seconds spent waiting for decoded images (CPU) and running the model (GPU) are added to it, for the log line in main.py
 @torch.inference_mode()                           # scoring only: no gradients, faster and less memory
 def score_images(images, timings=None):
     timings = {} if timings is None else timings
-    rows = []
-    for i in range(0, len(images), BATCH_SIZE):
+    parts = [images[i:i + BATCH_SIZE] for i in range(0, len(images), BATCH_SIZE)]
+    start = lambda k: [DECODE_POOL.submit(decode, b) for b in parts[k]] if k < len(parts) else []
+    rows, pending = [], start(0)
+    for k in range(len(parts)):
         t0 = time.perf_counter()
-        x = torch.stack([TRANSFORM(Image.open(io.BytesIO(b)).convert("RGB")) for b in images[i:i + BATCH_SIZE]])
+        x = torch.stack([f.result() for f in pending])
+        pending = start(k + 1)
         t1 = time.perf_counter()
-        rows += MODEL(x.to(DEVICE)).cpu().tolist()    # .cpu() waits for the GPU to finish, so the timing is right
+        rows += MODEL(model_input(x)).cpu().tolist()  # .cpu() waits for the GPU to finish, so the timing is right
         timings["decode"] = timings.get("decode", 0) + t1 - t0
         timings["model"] = timings.get("model", 0) + time.perf_counter() - t1
     return [dict(zip(TARGETS, (round(v, 4) for v in row))) for row in rows]
@@ -125,6 +180,7 @@ def score_cells(h3_indices, timings=None):
     t0 = time.perf_counter()
     images = FS.cat(paths) if paths else {}                       # download these images from the bucket in parallel: {path: image bytes}; nothing to download when no cell is usable
     timings["download"] = time.perf_counter() - t0
+    timings["download_bytes"] = sum(len(b) for b in images.values())
     scores = iter(score_images([images[p] for p in paths], timings))
     return [{"h3_index": h, "status": s, "scores": next(scores) if u else None}
             for h, s, u in zip(h3_indices, status, usable)]

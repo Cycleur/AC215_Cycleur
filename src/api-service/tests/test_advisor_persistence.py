@@ -37,6 +37,21 @@ def seed(version="version-1", base=0, selected="preferred", chosen="preferred", 
     return store.save_ride(uid, "ride-1", write)
 
 
+def test_a_loop_has_no_destination_and_ends_where_it_started(database):
+    """A loop ride is saved with only an origin (and its length); the advisor is told it ends at the origin."""
+    original = EXAMPLE["route"]
+    result = {"region_id": original["region_id"], "recommended": original["recommended"], **original["wish"],
+              "routes": [{**r, "geometry": {"coordinates": original["selected_geometry"]}} for r in original["routes"]]}
+    write = RideWrite.model_validate({"base_revision": 0, "mutation_id": "seed-loop",
+        "metadata": {"text": "Ride", "at": 1, "current_version_id": "version-1", "selected": "preferred", "chosen": "preferred", "locked": False},
+        "version": {"id": "version-1", "data": {"result": result, "asked": original["wish"]["text"],
+            "points": {"origin": {"lat": original["origin"]["lat"], "lng": original["origin"]["lon"]}, "via": [], "loop": {"km": 15}}}}})
+    store.save_ride(UID, "ride-1", write)
+    route = persistence.begin(UID, request())["request"].route
+    assert route.origin == route.destination
+    assert route.origin.lon == original["origin"]["lon"]
+
+
 def done(turn, text="Advice."):
     return persistence.complete(turn, {"text": text, "sources": [{"chunk_id": "library"}],
         "recommendations": [{"topic": "weather", "text": "Bring a layer."}]},
@@ -172,10 +187,16 @@ def test_storage_failure_never_emits_success(database, monkeypatch):
 
 def test_rag_fallback_is_saved_with_same_turn_contract(database, monkeypatch):
     seed(chosen=None)
-    monkeypatch.setattr(advisor, "forward", lambda path, body: {"answer": "Knowledge answer.", "sources": [{"chunk_id": "rag"}]})
+    sent = []
+    def forward(path, body):
+        sent.append((path, body))
+        return {"answer": "Knowledge answer.", "sources": [{"chunk_id": "rag"}]}
+    monkeypatch.setattr(advisor, "forward", forward)
     response = TestClient(app).post("/advisor/chat", json=request().model_dump(mode="json"))
     answer = json.loads(response.text.splitlines()[-1])
     assert answer["text"] == "Knowledge answer." and answer["steps"] == []
+    # no route is ticked, so route questions are sent back to the map
+    assert sent == [("/chat", {"question": request().message, "n_results": 5, "no_route": True})]
     assert store.get_ride(UID, "ride-1")["messages"][-1]["sources"] == [{"chunk_id": "rag"}]
 
 
