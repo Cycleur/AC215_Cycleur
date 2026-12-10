@@ -7,6 +7,7 @@ Three entry points share one implementation:
 """
 import dataclasses
 import json
+import math
 import queue
 import threading
 import time
@@ -30,10 +31,14 @@ class Coordinate(BaseModel):
     lon: float = Field(ge=-180, le=180)
 
 
+SAME_PLACE_M = 50.0       # a destination this close to the origin is the origin: the ride comes back
+
+
 class RoutePlanRequest(BaseModel):
     """A ride from origin to destination, optionally through up to loops.MAX_VIA points in between (via). Without a destination
     the ride goes through the via points and back to the origin: a loop. With loop_m instead of both, a loop of about that length
-    (metres) from the origin, in the directions that fit best (loops.py)."""
+    (metres) from the origin, in the directions that fit best (loops.py). A destination at the origin (SAME_PLACE_M) is the
+    same as none when there are via points or loop_m."""
     origin: Coordinate
     destination: Coordinate | None = None
     via: list[Coordinate] = Field(default_factory=list, max_length=loops.MAX_VIA)
@@ -57,6 +62,12 @@ class RoutePlanRequest(BaseModel):
 
     @model_validator(mode="after")
     def _a_ride(self):
+        # A destination where the origin is means "back to where I started": with a length or stops that is a loop. Without
+        # either, the destination stays and prepare answers need_loop_length.
+        if self.destination is not None and (self.loop_m is not None or self.via):
+            kx, ky = road_graph.metres_per_degree(self.origin.lat)
+            if math.hypot((self.destination.lon - self.origin.lon) * kx, (self.destination.lat - self.origin.lat) * ky) <= SAME_PLACE_M:
+                self.destination = None
         if self.loop_m is not None:
             if self.destination is not None or self.via:
                 raise ValueError("loop_m is a loop from the origin alone: leave out destination and via")

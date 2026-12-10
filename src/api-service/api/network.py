@@ -273,7 +273,7 @@ class Network:
         xs = np.arange(-half_major, half_major + SAMPLE_M, SAMPLE_M).clip(-half_major, half_major)
         ys = np.arange(-half_minor, half_minor + SAMPLE_M, SAMPLE_M).clip(-half_minor, half_minor)
         gx, gy = np.meshgrid(xs, ys)
-        inside = (gx / half_major) ** 2 + (gy / max(half_minor, 1e-9)) ** 2 <= 1 + 1e-9
+        inside = (gx / max(half_major, 1e-9)) ** 2 + (gy / max(half_minor, 1e-9)) ** 2 <= 1 + 1e-9      # both 0: a ride that goes nowhere
         t = np.linspace(0, 2 * math.pi, max(16, int(2 * math.pi * half_major // SAMPLE_M) + 1), endpoint=False)
         px = np.r_[gx[inside], half_major * np.cos(t)]
         py = np.r_[gy[inside], half_minor * np.sin(t)]

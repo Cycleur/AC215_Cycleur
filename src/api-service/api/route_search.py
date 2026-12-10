@@ -114,6 +114,8 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
             max_extra_m: float | None = None) -> Prepared:
     """start, end: (lon, lat). max_detour, max_extra_m: the two caps of detour_limit (the smaller one wins)."""
     s, s_m, t, t_m = road_graph.snap_points(graph, start, end)          # too_far_from_road beyond MAX_SNAP_M
+    if s == t:
+        raise _need_loop_length()
     shared = graph
     graph = ride = road_graph.walking(graph, s, t)                       # a few metres against a one-way street at either end
     base, dist_s = road_graph.shortest_tree(graph, s, t)                 # the route and the distances from s: one Dijkstra
@@ -129,6 +131,11 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
     if ride is not shared:
         road_graph.release(ride)                                         # the matrices are only needed up to here
     return Prepared(s, t, (s_m, t_m), base[0], base[1], base_length, allowed, cells, max_detour, graph=graph)
+
+
+def _need_loop_length() -> NoRouteError:
+    return NoRouteError("The start and the end are the same place. Say how far you want to ride, or add a stop, to get a loop.",
+                        "need_loop_length")
 
 
 class _Plain:
@@ -173,6 +180,8 @@ def prepare_through(graph: Graph, points, max_detour: float | None = None, max_e
     else:
         raise NoRouteError("No road connects these points.", "not_connected")
     total = sum(plain)
+    if not total:                                                # every point snaps to the same node
+        raise _need_loop_length()
 
     def region(reach_of) -> np.ndarray:
         mask = np.zeros(graph.m, bool)

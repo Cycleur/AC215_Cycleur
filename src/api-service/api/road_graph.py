@@ -40,6 +40,7 @@ class NoRouteError(ValueError):
                          of the nearest road node, to offer as the point instead)
       outside_coverage   a point is outside the area the road graph covers; info: which
       not_connected      no road joins the two points
+      need_loop_length   the ride starts and ends at one place: it needs a length (loop_m) or a stop to be a loop
     The message is a sentence the app can show as it is."""
 
     def __init__(self, message: str, code: str = "not_connected", **info):
