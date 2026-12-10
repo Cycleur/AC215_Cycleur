@@ -95,11 +95,13 @@ def test_no_route_is_longer_than_the_limit(setup):
     assert attractors.routes(g, prep.s, prep.t, prep.allowed, em, 1500.0) == []
 
 
-def test_the_scenic_search_offers_the_ride_the_sweep_cannot_find(setup):
+def test_the_search_offers_the_ride_the_sweep_cannot_find(setup, monkeypatch):
     g, prep, X = setup
-    without = route_search.search(g, prep, X, wants_canopy(), reference=None)        # standard, the default
+    monkeypatch.setattr(route_search, "USE_ATTRACTORS", False)
+    without = route_search.search(g, prep, X, wants_canopy(), reference=None)
     assert without.options == {}                       # the ride through the canopy has more plain road than the direct one
-    result = route_search.search(g, prep, X, wants_canopy(), reference=None, scenic=True)
+    monkeypatch.setattr(route_search, "USE_ATTRACTORS", True)
+    result = route_search.search(g, prep, X, wants_canopy(), reference=None)
     (best,) = result.options.values()                  # the one ride that fits better than the direct road
     assert best.edges == [1, 2, 3]
     assert best.match > result.shortest.match + 0.1
@@ -111,7 +113,7 @@ def test_a_preference_nothing_fits_changes_nothing(setup):
     g, prep, _ = setup
     X = np.full((len(prep.cells), len(DIMENSION_NAMES)), 0.5)
     X[:, CANOPY] = 0.0
-    result = route_search.search(g, prep, X, wants_canopy(), reference=None, scenic=True)
+    result = route_search.search(g, prep, X, wants_canopy(), reference=None)
     assert result.options == {} and not result.improved
 
 

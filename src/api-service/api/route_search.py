@@ -45,6 +45,7 @@ PENALTIES = (1.1, 1.2, 1.35, 1.5, 2.0, 3.0, 5.0, 10.0)   # cost factor per route
 MISSING_MISMATCH = 0.5      # cells without a prediction count as neither good nor bad
 RIDE_SENSITIVITIES = SENSITIVITIES[::2]        # a ride through points tries every other s (the sweep's bisection needs one s -> t route)
 LOOP_SENSITIVITIES = (1.0, 8.0, 64.0)          # a loop from a length: per heading, besides s = 0
+USE_ATTRACTORS = True       # also offer routes through the stretches of road that fit the preference (api/attractors.py); False: the sweep alone
 PLACE_LOOPS = True          # a loop from a length also goes through the places that fit, tails cut (api/place_loops.py); False: polygons alone
 MAX_SNAP_M = road_graph.COVERAGE_MARGIN_M   # a point farther than this from every road gets no route (too_far_from_road)
 
@@ -595,15 +596,13 @@ def shortest_only(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarr
 
 
 def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, must_have: list[int] = (),
-           reference: np.ndarray | None = None, add_alternatives: bool = False, scenic: bool = False) -> SearchResult:
+           reference: np.ndarray | None = None, add_alternatives: bool = False) -> SearchResult:
     """X: raw predicted scores for prep.cells (NaN rows = no prediction); weights: one per dimension, in -1..1.
 
     reference: raw scores that cells are measured against (the app: the model's yardstick; default: the scored cells of X).
     add_alternatives: when fewer than WANTED_OPTIONS different routes fit the preference, add routes that merely differ
-    (see _alternatives).
-    scenic: a ride from one point to another also gets routes through the stretches of road that fit best (attractors.py),
-    which the sweep never takes when reaching them costs more plain road than they save. Several times slower, and the
-    best option is often much longer (route_mode "scenic" in the request)."""
+    (see _alternatives). A ride from one point to another also gets routes through the stretches of road that fit best
+    (attractors.py, USE_ATTRACTORS), which the sweep never takes when reaching them costs more plain road than they save."""
     intensity, mismatch, edge_mis, shortest = _measure(graph, prep, X, weights, must_have, reference)
     if prep.rides:
         return _search_loops(graph, prep, edge_mis, shortest, mismatch, intensity)
@@ -645,7 +644,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
         for s, path in zip(SENSITIVITIES, _sweep(graph, network, prep, edge_mis, [shortest.edges])):
             if path is not None and tuple(path[1]) not in found:
                 found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
-        if scenic:
+        if USE_ATTRACTORS:
             # The sweep minimises the metres that do not fit, so it never goes out of its way to a few roads that do: routes
             # through those roads are made apart (see attractors.py)
             for nodes, edges, s in attractors.routes(graph, prep.s, prep.t, prep.allowed, edge_mis, limit):

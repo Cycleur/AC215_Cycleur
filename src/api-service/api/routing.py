@@ -54,11 +54,6 @@ class RoutePlanRequest(BaseModel):
     # blocks the routes cross, and estimate the rest from their neighbours (sampling.py). "fast" scores about 28 % of the cells
     # and gives routes a little worse, "careful" about 64 % and gives routes as good as with every cell scored.
     sampling: Literal["off", "fast", "careful"] = "off"
-    # How hard the search looks for roads that fit, for a ride from one point to another (rides through points and loops
-    # are the same either way). standard: the cheapest route at each sensitivity (fast). scenic: also routes that go out of
-    # their way to the stretches of road that fit best (api/attractors.py), so the best option is often much longer, and
-    # the search takes several times as long.
-    route_mode: Literal["standard", "scenic"] = "standard"
 
     @model_validator(mode="after")
     def _a_ride(self):
@@ -486,8 +481,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
     if too_few_scores:          # nothing to tell routes apart: the shortest route, measured, and no search
         result = route_search.shortest_only(graph, prep, X, weights, must_have, reference)
     else:
-        result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True,
-                                     scenic=request.route_mode == "scenic")
+        result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True)
     if scored and not streamed and result.intensity > 0:
         # Colours that were not sent while scoring (a client that does not report batches): every cell at once
         emit({"type": "cells", "values": colours([graph.cell_list[i] for i in prep.cells], result.mismatch), "done": len(scores)})
