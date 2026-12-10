@@ -40,6 +40,13 @@ const BASEMAPS = {
     plain: { base: `${ESRI}/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`, native: 16, tone: 'light',
         labels: `${ESRI}/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, labelsNative: 16 },
 };
+// The raster maps' place names are pictures of text, and transparent: a tile of another zoom level kept while the new ones
+// load shows through them. Leaflet keeps tiles up to five levels away for that; for the names only the next level up or
+// down stands in (as for a one-step zoom), since from further away the text would be drawn 4 to 32 times too big or small.
+const NamesLayer = L.TileLayer.extend({
+    _retainParent(x, y, z, minZoom) { return L.TileLayer.prototype._retainParent.call(this, x, y, z, Math.max(minZoom, z - 1)); },
+    _retainChildren(x, y, z, maxZoom) { L.TileLayer.prototype._retainChildren.call(this, x, y, z, Math.min(maxZoom, z + 1)); },
+});
 
 const routeKey = r => `${r.kind}:${r.distance_m}:${r.geometry.coordinates.length}`;
 
@@ -239,6 +246,12 @@ export default function HexMap({
         // Panes keep the order labels < cells < routes < markers however late each layer is added
         m.createPane('labels').style.zIndex = 300;
         m.getPane('labels').style.pointerEvents = 'none';
+        // A zoom of more than one level at once (a ride opened nearby, a flight to another place) would blow the names up
+        // with the map as it moves: they are put away until it stops, and the new level's names fade in as they load
+        const names = m.getPane('labels');
+        m.on('zoomanim', e => { if (Math.abs(e.zoom - m.getZoom()) > 1) names.classList.add('names-away'); });
+        m.on('zoom', e => { if (e.flyTo) names.classList.add('names-away'); });
+        m.on('moveend', () => names.classList.remove('names-away'));
         m.createPane('hexes').style.zIndex = 410;
         m.createPane('routes').style.zIndex = 420;
         m.createPane('markers').style.zIndex = 430;
@@ -322,7 +335,7 @@ export default function HexMap({
         const base = layers.current.base;
         if (base?.vector) paintMap(base.getMaplibreMap(), mapColours || DEFAULT_MAP_COLOURS, !!labels);
         if (!labels || !style.labels) return;
-        layers.current.labels = L.tileLayer(style.labels, { pane: 'labels', subdomains: ESRI_HOSTS, maxNativeZoom: style.labelsNative, maxZoom: 19 }).addTo(m);
+        layers.current.labels = new NamesLayer(style.labels, { pane: 'labels', subdomains: ESRI_HOSTS, maxNativeZoom: style.labelsNative, maxZoom: 19 }).addTo(m);
     }, [basemap, labels, mapColours]);
 
     // The cells: a new scan replaces them; predictions colour them; the heat mode drives the animation

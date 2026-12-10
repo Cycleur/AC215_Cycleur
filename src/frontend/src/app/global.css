@@ -122,6 +122,9 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .map-overlay.zooming { opacity: 0; }
 .hex-field { pointer-events: none; }
 .leaflet-container { font-family: inherit; }        /* Leaflet's own stylesheet would set Helvetica on things in the map */
+/* Place names put away at once while the map zooms several levels (HexMap), and brought back softly when it stops */
+.leaflet-labels-pane { transition: opacity 180ms ease; }
+.leaflet-labels-pane.names-away { opacity: 0; transition: none; }
 /* The map's credits (HexMap): shown for a few seconds when the map opens or changes style, then folded into a small "i" */
 .map-credits {
     position: absolute; right: 4px; bottom: calc(env(safe-area-inset-bottom, 0px) + 4px); z-index: 3;
