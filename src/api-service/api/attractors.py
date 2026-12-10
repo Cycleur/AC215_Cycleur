@@ -21,7 +21,7 @@ MIN_STRETCH_M = 250.0    # a stretch of good road shorter than this is not worth
 VIA_PER_STRETCH = 4      # via points tried on one stretch: the one with the least detour, then others
 SPREAD_M = 500.0         # two via points of one stretch are at least this far apart
 MAX_VIA = 24             # via points tried in all, the stretches with the most good road first
-LEG_SENSITIVITIES = (0.0, 16.0)   # each leg is the shortest, or the cheapest at this s (it rides good roads where that is cheap)
+LEG_SENSITIVITIES = (0.0, 16.0)   # a leg is the shortest, or the cheapest at s = 16 (good roads where cheap); 0.0 must be one
 
 
 def good_edges(edge_mis: np.ndarray, allowed: np.ndarray) -> np.ndarray:
@@ -82,11 +82,16 @@ def _simple(nodes: list[int], edges: list[int]) -> tuple[list[int], list[int]]:
 def routes(graph: road_graph.Graph, s: int, t: int, allowed: np.ndarray, edge_mis: np.ndarray, limit_m: float):
     """Routes from node s to node t through a stretch of good road, over the allowed edges and at most limit_m long:
     [(nodes, edges, sensitivity of the legs)]. Several may be the same route; the caller keeps each once."""
-    ahead = road_graph.distances(graph, s)
-    behind = road_graph.distances(graph, t, reverse=True)
-    detour = ahead + behind                            # the shortest ride through each node
+    good = stretches(graph, good_edges(edge_mis, allowed))
+    if not good:
+        return []
+    # One pair of searches per sensitivity gives the ride through every via node (road_graph.Through)
+    rides = {sensitivity: road_graph.Through(graph, graph.length * (1 + sensitivity * edge_mis), s, t, allowed)
+             for sensitivity in LEG_SENSITIVITIES}
+    shortest = rides[0.0]
+    detour = shortest.from_s + shortest.to_t           # the shortest ride through each node
     vias: list[int] = []
-    for _, nodes in stretches(graph, good_edges(edge_mis, allowed)):
+    for _, nodes in good:
         nodes = nodes[detour[nodes] <= limit_m]
         if len(nodes):
             vias += _via_nodes(graph, nodes, detour)
@@ -96,13 +101,11 @@ def routes(graph: road_graph.Graph, s: int, t: int, allowed: np.ndarray, edge_mi
     for via in vias[:MAX_VIA]:
         if via in (s, t):
             continue
-        for sensitivity in LEG_SENSITIVITIES:
-            cost = graph.length * (1 + sensitivity * edge_mis) if sensitivity else graph.length
-            first = road_graph.shortest_path(graph, cost, s, via, allowed)
-            second = road_graph.shortest_path(graph, cost, via, t, allowed)
-            if first is None or second is None:
+        for sensitivity, ride in rides.items():
+            path = ride.path(via)
+            if path is None:
                 continue
-            nodes, edges = _simple([*first[0], *second[0][1:]], [*first[1], *second[1]])
+            nodes, edges = _simple(*path)
             if len(edges) and graph.length[edges].sum() <= limit_m:
                 found.append((nodes, edges, sensitivity))
     return found

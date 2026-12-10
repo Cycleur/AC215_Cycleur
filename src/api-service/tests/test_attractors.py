@@ -6,6 +6,7 @@ import pytest
 from api import attractors, road_graph, route_search
 from api.road_graph import Graph
 from api.schemas import DIMENSION_NAMES
+from tests.test_route_search import _random_graph
 
 CANOPY = DIMENSION_NAMES.index("tree_canopy")
 
@@ -112,3 +113,55 @@ def test_a_preference_nothing_fits_changes_nothing(setup):
     X[:, CANOPY] = 0.0
     result = route_search.search(g, prep, X, wants_canopy(), reference=None, scenic=True)
     assert result.options == {} and not result.improved
+
+
+# ---------- road_graph.Through: the rides through every node from two searches ----------
+
+def _check_ride(g, edges, allowed, nodes):
+    """The edges join the nodes one after the other, are allowed, and none is ridden against a one-way street."""
+    direction = road_graph.one_way(g)
+    assert len(edges) == len(nodes) - 1 and set(edges) <= set(allowed.tolist())
+    for e, p, q in zip(edges, nodes[:-1], nodes[1:]):
+        assert {int(g.u[e]), int(g.v[e])} == {p, q}
+        if direction is not None and direction[e]:
+            assert (int(g.u[e]), int(g.v[e])) == ((p, q) if direction[e] == 1 else (q, p))
+
+
+@pytest.mark.parametrize("one_way", [0.0, 0.3])
+def test_a_ride_through_a_node_is_the_two_cheapest_legs(one_way):
+    rng = np.random.default_rng(3)
+    for _ in range(15):
+        g = _random_graph(rng, one_way=one_way)
+        allowed = np.flatnonzero(rng.random(g.m) < 0.9)
+        s, t = (int(x) for x in rng.integers(g.n, size=2))
+        cost = g.length * rng.uniform(1, 5, g.m)
+        through = road_graph.Through(g, cost, s, t, allowed)
+        for via in (s, t, *(int(x) for x in rng.integers(g.n, size=8))):
+            first = road_graph.shortest_path(g, cost, s, via, allowed)
+            second = road_graph.shortest_path(g, cost, via, t, allowed)
+            if first is None or second is None:
+                assert through.path(via) is None
+                continue
+            nodes, edges = through.path(via)
+            assert (nodes, edges) == ([*first[0], *second[0][1:]], [*first[1], *second[1]])
+            _check_ride(g, edges, allowed, nodes)
+
+
+def test_a_ride_through_a_node_may_walk_the_bike_near_the_ends():
+    """On a walking() graph the one-way streets near the start and the end go both ways."""
+    rng = np.random.default_rng(4)
+    for _ in range(15):
+        g = _random_graph(rng, one_way=0.6)
+        s, t = (int(x) for x in rng.integers(g.n, size=2))
+        ride = road_graph.walking(g, s, t, radius=250.0)
+        allowed = np.arange(g.m)
+        cost = g.length * rng.uniform(1, 5, g.m)
+        through = road_graph.Through(ride, cost, s, t, allowed)
+        for via in (int(x) for x in rng.integers(g.n, size=8)):
+            legs = [road_graph.shortest_path(ride, cost, s, via, allowed), road_graph.shortest_path(ride, cost, via, t, allowed)]
+            if None in legs:
+                assert through.path(via) is None
+                continue
+            nodes, edges = through.path(via)
+            assert nodes == [*legs[0][0], *legs[1][0][1:]]
+            _check_ride(ride, edges, allowed, nodes)

@@ -491,6 +491,41 @@ def shortest_path(graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids=None)
     return _trace(graph, matrix, dist, pred, keys, kept, s, t)
 
 
+class Through:
+    """The cheapest rides s -> via -> t over edge_ids under one cost, for any node via: one search from s and one back from
+    t, however many via nodes are asked about. Each of the two legs is the route shortest_path gives for it (where two
+    routes cost the same, either may come out)."""
+
+    def __init__(self, graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids):
+        ids = np.asarray(edge_ids)
+        direction = one_way(graph)
+        matrix, keys, kept = _matrix(graph.n, graph.u[ids], graph.v[ids], cost[ids], ids,
+                                     None if direction is None else direction[ids])
+        directed = keys is None
+        turned = matrix
+        if directed:                # one key per arc, ascending as the matrix is laid out; the way to t is searched backwards
+            keys = np.repeat(np.arange(graph.n, dtype=np.int64), np.diff(matrix.indptr)) * graph.n + matrix.indices
+            turned = matrix.T.tocsr()
+        self.from_s, self._before = dijkstra(matrix, directed=directed, indices=s, return_predecessors=True)
+        self.to_t, self._after = dijkstra(turned, directed=directed, indices=t, return_predecessors=True)
+        self._n, self._s, self._t, self._directed, self._keys, self._kept = graph.n, s, t, directed, keys, kept
+
+    def path(self, via: int):
+        """(nodes, edge numbers) of the ride through via, or None when s cannot reach it or it cannot reach t."""
+        if not (np.isfinite(self.from_s[via]) and np.isfinite(self.to_t[via])):
+            return None
+        nodes = [via]
+        while nodes[-1] != self._s:
+            nodes.append(int(self._before[nodes[-1]]))
+        nodes.reverse()
+        while nodes[-1] != self._t:
+            nodes.append(int(self._after[nodes[-1]]))
+        p, q = np.array(nodes[:-1], dtype=np.int64), np.array(nodes[1:], dtype=np.int64)
+        if not self._directed:
+            p, q = np.minimum(p, q), np.maximum(p, q)
+        return nodes, self._kept[np.searchsorted(self._keys, p * self._n + q)].tolist()
+
+
 class Network:
     """A fixed set of edges as a graph that is built once and re-weighted for every cost vector. A search runs
     about 30 shortest paths over the same edges (the ellipse) with different costs; rebuilding the matrix each time took
