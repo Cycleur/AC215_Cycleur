@@ -157,7 +157,7 @@ test('a new ride asks for a place to pass first; left empty it is not part of th
 test('back to the start has no length until one is chosen', () => {
     const p = backToStart({ ...NEW_RIDE_POINTS, origin: A, destination: B });
     assert.equal(p.destination, null);
-    assert.equal(isComplete(p), true);                   // Confirm can be pressed: it asks for the length first
+    assert.equal(isComplete(p), true);                   // every point is set: the conversation asks how to ride the loop first
     assert.equal(needsLength(p), true);
     assert.equal(reachOf(p), null);                      // no circle on the map yet
     const chosen = backToStart(p, 20);

@@ -12,6 +12,7 @@ export default function useRideHistory(uid) {
     const { registerHistoryFlush } = useAuth();
     const [rides, setRides] = useState([]);
     const [error, setError] = useState('');
+    const [loaded, setLoaded] = useState(false);              // the list has been read once (an empty list is really empty)
     const scope = useMemo(() => new AbortController(), [uid]);
     // Rides already read in this tab (lib/ride-cache.mjs): opening one again does not wait for the API
     const cache = useMemo(() => createRideCache((id, signal) => DataService.GetRide(id, signal, uid)), [uid]);
@@ -31,6 +32,7 @@ export default function useRideHistory(uid) {
                 const result = await DataService.Rides(scope.signal, uid);
                 if (!scope.signal.aborted) setRides(list => writer.hasPending()
                     ? recent([...list, ...result.rides.filter(r => !list.some(local => local.id === r.id))]) : result.rides);
+                if (!scope.signal.aborted) setLoaded(true);
             } catch (failure) { if (!scope.signal.aborted) setError(failure.message); }
         }
         load();
@@ -95,5 +97,5 @@ export default function useRideHistory(uid) {
             if (!scope.signal.aborted) setError(failure.message);
         }
     }, [writer, scope, uid, cache]);
-    return { rides, saveRide, persistRide, getRide, cachedRide, prefetchRide, holdRide, releaseRide, adoptRide, deleteRide, clearRides, error };
+    return { rides, loaded, saveRide, persistRide, getRide, cachedRide, prefetchRide, holdRide, releaseRide, adoptRide, deleteRide, clearRides, error };
 }

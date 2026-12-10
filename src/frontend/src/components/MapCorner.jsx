@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 import { MAP_COLOURS } from './mapStyle';
-import { NO_SCORE, ROUTE_KINDS, ROUTE_LABELS, ROUTE_LINES } from './palette';
+import { NO_SCORE, PIN_PATH, ROUTE_KINDS, ROUTE_LABELS, ROUTE_LINES } from './palette';
 import { TRAFFIC_COLORS, TRAFFIC_LABELS } from '@/lib/traffic.mjs';
 
 const MAP_NAMES = { satellite: 'Satellite map', street: 'Street map', plain: 'Plain map' };   // the Satellite, Map and Plain styles
@@ -34,6 +34,14 @@ export function Swatch({ kind, color, edge, dashed, width = 40 }) {
     if (kind === 'area') return <i className="lg-area" style={{ background: color }} />;
     if (kind === 'text') return <i className="lg-text" style={{ color }}>Aa</i>;
     if (kind === 'dot') return <i className="lg-dot" style={{ background: color }} />;
+    if (kind === 'pin') {
+        return (
+            <svg className="lg-pin" width="12" height="17" viewBox="0 0 28 40" aria-hidden="true">
+                <path d={PIN_PATH} fill={color} stroke="rgba(0,0,0,0.25)" strokeWidth="1.2" /><circle cx="14" cy="14" r="8.25" fill="#fff" />
+                <circle cx="14" cy="14" r="3.75" fill={color} />
+            </svg>
+        );
+    }
     if (kind === 'outline') return <i className="lg-outline" />;
     return (
         <svg className="lg-line" width={width} height="14" viewBox={`0 0 ${width} 14`} aria-hidden="true">
@@ -100,7 +108,7 @@ function Legend({ basemap, labels, mapColours, routeColours, gradient, onClose }
             </header>
             <div className="lg-scroll">
                 <h3>Routes</h3>
-                <Rows rows={[...routes, ['dot', 'Start', ROUTE_LINES.light.shortest], ['dot', 'Destination', ROUTE_LINES.light.preferred]]} />
+                <Rows rows={[...routes, ['pin', 'Start', ROUTE_LINES.light.shortest], ['pin', 'Destination', ROUTE_LINES.light.preferred]]} />
                 <h3>Places along the ride</h3>
                 <div className="lg-scale"><i style={{ background: gradient }} /><span>Poor match</span><span>Good match</span></div>
                 <Rows rows={[['area', 'No score yet', NO_SCORE], ['outline', 'Area we cover']]} />
@@ -125,7 +133,7 @@ export const HELP_LINKS = [
     { label: 'Contact Support', href: '' },
 ];
 
-function HelpMenu({ onClose }) {
+function HelpMenu({ onClose, onTour }) {
     const box = useRef(null);
     useEffect(() => { box.current?.querySelector('a, button')?.focus({ preventScroll: true }); }, []);
     return (
@@ -133,6 +141,8 @@ function HelpMenu({ onClose }) {
             {/* one clip for the dark header and the white below it, so no white shows round the header's corners */}
             <div className="help-card">
                 <div className="help-head">Cycleur Help</div>
+                {onTour && <button type="button" role="menuitem" onClick={() => { onClose(); onTour(); }}>Take the tour</button>}
+                {onTour && <hr />}
                 {HELP_LINKS.map((item, i) => {
                     if (!item) return <hr key={`line-${i}`} />;
                     return item.href
@@ -146,8 +156,9 @@ function HelpMenu({ onClose }) {
 
 // locate: {status, onPress} for My location (status from hooks/useLocation.js: 'on' shows the rider, 'asking' waits for the
 // browser); without it the button is left out. photos: {on, onToggle} while a route has street photos: a quick switch for
-// them (the same as the Street photos layer), so they can be put away when they cover the route; null hides it.
-export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate, photos }) {
+// them (the same as the Street photos layer), so they can be put away when they cover the route; null hides it. onTour: Help ›
+// Take the tour (components/Tutorial.jsx).
+export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate, photos, onTour }) {
     const [open, setOpen] = useState(null);         // null | 'legend' | 'help'
     const corner = useRef(null);
     const toggle = which => setOpen(current => (current === which ? null : which));
@@ -168,10 +179,14 @@ export default function MapCorner({ basemap, labels, mapColours, routeColours, g
                 <Icon name="legend" size={18} />
             </button>
             {photos && (
-                <button type="button" className={photos.on ? 'ctl-button ctl-square pop on' : 'ctl-button ctl-square pop'} aria-pressed={photos.on}
-                    onClick={photos.onToggle} aria-label={photos.on ? 'Hide street photos' : 'Show street photos'}
-                    title={photos.on ? 'Hide street photos' : 'Show street photos'}>
+                <button type="button" className={photos.on ? 'ctl-button ctl-square pop photo-switch on' : 'ctl-button ctl-square pop photo-switch'}
+                    aria-pressed={photos.on} onClick={photos.onToggle} aria-label="Street photos"
+                    title={photos.on ? 'Street photos are on: press to hide them' : 'Street photos are off: press to show them'}>
                     <Icon name="camera" size={18} />
+                    {/* off: a slash is drawn across the camera (in a gap of the button's colour); on: it is wiped away */}
+                    <svg className="photo-slash" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                        <path className="gap" d="M3.25 3.25 16.75 16.75" /><path d="M3.25 3.25 16.75 16.75" />
+                    </svg>
                 </button>
             )}
             {locate && (
@@ -186,7 +201,7 @@ export default function MapCorner({ basemap, labels, mapColours, routeColours, g
                 <button type="button" onClick={onZoomOut} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={18} /></button>
             </div>
             <div className="help-wrap">
-                {open === 'help' && <HelpMenu onClose={() => setOpen(null)} />}
+                {open === 'help' && <HelpMenu onClose={() => setOpen(null)} onTour={onTour} />}
                 <button type="button" className={open === 'help' ? 'ctl-button ctl-square help-button on' : 'ctl-button ctl-square help-button'}
                     aria-haspopup="menu" aria-expanded={open === 'help'} onClick={() => toggle('help')} aria-label="Help" title="Help">
                     <Icon name="help" size={19} />

@@ -77,3 +77,30 @@ export function heatStretches(coords, values, { steps = 14, smoothM = 70, relati
     }
     return stretches;
 }
+
+// How long a path ([[lat, lng], ...]) is, in metres
+export function pathLength(path) {
+    let metres = 0;
+    for (let i = 1; i < path.length; i++) {
+        const [lat1, lng1] = path[i - 1], [lat2, lng2] = path[i];
+        metres += Math.hypot((lng2 - lng1) * 111320 * Math.cos((lat1 * Math.PI) / 180), (lat2 - lat1) * KY);
+    }
+    return metres;
+}
+
+/** The length-weighted mean score of the cells under some paths ([[lat, lng], ...] each), 0..1; null where none is scored.
+ *  values: {h3_index: match 0..1 or null}, as for heatStretches. */
+export function meanAlong(paths, values) {
+    const key = Object.keys(values || {}).find(id => isValidCell(id));
+    if (!key) return null;
+    const res = getResolution(key);
+    let sum = 0, weight = 0;
+    for (const path of paths || []) {
+        for (let i = 1; i < path.length; i++) {
+            const length = pathLength([path[i - 1], path[i]]);
+            const v = values[latLngToCell((path[i - 1][0] + path[i][0]) / 2, (path[i - 1][1] + path[i][1]) / 2, res)];
+            if (typeof v === 'number') { sum += v * length; weight += length; }
+        }
+    }
+    return weight > 0 ? sum / weight : null;
+}

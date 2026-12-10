@@ -19,6 +19,9 @@ export const ROUTE_LABELS = { shortest: 'Shortest', efficient: 'Efficient', bala
 // so it reads as between the two, not as a green of its own.
 export const STOP_COLOURS = ['#f5a524', '#14ad9c', '#3f74ff'];
 export const stopColour = i => STOP_COLOURS[Math.max(0, Math.min(i, STOP_COLOURS.length - 1))];
+// The pin every point on the map stands on (start, stops, destination), in a 28 x 40 box with its tip at (14, 38) and the
+// middle of its head at (14, 14); the legend draws it small
+export const PIN_PATH = 'M14 38C10.5 32.5 2 24 2 14a12 12 0 0 1 24 0c0 10-8.5 18.5-12 24Z';
 
 // ---- Cell colours (poor match -> good match) -------------------------------------------------------------------
 // Two built-in schemes and a custom one:

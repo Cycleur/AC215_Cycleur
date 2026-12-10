@@ -5,7 +5,7 @@
 // match best); click a route to pin its card, and from the pinned card choose it (the others fade).
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { flushSync, preconnect } from 'react-dom';
 import { useAuth } from '@/components/AuthProvider';
 import DataService from '@/services/DataService';
 import useRideHistory from '@/hooks/useRideHistory';
@@ -15,7 +15,6 @@ import useLocation from '@/hooks/useLocation';
 import TrafficLegend from '@/components/TrafficLegend';
 import Composer from '@/components/Composer';
 import ConversationPanel, { resultSummary } from '@/components/ConversationPanel';
-import PointMenu from '@/components/PointMenu';
 import RouteInfo from '@/components/RouteInfo';
 import HomeScreen from '@/components/Home';
 import RoutePicker from '@/components/RoutePicker';
@@ -23,11 +22,12 @@ import Sidebar from '@/components/Sidebar';
 import MapCorner from '@/components/MapCorner';
 import MapBar from '@/components/MapBar';
 import StreetViewer from '@/components/StreetViewer';
+import Tutorial, { TourRing, TourTrace } from '@/components/Tutorial';
 import { loadCustomAvatar } from '@/components/Avatar';
 import { RouteColours } from '@/components/routeColours';
 import SearchMenu, { DEFAULT_LIMITS, tierOf } from '@/components/SearchMenu';
 import { Icon, Spinner } from '@/components/icons';
-import { DEFAULT_CUSTOM, ROUTE_LABELS, isRouteColours, makeScale, routePalette } from '@/components/palette';
+import { DEFAULT_CUSTOM, ROUTE_LABELS, ROUTE_LINES, isRouteColours, makeScale, routePalette, stopColour } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
 import { readPhoto } from '@/lib/photo.mjs';
@@ -36,22 +36,32 @@ import { CITY_BOX_M, FAILURE_TEXT, boxAround } from '@/lib/location.mjs';
 import { askPlacesOf, pickShots, routeId } from '@/lib/street-photos.mjs';
 import { changedStretches, labelsFor, refineNote, restoreNote, versionList, wishChain } from '@/lib/versions.mjs';
 import { NEW_RIDE_POINTS, NO_POINTS, addStop, backToStart, effective, getPoint, hasLength, isComplete, kindOf, movePoint, needsLength, placesOf,
-    reachOf, removeStop, rideFields, sameRide, setLoop, setPoint, viaId, withDefaults } from '@/lib/ride-points.mjs';
-import { CHOICE_TEXT, LOOP_PICKS, earlierOf, keptReply, lengthIn, lengthReply, loopAfter, LOOP_STOP_REPLY, nextStep, setupReply, shortestGuide,
-    wishOf, withLimits } from '@/lib/conversation.mjs';
+    reachOf, removeStop, rideFields, sameRide, setLoop, setPoint, viaId, viaIndex, withDefaults } from '@/lib/ride-points.mjs';
+import { DEMO, TOUR, TOUR_KEY, advance, near, sameWords, settle, shouldOffer, stepAt } from '@/lib/tutorial.mjs';
+import { meanAlong, pathLength } from '@/lib/route-heat.mjs';
+import { whyRoute } from '@/lib/route-words.mjs';
+import { CHOICE_TEXT, LOOP_PICKS, earlierOf, holdsWish, keptReply, lengthIn, lengthReply, loopAfter, LOOP_STOP_REPLY, nextStep, quoteWish, setupReply,
+    shortestGuide, wishOf, withLimits } from '@/lib/conversation.mjs';
 
 // Leaflet needs the browser's window, so the map is only rendered in the browser
-const HexMap = dynamic(() => import('@/components/HexMap'), { ssr: false });
+const loadMap = () => import('@/components/HexMap');
+const HexMap = dynamic(loadMap, { ssr: false });
 
 const THEME_KEY = 'cycleur-theme';                       // read before the first paint by app/layout.jsx
 const ADVISOR_HOLD_MS = 2 * 60 * 1000;   // longer than an advisor turn may run (ADVISOR_BUDGET_S, 60 s)
 const toLatLng = routes => routes.flatMap(r => r.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
+// The corners of the box round some points ([[lat, lng], ...]), and the same box made bigger by a share of its size each way
+const boundsOf = pts => [[Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1]))], [Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))]];
+const grow = ([[s, w], [n, e]], k) => [[s - (n - s) * k, w - (e - w) * k], [n + (n - s) * k, e + (e - w) * k]];
+const TWEAK_MIN_M = 300;      // a fine-tune's stretch shorter than this is a kink, not a change worth showing
 
 const SIDE_DEFAULT = 272, SIDE_MIN = 220, SIDE_MAX = 420, SIDE_RAIL = 60, SIDE_COLLAPSE = 150;   // dragged narrower than SIDE_COLLAPSE: rail
 // What the Layers menu can hide (place names and traffic have their own settings)
 const DEFAULT_LAYERS = { routes: true, points: true, areas: true, photos: true };
 // A destination this close to the start (metres) means "back to the start": a round trip
 const SAME_PLACE_M = 30;
+// There is no Confirm: the shortest route is planned this long after the last change to a ride whose points are all set
+const AUTO_PLAN_MS = 400;
 const metresApart = (a, b) => Math.hypot((a.lat - b.lat) * 111320, (a.lng - b.lng) * 111320 * Math.cos((a.lat * Math.PI) / 180));
 const newId = () => `ride-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 const uid = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : newId());
@@ -90,6 +100,16 @@ function middleOf(route) {
 export default function Home() {
     const { user, entry, consumeEntry } = useAuth();
     useEffect(() => { consumeEntry(); }, []);
+    // The map opens quicker: the connections to the imagery hosts (HexMap.jsx) are opened at once, and the map's code is
+    // fetched while the page is idle (on the home screen it is not shown yet)
+    preconnect('https://server.arcgisonline.com');
+    preconnect('https://services.arcgisonline.com');
+    useEffect(() => {
+        const fetchMap = () => { loadMap().catch(() => {}); };
+        if (!window.requestIdleCallback) { const timer = setTimeout(fetchMap, 1500); return () => clearTimeout(timer); }
+        const idle = window.requestIdleCallback(fetchMap, { timeout: 4000 });
+        return () => window.cancelIdleCallback(idle);
+    }, []);
     const WIDTH_KEY = 'cycleur-sidebar-width' + ':' + user.uid;
     const SCHEME_KEY = 'cycleur-cell-colours' + ':' + user.uid;
     const MAP_COLOURS_KEY = 'cycleur-map-colours' + ':' + user.uid;
@@ -99,15 +119,15 @@ export default function Home() {
     const TRAFFIC_KEY = 'cycleur-traffic-colours' + ':' + user.uid;
     const ROUTE_COLOURS_KEY = 'cycleur-route-colours' + ':' + user.uid;
     const LAYERS_KEY = 'cycleur-layers' + ':' + user.uid;
-    const { rides, saveRide, persistRide, getRide, cachedRide, prefetchRide, holdRide, releaseRide, adoptRide, deleteRide,
+    const { rides, loaded: ridesLoaded, saveRide, persistRide, getRide, cachedRide, prefetchRide, holdRide, releaseRide, adoptRide, deleteRide,
         clearRides: clearSavedRides, error: persistenceError } = useRideHistory(user.uid);
     const { memories, error: memoryError, remember, forget, forgetAll } = useMemories(user.uid);
     // The ride on screen. A ride starts with two taps on the map and a description; later messages are questions.
     const [rideId, setRideId] = useState(null);
     const rideRef = useRef(null);
     rideRef.current = rideId;
-    const [points, setPoints] = useState(NO_POINTS);       // the confirmed ride: start, stops, destination, or a start and a loop length
-    const [draft, setDraft] = useState(NEW_RIDE_POINTS);     // what the fields show; becomes `points` on Confirm
+    const [points, setPoints] = useState(NO_POINTS);       // the planned ride: start, stops, destination, or a start and a loop length
+    const [draft, setDraft] = useState(NEW_RIDE_POINTS);     // what the fields show; becomes `points` once planned (by itself)
     const [phase, setPhase] = useState('idle');              // idle (picking points) | planning | ready | running | done
     const [versionId, setVersionId] = useState(null);
     const restored = useRef(null);
@@ -157,8 +177,6 @@ export default function Home() {
     // Moving a point: the field being filled ('origin', 'destination', 'via0', ...), and the point under the
     // pointer whose "Adjust" button is showing
     const [adjusting, setAdjusting] = useState(null);
-    const [pointHover, setPointHover] = useState(null);
-    const pointTimer = useRef(0);
     // Bumps when a route is chosen: the message box ripples once, and from then on messages are questions
     const [pulse, setPulse] = useState(0);
     const [pending, setPending] = useState(false);
@@ -171,10 +189,17 @@ export default function Home() {
     const [homeText, setHomeText] = useState(entry?.view === 'home' ? entry.text : '');
     const [pendingAsk, setPendingAsk] = useState(entry?.view === 'map' ? entry.text : '');
     const [pendingPhoto, setPendingPhoto] = useState(null);  // a photo sent with it, waiting the same way
-    // A ride back to the start with no place to pass: its round of questions on Confirm (lib/conversation.mjs). null before
-    // Confirm, 'asked' while the card waits, then what was picked: 'loop' (a length: its card holds the slider) or 'stop'
+    // The description the routes on screen were planned for, kept when the points move after them: {text, photo, wish}. With
+    // the new shortest route in, "Plan my ride" plans it again for the new points (the wish as understood, not read again).
+    const [reuse, setReuse] = useState(null);
+    const goAfterPlan = useRef(false);                       // a waiting description goes on once the shortest route is in ("Find my loop")
+    const planFrom = useRef(null);                           // {before, had}: what the shortest route being found was planned from
+    const inFlight = useRef(null);                           // {job, text, photo, wish, mine, started}: a description being read or planned
+    // A ride back to the start with no place to pass: its round of questions, asked as soon as it is set (lib/conversation.mjs).
+    // null before, 'asked' while the card waits, then what was picked: 'loop' (a length: its card holds the slider) or 'stop'
     // (a place to pass). And a length typed before (the length card starts at it).
     const [loopRound, setLoopRound] = useState(null);
+    const planTried = useRef(null);                          // the draft planned last: one that failed is not tried again as it is
     const [typedKm, setTypedKm] = useState(null);
     // A question that needs a route (the weather, the sunset, ...) asked while none is ticked: {text, topic}, asked once a
     // route is ticked
@@ -221,11 +246,13 @@ export default function Home() {
     };
     useEffect(() => {
         if (!location.me) return;
+        if (hereFor) { placeHere(hereFor, location.me); setHereFor(null); }
         if (startToMe.current) { startToMe.current = false; startHere(location.me, true); }
         if (flyToMe.current) { flyToMe.current = false; setFocus({ key: `me-${Date.now()}`, points: boxAround(location.me) }); }
     }, [!!location.me]);  // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => {
         if (!FAILURE_TEXT[location.status]) return;
+        setHereFor(null);
         flyToMe.current = false;
         startToMe.current = false;
         if (!quietAsk.current) setMessage(FAILURE_TEXT[location.status]);
@@ -281,6 +308,10 @@ export default function Home() {
     const sideOpen = sidebarOpen ?? !narrow;
 
     const [settingsLoaded, setSettingsLoaded] = useState(false);
+    // The tour (lib/tutorial.mjs, components/Tutorial.jsx): {i} the step shown, or null. The rider's own search settings while
+    // the tour plans with its own.
+    const [tour, setTour] = useState(null);
+    const tourKept = useRef(null);
 
     // Light around the message box while the app works: 'on' springs in and turns, 'settle' swells once and fades
     const busy = phase === 'running' || pending;
@@ -341,11 +372,12 @@ export default function Home() {
     useKept(WIDTH_KEY, String(sideWidth), settingsLoaded);
     useKept(SCHEME_KEY, JSON.stringify(scheme), settingsLoaded);
     useKept(MAP_COLOURS_KEY, JSON.stringify(mapColours), settingsLoaded);
-    useKept(SOURCE_KEY, scoreSource, settingsLoaded);
-    useKept(ROUTE_MODE_KEY, routeMode, settingsLoaded);
+    // (while the tour runs it plans with its own settings: the rider's are put back after it, and never overwritten meanwhile)
+    useKept(SOURCE_KEY, scoreSource, settingsLoaded && !tour);
+    useKept(ROUTE_MODE_KEY, routeMode, settingsLoaded && !tour);
     useKept(ROUTE_COLOURS_KEY, routeColours ? JSON.stringify(routeColours) : null, settingsLoaded);
     useKept(LAYERS_KEY, JSON.stringify({ ...layers, labels }), settingsLoaded);
-    useKept(LIMITS_KEY, JSON.stringify(limits), settingsLoaded);
+    useKept(LIMITS_KEY, JSON.stringify(limits), settingsLoaded && !tour);
     useKept(TRAFFIC_KEY, trafficColours ? 'on' : 'off', settingsLoaded);
 
     // The picture the rider chose in the app (Settings, or the account card), for every Avatar
@@ -460,13 +492,15 @@ export default function Home() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [rideId, versionId, plan, asked, askedPhoto, result, messages, history, selected, chosen, phase, pending]);
 
-    // Choosing a route turns the message box from "describe a ride" into "ask about this route" (or change it): ripple once
+    // Choosing a route turns the message box from "describe a ride" into "ask about this route" (or change it): ripple once,
+    // when the rider ticks it (not when a ride opens with a route ticked already)
     const talking = !!chosen;
-    const wasTalking = useRef(false);
+    const wasTalking = useRef({ talking: false, rideId: null });
     useEffect(() => {
-        if (talking && !wasTalking.current) { setPulse(n => n + 1); detachPhoto(); }
-        wasTalking.current = talking;
-    }, [talking]);
+        const was = wasTalking.current;
+        if (talking && !was.talking && was.rideId === rideId) { setPulse(n => n + 1); detachPhoto(); }
+        wasTalking.current = { talking, rideId };
+    }, [talking, rideId]);  // eslint-disable-line react-hooks/exhaustive-deps
 
     // Esc gives up point changes that were not confirmed
     useEffect(() => {
@@ -502,7 +536,7 @@ export default function Home() {
         setThinking(null); setFailure(''); setMessage(''); setSelected(null); setPin(null);
         setChosen(null); setMessages([]); setPending(false); setHeat('off'); setScanKey(null);
         setTraffic(null);
-        setConvoHidden(false); setPendingAsk(''); setPendingPhoto(null); setHistory([]); setAdjusting(null); setPointHover(null);
+        setConvoHidden(false); setPendingAsk(''); setPendingPhoto(null); setReuse(null); setHistory([]); setAdjusting(null);
         setLoopRound(null); setTypedKm(null); setKept(null); setTicking(null); choicePhotos.current = new Map();
         viewJob.current?.abort();
         setOrigin(null); setViewing(null);
@@ -510,7 +544,9 @@ export default function Home() {
     }
 
     // Move the current turn (description and result, and any questions) into the history, before a new one starts
-    function archiveTurn() {
+    // drop: a description that was being read or planned when the points moved ({mine, started}): it is not put away, as it is
+    // planned again for the new points
+    function archiveTurn(drop = null) {
         stopAdvisor();
         setViewing(null);
         if (result && versionId) versionCache.current.set(versionId, versionSnapshot());
@@ -518,12 +554,12 @@ export default function Home() {
         // a version used again says so (its question was the earlier version's)
         const restored = result && origin?.kind === 'restore' ? versions.find(v => v.id === origin.from)?.n : null;
         if (restored) items.push({ id: `${versionId}-restore`, route_version_id: versionId, role: 'assistant', fixed: true, text: restoreNote(restored) });
-        else if (asked || askedPhoto) items.push({ id: result ? `${versionId}-question` : uid(), route_version_id: versionId, role: 'user', text: asked,
+        else if ((asked || askedPhoto) && !drop?.started) items.push({ id: result ? `${versionId}-question` : uid(), route_version_id: versionId, role: 'user', text: asked,
             ...(askedPhoto ? { image: askedPhoto.thumb } : {}) });
         if (result) items.push({ id: `${versionId}-result`, route_version_id: versionId, role: 'assistant', text: resultSummary(result),
             ...(origin ? { origin } : {}) });
         else if (failure) items.push({ id: uid(), role: 'assistant', text: failure, error: true });
-        items.push(...messages.filter(m => !m.error));
+        items.push(...messages.filter(m => !m.error && m.id !== drop?.mine));
         if (items.length) setHistory(list => [...list, ...items]);
         setMessages([]);
     }
@@ -552,16 +588,32 @@ export default function Home() {
         setMessages(setupPair(description));
     }
 
-    // The points are set and the shortest route is in: the words sent before (or on the home screen) are read now, as any
-    // message in ③ is: a wish is planned, a question goes to the advisor
+    // The points are set and the shortest route is in. Words sent before (or on the home screen) that are only questions are
+    // read now, as any message in ③ is. A wish (or a photo) waits for "Plan my ride", so the points can still be moved for
+    // free; so does the description of earlier routes after their points moved (reuse). "Find my loop" goes on at once.
     useEffect(() => {
-        if (phase !== 'ready' || !(pendingAsk || pendingPhoto) || asked || askedPhoto || !plan) return;
-        const description = pendingAsk, picture = pendingPhoto;
+        if (phase !== 'ready' || asked || askedPhoto || !plan) return;
+        const go = goAfterPlan.current;
+        goAfterPlan.current = false;
+        if (pendingAsk || pendingPhoto) {
+            if (!holdsWish(pendingAsk, pendingPhoto) || go) planPending();
+        } else if (reuse && go) planReuse();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [phase, plan, pendingAsk, pendingPhoto]);
+
+    // "Plan my ride": the waiting description is planned for the points on the map
+    function planPending(more = '', morePhoto = null) {
+        const description = [pendingAsk, more].filter(Boolean).join('\n'), picture = morePhoto || pendingPhoto;
         setPendingAsk('');
         setPendingPhoto(null);
         planRoutes(description, picture, { triage: true });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [phase, plan, pendingAsk, pendingPhoto]);
+    }
+    function planReuse() {
+        const again = reuse;
+        setReuse(null);
+        planRoutes(again.text, again.photo, again.wish ? { wish: again.wish } : { triage: true });
+    }
+    const planMyRide = () => (pendingAsk || pendingPhoto ? planPending() : reuse ? planReuse() : null);
 
     // Fork (a ride's menu in the sidebar): a new ride with the same start, destination, routes and scores, saved and
     // opened; the advisor's conversation stays with the original
@@ -623,7 +675,7 @@ export default function Home() {
     function loadVersion(v) {
         collected.current = v.values || {};
         setValues(collected.current);
-        setPoints(withDefaults(v.points)); setDraft(withDefaults(v.points)); setPlan(v.plan || null);
+        setPoints(withDefaults(v.points)); setDraft(withDefaults(v.points)); setPlan(v.plan || null); setReuse(null);
         setUnderstood(v.understood || null); setExpand(v.expand || null); setResult(v.result || null);
         setAsked(v.result ? (v.asked ?? v.text) : '');
         // only the small copy of a photo is kept: planning the routes again sends that one
@@ -655,13 +707,30 @@ export default function Home() {
         return true;
     }
 
+    // "Your location" picked in a field (its locate button): the rider's position fills it, asked for first when it is not
+    // known yet (the field waits, hereFor). In the destination on the start it is a round trip, as "Same as start" is.
+    const [hereFor, setHereFor] = useState(null);
+    function placeHere(which, me) {
+        const here = { lat: me.lat, lng: me.lng, name: 'Your location', here: true };
+        if (!covered(here)) { setMessage('You are outside the areas we cover, so your location cannot be used.'); return; }
+        if (which === 'origin') autoStart.current = rideId;
+        setDraftPoint(which, here);
+    }
+    function pickHere(which) {
+        if (location.status === 'on' && location.me) { placeHere(which, location.me); return; }
+        setHereFor(which);
+        quietAsk.current = false;
+        setMessage('');
+        if (location.status !== 'asking') location.start();
+    }
+
     // Where the rider is (location shared) the ride starts there: the start is filled in once per ride, and the map goes
     // there, so only the destination is left. Chosen, cleared or changed by hand, it is not filled in again for that ride
     // (the locate button still fills it). The map opens on the rider at the scale of a city (CITY_BOX_M), also when the
     // start cannot be there (outside the areas): once per page load, while nothing else is set up.
     const autoStart = useRef(null);
     useEffect(() => {
-        if (view !== 'map' || !location.me) return;
+        if (view !== 'map' || !location.me || tour) return;
         let started = false;
         if (rideId && autoStart.current !== rideId && phase === 'idle' && adjusting !== 'origin') {
             if (draft.origin) autoStart.current = rideId;
@@ -672,7 +741,7 @@ export default function Home() {
             setFocus({ key: `start-${rideId}-${Date.now()}`, points: boxAround(location.me, CITY_BOX_M) });
         }
         greeted.current = true;
-    }, [location.me, rideId, phase, view, regions, draft.origin, adjusting]);  // eslint-disable-line react-hooks/exhaustive-deps
+    }, [location.me, rideId, phase, view, regions, draft.origin, adjusting, !!tour]);  // eslint-disable-line react-hooks/exhaustive-deps
 
     // Typed places are searched in one region: that of a point already set (the others first), else the largest one
     // under the middle of the map, else the first
@@ -691,9 +760,9 @@ export default function Home() {
     // The fields in the order they are filled: start, stops, destination (a round trip has no destination)
     const fieldIds = d => ['origin', ...d.via.map((_, i) => `via${i}`), ...(d.loop ? [] : ['destination'])];
 
-    // The fields (RoutePicker) and map taps only fill a draft; Confirm turns it into the ride's points and plans.
+    // The fields (RoutePicker) and map taps only fill a draft; once it is complete it is planned by itself (the effect below).
     function setDraftPoint(which, point) {
-        if (point && !covered(point)) { setMessage('Choose a spot inside a dashed outline: those are the areas we cover.'); return; }
+        if (point && !covered(point)) { setMessage('Choose a spot inside a dashed outline: those are the areas we cover.'); return false; }
         setMessage('');
         // A destination on the start itself is a round trip (as "Same as start" is)
         if (which === 'destination' && point && draft.origin && metresApart(point, draft.origin) < SAME_PLACE_M) {
@@ -702,20 +771,28 @@ export default function Home() {
         }
         const next = setPoint(draft, which, point);
         setDraft(next);
-        // a typed place may be out of view: show every point (a tapped one is on screen already)
+        // a typed place may be out of view: show every point (a tapped one is on screen already); with all of them in view
+        // the map stays where the rider put it
         const shown = placesOf(next);
         if (point?.name && shown.length > 1) {
-            setFocus({ key: `points-${point.lat},${point.lng}`, points: shown.map(p => [p.lat, p.lng]) });
+            setFocus({ key: `points-${point.lat},${point.lng}`, points: shown.map(p => [p.lat, p.lng]), ifHidden: true });
         }
-        // the next tap fills what is still missing; with everything set, taps do nothing until a field is picked again
-        setAdjusting(!point ? which : fieldIds(next).find(id => !getPoint(next, id)) || null);
+        // the next tap fills what is still missing; with everything the ride needs set (an empty stop left over is not waited
+        // for: the route is planned without it), taps do nothing until a field is picked again
+        setAdjusting(!point ? which : isComplete(next) ? null : fieldIds(next).find(id => !getPoint(next, id)) || null);
     }
 
-    // A tap on the map fills the field that is waiting for it
+    // A tap on the map fills the field that is waiting for it (also while the shortest route is being found: the newest
+    // points are planned instead)
     function pickPoint(latlng) {
-        if (phase === 'planning' || phase === 'running') return;
+        if (pointsLocked) return;
         const which = adjusting || (phase === 'idle' ? fieldIds(draft).find(id => !getPoint(draft, id)) : null);
         if (which) setDraftPoint(which, { lat: latlng.lat, lng: latlng.lng });
+    }
+
+    // A point held and dragged on the map moves there (a planned ride is planned again, as when a field changes)
+    function dragPoint(which, latlng) {
+        return setDraftPoint(which, { lat: latlng.lat, lng: latlng.lng });
     }
 
     // A point dragged to another place in the fields (riding order): the first is the start, the last the destination
@@ -741,7 +818,8 @@ export default function Home() {
     }
 
     // Back to the start ("Same as start", or a destination tapped on the start): a round trip whose length is not chosen yet.
-    // Nothing is asked until Confirm (confirmOrAsk); × on "Back to start" makes it a route with a destination again.
+    // With stops it is planned through them by itself; without any the conversation asks at once (askLoop, from the effect
+    // that plans the points). × on "Back to start" makes it a route with a destination again.
     function startLoopDraft() {
         setMessage('');
         setDraft(backToStart(draft));
@@ -757,18 +835,13 @@ export default function Home() {
     // The loop's length, from its card (one of the lengths offered, or the slider)
     const setLoopKm = km => setDraft(d => (d.loop ? backToStart(d, km) : d));
 
-    // Confirm. A ride back to the start with no place to pass asks first, each time: a place to pass (recommended), or a
-    // loop of a length (lib/conversation.mjs). Everything else is planned.
-    function confirmOrAsk() {
-        if (hasLength(draft) && !(loopRound === 'loop' && draft.loop.km)) {
-            if (loopRound) return;                  // its card is waiting in the conversation
-            setMessages(list => [...list, { id: `setup-${uid()}-ask`, role: 'assistant', setup: true, loop: 'ask', picked: null }]);
-            setLoopRound('asked');
-            setConvoHidden(false);
-            setAdjusting(null);
-            return;
-        }
-        confirmPoints();
+    // A ride back to the start with no place to pass asks first, each time it is set: a place to pass (recommended), or a
+    // loop of a length (lib/conversation.mjs). Its length card plans it ("Find my loop").
+    function askLoop() {
+        setMessages(list => [...list, { id: `setup-${uid()}-ask`, role: 'assistant', setup: true, loop: 'ask', picked: null }]);
+        setLoopRound('asked');
+        setConvoHidden(false);
+        setAdjusting(null);
     }
 
     // A pick on the loop's card adds the rider's answer and the next card: the length (a few lengths and the slider) or where
@@ -824,18 +897,32 @@ export default function Home() {
         setHeat('hidden');
     }
 
-    // Confirm: plan the shortest route between the two drafted points. A ride that already had routes keeps its earlier
-    // turn in the history, and gets new routes once it is described again. The ride stays in the largest region that
-    // holds both points; the plan carries its id (region_id) to the later requests of the ride.
+    // Plan the shortest route between the drafted points: by itself once they are all set (the effect below the derived
+    // state), or from a loop's length card. A ride that already had routes keeps its earlier turn in the history, and gets
+    // new routes once it is described again; the map only moves to the route the first time (later changes leave it where
+    // the rider put it). The ride stays in the largest region that holds both points; the plan carries its id (region_id)
+    // to the later requests of the ride.
     async function confirmPoints() {
         const next = effective(draft);
         if (!isComplete(next) || needsLength(next)) return;
         const region = areaOf(regions, ...placesOf(next));
         if (!region) { setMessage(next.loop ? 'The start must be inside an outlined area.' : 'Start, stops and destination must be inside the same outlined area.'); return; }
-        const before = points, had = phase !== 'idle';
-        if (had) archiveTurn();
+        // A point moved again while the shortest route was being found: that one is dropped and this one takes its place (the
+        // turn was put away already, and what waited for that route waits for this one)
+        const again = phase === 'planning' ? planFrom.current : null;
+        // a description being read or planned when a point moved: it goes on, at once, for the new points (the last place wins)
+        const moving = !again && inFlight.current?.job === job.current.id ? inFlight.current : null;
+        const { before, had } = again || { before: points, had: phase !== 'idle' };
+        planFrom.current = { before, had };
+        inFlight.current = null;
+        if (moving) {
+            setReuse({ text: moving.text, photo: moving.photo, wish: moving.wish || (moving.started && understood ? wishOf(understood) : null) });
+            goAfterPlan.current = true;
+        // routes planned for a description: it waits for "Plan my ride" with the new points (as understood, not read again)
+        } else if (!again) setReuse(result && (asked || askedPhoto) ? { text: asked, photo: askedPhoto, wish: understood ? wishOf(understood) : null } : had ? reuse : null);
+        if (!again && had) archiveTurn(moving);
         // what was said while the points were set up goes above the shortest route's guide (a length card with the length chosen)
-        else if (messages.length) {
+        else if (!again && messages.length) {
             setHistory(list => [...list, ...messages.map(m => (m.loop === 'length' && next.loop?.km ? { ...m, km: next.loop.km } : m))]);
             setMessages([]);
         }
@@ -843,11 +930,13 @@ export default function Home() {
         setLoopRound(null);                         // a loop set up again later asks again
         // the routes planned next come from new points (an earlier version is where they were moved from)
         setOrigin(latestId ? { kind: 'points', from: latestId } : null);
-        const current = nextJob();
+        const current = nextJob();                  // a message still being read (or the plan before) is dropped with it
+        setPending(false); setAdvisorSteps([]);
         collected.current = {};
-        setMessage(''); setAdjusting(null); setPointHover(null);
+        setMessage(''); setAdjusting(null);
         setVersionId(null);
         setConvoHidden(false);                      // the conversation says it is finding the shortest route
+        planTried.current = next;                   // the draft from now on: not planned again by itself unless it changes
         setPoints(next); setDraft(next); setPhase('planning');
         setResult(null); setValues({}); setUnderstood(null); setExpand(null); setAsked(''); setAskedPhoto(null); setThinking(null); setFailure('');
         setSelected(null); setPin(null); setChosen(null); setHeat('off'); setScanKey(null); setScoring(null);
@@ -859,25 +948,20 @@ export default function Home() {
             if (current.id !== job.current.id) return;
             setVersionId(uid());
             setPlan(planned);
-            setFocus({ key: `plan-${current.id}`, points: toLatLng([planned.shortest]) });
+            if (!had) setFocus({ key: `plan-${current.id}`, points: toLatLng([planned.shortest]) });
             setPhase('ready');
-            // a waiting description is planned right away instead; live scores are only made when the ride is described,
-            // so each live request really asks the GPUs (and nothing is scored twice)
-            if (!pendingAsk && !pendingPhoto && scoreSource !== 'live') scoreAhead(next, planned, current);
+            // precomputed scores are read ahead while a description waits (unless it goes on at once: "Find my loop"); live
+            // scores are only made when the ride is described, so each live request really asks the GPUs (and nothing is
+            // scored twice)
+            if (!goAfterPlan.current && scoreSource !== 'live') scoreAhead(next, planned, current);
         } catch (error) {
             if (current.id !== job.current.id) return;
+            goAfterPlan.current = false;
             setPoints(before);                      // the fields keep what was typed, so it can be corrected
             setPhase(had ? 'ready' : 'idle');
             // a 422 says in a sentence why (no road near a point, no loop of that length, nothing connects them)
             setMessage(error.status === 422 ? (error.message || 'No route between those spots.') : 'Could not plan a route. Please try again.');
         }
-    }
-
-    // The pointer over the start or the destination shows its "Adjust" button; it stays a moment so the pointer can reach it
-    function hoverPoint(which, latlng) {
-        clearTimeout(pointTimer.current);
-        if (which) setPointHover({ which, latlng });
-        else pointTimer.current = setTimeout(() => setPointHover(null), 320);
     }
 
     // The description of the ride: the cells around the route are scanned and coloured as predictions arrive, then the
@@ -890,7 +974,7 @@ export default function Home() {
     //   chain: what the routes on the map were found for, when this set builds on them (versions.mjs wishChain)
     async function planRoutes(description, picture = null, how = {}) {
         const kept = plan, from = points;
-        // what these routes come from: new points (set on Confirm, no routes since), else described again (or the first plan)
+        // what these routes come from: new points (planned since the points changed, no routes yet), else described again (or the first plan)
         const next = origin?.kind === 'points' && !result ? origin
             : { kind: 'plan', ...(latestId ? { from: latestId } : {}), ...(how.chain ? { chain: how.chain } : {}) };
         const settings = how.settings || { score_source: scoreSource, ...limitFields };
@@ -901,15 +985,18 @@ export default function Home() {
         const mine = how.triage ? { id: `ask-${turnId}-user`, turn_id: turnId, route_version_id: versionId, role: 'user', text: description,
             ...(picture ? { image: picture.thumb } : {}) } : null;
         let started = false;
+        inFlight.current = { job: current.id, text: description, photo: picture, wish: how.wish || null, mine: mine?.id, started };
         // The routes are planned: the turn on screen moves into the history and this one starts
         const begin = () => {
             started = true;
+            if (inFlight.current?.job === current.id) inFlight.current.started = true;
             if (asked || askedPhoto || messages.length || failure) archiveTurn();
             if (mine) setMessages(list => list.filter(m => m.id !== mine.id));     // it is what these routes are asked for now
             setOrigin(next);
             collected.current = {};
             setSelected(null); setPin(null); setChosen(null); setAdjusting(null); setScoring(null); setTicking(null);
             setVersionId(null);
+            setReuse(null);                         // a new description replaces the one kept from the earlier routes
             setAsked(description);
             setAskedPhoto(picture);
             setFailure('');
@@ -973,6 +1060,7 @@ export default function Home() {
                     setThinking(t => ({ ...t, end: Date.now() }));
                     setPhase('done');
                     setHeat('settle');
+                    inFlight.current = null;
                 }
             }, current.abort.signal);
             if (current.id !== job.current.id || started || !mine) return;
@@ -1015,6 +1103,8 @@ export default function Home() {
             setFailure(error.message || 'Something went wrong. Please try again.');
             setText(description);
             setPhoto(picture);
+        } finally {
+            if (inFlight.current?.job === current.id) inFlight.current = null;
         }
     }
 
@@ -1265,11 +1355,14 @@ export default function Home() {
         const picture = photo && !photo.busy ? photo : null;
         if ((!sent && !picture) || phase === 'planning' || phase === 'running' || pending || editing || (viewing && !viewing.ride)) return;
         setConvoHidden(false);
+        if (tourId === 'describe' && plan && phase === 'ready') { planTour(sent, picture); return; }
         // Before the points are set (①②) the words (and the photo) wait for them, read by no model; with a route but none
         // ticked (③④) the API reads them first (a wish, a question, or a change to these routes); once a route is ticked (or
         // an earlier version is shown) they are a question about it or a change to it (⑤)
         if (phase === 'idle' && !isComplete(points)) waitForPoints(sent, picture);
         else if (viewing || talking) followUp(sent, picture);
+        // more words while the description sent before the points waits: added to it, and sending is the go
+        else if (plan && phase === 'ready' && (pendingAsk || pendingPhoto)) planPending(sent, picture);
         else if (plan && (phase === 'ready' || phase === 'done')) planRoutes(sent, picture, { triage: true });
         else ask(sent);
     }
@@ -1401,20 +1494,28 @@ export default function Home() {
     const loopLengthId = stoplessLoop && loopRound === 'loop' ? lastCard('length') : null;
     const loopCards = (stoplessLoop && loopAskId) || loopLengthId ? {
         askId: stoplessLoop ? loopAskId : null, lengthId: loopLengthId, km: draft.loop?.km || null,
-        onPick: pickLoop, onKm: setLoopKm, onGo: confirmOrAsk, canGo: !!draft.loop?.km,
+        onPick: pickLoop, onKm: setLoopKm, onGo: () => { goAfterPlan.current = true; confirmPoints(); }, canGo: !!draft.loop?.km,
     } : null;
-    // Confirm waits for the loop's round: a pick, the length, or the place to pass
-    const roundWaiting = hasLength(draft) && (loopRound === 'asked' || loopRound === 'stop' || (loopRound === 'loop' && !draft.loop.km));
-    const roundHint = loopRound === 'asked' ? 'Choose in the conversation how to ride the loop'
-        : loopRound === 'loop' ? 'Pick a length in the conversation' : 'Set the place to pass: type it or tap the map';
-    const guide = phase === 'ready' && plan && !asked && !askedPhoto && !failure && !pendingAsk && !pendingPhoto && !editing
+    // A loop with no place to pass is not planned by itself: it waits for the loop's round (a pick, then the length and
+    // "Find my loop", or the place to pass)
+    const roundWaiting = hasLength(draft);
+    const roundHint = loopRound === 'loop' ? 'Pick a length in the conversation, then Find my loop'
+        : loopRound === 'stop' ? 'Set the place to pass: type it or tap the map' : 'Choose in the conversation how to ride the loop';
+    // (it stays while the points are being changed: the new route follows by itself a moment later, and the conversation
+    // must not close and open again meanwhile, nor the map fit a typed place as if it were closed)
+    const guide = phase === 'ready' && plan && !asked && !askedPhoto && !failure
         ? shortestGuide(plan.shortest.distance_m, kindOf(points) === 'loop') : null;
+    // A description waiting for the points (a wish, not only questions), or the last one carried over to new points: the
+    // routes for it are planned only when the rider presses Plan my ride, so the points can still be moved first
+    const goWish = phase !== 'ready' || !plan || asked || askedPhoto || failure ? {}
+        : (pendingAsk || pendingPhoto) && holdsWish(pendingAsk, pendingPhoto) ? { go: quoteWish(pendingAsk, pendingPhoto), goKind: 'pending' }
+            : !pendingAsk && !pendingPhoto && reuse ? { go: quoteWish(reuse.text, reuse.photo), goKind: 'reuse' } : {};
     const liveChoice = phase === 'done' && !viewing && !pending && !editing && messages.at(-1)?.choice ? messages.at(-1) : null;
     const next = pending || liveChoice || viewing || setupBusy ? null
         : phase === 'idle' ? nextStep({ stage: 'setup', origin: !!draft.origin, destination: !!draft.destination, loop: !!draft.loop,
             emptyStop: draft.via.findIndex(v => !v) + 1, stops: draft.via.filter(Boolean).length, round: loopRound })
             : editing ? null
-                : phase === 'ready' && plan && !asked && !askedPhoto && !failure ? nextStep({ stage: 'shortest', kept: kept?.text })
+                : phase === 'ready' && plan && !asked && !askedPhoto && !failure ? nextStep({ stage: 'shortest', kept: kept?.text, ...goWish })
                     : phase === 'done' && result ? nextStep({ stage: talking ? 'ticked' : 'routes', kept: kept?.text }) : null;
     const hasConvo = !!asked || !!askedPhoto || messages.length > 0 || !!failure || !!pendingAsk || !!pendingPhoto || history.length > 0
         || !!guide || phase === 'planning';
@@ -1431,45 +1532,267 @@ export default function Home() {
     const closeViewer = useCallback(() => { setViewerShot(null); setViewerAt(null); }, []);
     useEffect(() => { setShotKind(null); }, [result]);
     const shotRoute = !editing && pin && shotKind && shotKind === selected ? result?.routes.find(r => r.kind === shotKind) : null;
+    const [shotsAnswered, setShotsAnswered] = useState(false);   // the photos of shotRoute are in (none found counts)
     useEffect(() => {
-        if (!shotRoute?.spots?.length) { setShots([]); return undefined; }
+        setShotsAnswered(false);
+        if (!shotRoute?.spots?.length) { setShots([]); setShotsAnswered(!!shotRoute); return undefined; }
         const id = routeId(result.region_id, shotRoute);
         const known = photoCache.current.get(id);
-        if (known) { setShots(pickShots(shotRoute.spots, known)); return undefined; }
+        if (known) { setShots(pickShots(shotRoute.spots, known)); setShotsAnswered(true); return undefined; }
         setShots([]);
         const abort = new AbortController();
         DataService.StreetPhotos(askPlacesOf(shotRoute.spots), abort.signal).then(photos => {
             photoCache.current.set(id, photos);
             setShots(pickShots(shotRoute.spots, photos));
-        }, () => {});                                         // no photos (not set up, or Mapillary is down): the route just has none
+            setShotsAnswered(true);
+        }, () => { if (!abort.signal.aborted) setShotsAnswered(true); });   // no photos (not set up, or Mapillary is down): the route just has none
         return () => abort.abort();
     }, [shotRoute]);  // eslint-disable-line react-hooks/exhaustive-deps
     // The viewer belongs to the photos of one route: it closes when they go (another route, the layer switched off)
     const shownShots = layers.photos ? shots : [];
     useEffect(() => { if (!shownShots.length) closeViewer(); }, [shownShots.length, closeViewer]);
     const planningBusy = phase === 'planning' || phase === 'running';
+    // The points can be changed while the shortest route is being found: that search is dropped and the newest points are
+    // planned (confirmPoints). Only routes being planned for a description hold them.
+    const pointsLocked = phase === 'running';
     // the circle a loop's length reaches, while the length is being chosen (not over the routes once they are planned)
     const reach = useMemo(() => (phase === 'idle' || editing ? reachOf(draft) : null), [draft, phase, editing]);
     const bothDrafted = isComplete(draft);                   // every point the ride needs is set (a loop needs only its start)
+    // a stop just added ("+ Stop") or picked, still empty: the rider is about to fill it, so the route waits for it
+    const holding = !!adjusting && viaIndex(adjusting) >= 0 && !getPoint(draft, adjusting);
+
+    // No Confirm: once every point the ride needs is set, the shortest route is planned by itself, AUTO_PLAN_MS after the
+    // last change (a chip dragged or a point moved again starts the wait over; Esc in the wait gives the change up). A ride
+    // back to the start with no place to pass asks in the conversation instead, at once (its length card plans it). A draft
+    // that could not be planned (no route, outside the areas) is not tried again until it changes.
+    // While a route is being found or planned a point can still be moved: that work is dropped and planned again from where
+    // the point was left (the last place wins). A loop already planned keeps its length when its start moves.
+    useEffect(() => {
+        if (view !== 'map' || !unconfirmed || !bothDrafted) return undefined;
+        if (hasLength(draft) && !(phase !== 'idle' && draft.loop?.km)) {
+            if (!loopRound && !planningBusy) askLoop();
+            return undefined;
+        }
+        if (holding || planTried.current === draft) return undefined;
+        const timer = setTimeout(() => { planTried.current = draft; confirmPoints(); }, AUTO_PLAN_MS);
+        return () => clearTimeout(timer);
+    }, [view, planningBusy, unconfirmed, bothDrafted, draft, loopRound, holding]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+    // ---- The tour (lib/tutorial.mjs): a first ride, step by step. Offered by itself to a rider with no rides yet (once per
+    // account in this browser), and again from Help. It plans the demo loop with its own settings (precomputed scores: the same
+    // routes in seconds), and the rider's are put back after it. Its ride stays in the list like any other.
+    const tourStep = tour ? stepAt(tour.i) : null;
+    // The routes just planned, against the shortest way: the one looked at (Best match, unless another was clicked), how much
+    // better it fits the wish, and where both are (the box the map shows)
+    const tourCompare = useMemo(() => {
+        if (!tour || !result || result.refine) return null;
+        const shortest = result.routes.find(r => r.kind === 'shortest');
+        const kind = selected && selected !== 'shortest' ? selected : result.routes.some(r => r.kind === 'preferred') ? 'preferred' : result.recommended;
+        const best = result.routes.find(r => r.kind === kind);
+        if (!shortest || !best || best === shortest || !(best.match > shortest.match)) return null;
+        const why = whyRoute(best, shortest, result.weights);
+        return {
+            text: `Next to the shortest way (the dashed line), ${ROUTE_LABELS[best.kind]} has ${why.charAt(0).toLowerCase()}${why.slice(1)}`,
+            caption: 'How well each fits your wish',
+            rows: [{ label: ROUTE_LABELS.shortest, colour: routeLook.ui.shortest, fit: shortest.match },
+                { label: ROUTE_LABELS[best.kind], colour: routeLook.ui[best.kind], fit: best.match, strong: true }],
+            box: boundsOf(toLatLng([shortest, best])),
+            trace: [toLatLng([shortest]), toLatLng([best])],
+        };
+    }, [!!tour, result, selected, routeLook]);  // eslint-disable-line react-hooks/exhaustive-deps
+    // What a fine-tune changed: the stretches the new route takes instead of the old (the main ones), how long they are against
+    // the whole ride, how well they fit the change against the old ones, and where they are
+    const tourTweak = useMemo(() => {
+        if (!tour || !result?.refine) return null;
+        const route = result.routes.find(r => r.kind === (chosen ?? selected));
+        const original = result.routes.find(r => r.kind === 'shortest');
+        if (!route || !original || route === original) return null;
+        const main = paths => paths.filter(p => pathLength(p) >= TWEAK_MIN_M);
+        const fresh = main(changedStretches(route.geometry.coordinates, original.geometry.coordinates));
+        const old = main(changedStretches(original.geometry.coordinates, route.geometry.coordinates));
+        const metres = fresh.reduce((sum, p) => sum + pathLength(p), 0);
+        if (!fresh.length || metres > original.distance_m * 0.6) return null;
+        const before = meanAlong(old, values), now = meanAlong(fresh, values);
+        const one = fresh.length === 1;
+        const box = boundsOf([...fresh, ...old].flat());
+        return {
+            text: `The fine-tune changed ${(metres / 1000).toFixed(1)} km of your ${(original.distance_m / 1000).toFixed(1)} km ${points.loop ? 'loop' : 'ride'}: `
+                + `the ${one ? 'stretch' : 'stretches'} lit in yellow. The dashed line is how it went before; the rest of the ride is as it was.`,
+            ...(before !== null && now !== null && now > before ? {
+                caption: `How well ${one ? 'that stretch fits' : 'those stretches fit'} your change`,
+                rows: [{ label: 'Before', colour: routeLook.ui.shortest, fit: before }, { label: 'Now', colour: routeLook.ui[route.kind], fit: now, strong: true }],
+            } : { rows: [] }),
+            box, view: grow(box, 0.8), trace: [...fresh, ...old],
+        };
+    }, [!!tour, result, chosen, selected, values, routeLook, points.loop]);  // eslint-disable-line react-hooks/exhaustive-deps
+    const tourState = {
+        narrow,
+        origin: near(draft.origin, DEMO.start), stop: near(draft.via[0], DEMO.stop), loop: !!draft.loop,
+        km: (phase === 'ready' || phase === 'done') && plan ? Math.round(plan.shortest.distance_m / 1000) : null,
+        photo: !!photo && !photo.busy,
+        sent: (pending && phase === 'ready') || phase === 'running' || (phase === 'done' && !!result),
+        progress: phase === 'running' && progress.total ? `${progress.done} of ${progress.total} places` : '',
+        result: phase === 'done' && !!result,
+        pinned: !!pin, viewer: !!viewerShot, noShots: !layers.photos || (!!shotRoute && shotsAnswered && !shots.length),
+        chosen: !!chosen,
+        answered: !pending && messages.some(m => m.role === 'assistant' && m.question),
+        refined: !pending && (origin?.kind === 'refine' || !!messages.at(-1)?.note),
+        versions: versions.length,
+        compare: tourCompare, tweak: tourTweak,
+    };
+    // a step done (the start tapped, the routes in, ...) goes on to the next by itself
+    useEffect(() => {
+        if (!tour) return;
+        const n = advance(tour.i, tourState);
+        if (n !== tour.i) setTour(n < TOUR.length ? { i: n } : null);
+    });
+    const tourId = tourStep?.id;
+    useEffect(() => {
+        if ((tourId === 'sidebar' || tourId === 'finish') && !narrow) setSidebarOpen(true);
+        if (['shortest', 'routes', 'ask', 'refine', 'versions'].includes(tourId)) setConvoHidden(false);
+        if (tourId === 'describe') {
+            setText(DEMO.text);
+            requestAnimationFrame(() => { const el = composerInput.current; el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); });
+        }
+    }, [tourId]);  // eslint-disable-line react-hooks/exhaustive-deps
+    // The map's part of a step (the routes compared, the stretch a fine-tune changed): the map goes there first, and the routes
+    // are traced for the tour to light once it has (spotFor: the step they are shown for), so the light never travels with the map
+    const [spotFor, setSpotFor] = useState(null);
+    const spotWait = useRef(null);
+    useEffect(() => {
+        setSpotFor(null);
+        spotWait.current = null;
+        const at = tourId === 'compare' ? tourCompare : tourId === 'changed' ? tourTweak : null;
+        if (!at) return undefined;
+        setFocus({ key: `tour-${tourId}-${Date.now()}`, points: at.view || at.box });
+        spotWait.current = { id: tourId, since: performance.now() };
+        const timer = setTimeout(() => { spotWait.current = null; setSpotFor(tourId); }, 1000);
+        return () => clearTimeout(timer);
+    }, [tourId]);  // eslint-disable-line react-hooks/exhaustive-deps
+    const mapSettled = () => {
+        const wait = spotWait.current;
+        if (wait && performance.now() - wait.since > 120) { spotWait.current = null; setSpotFor(wait.id); }
+    };
+    const tourTrace = spotFor && spotFor === tourId ? (tourId === 'compare' ? tourCompare : tourTweak)?.trace : null;
+    // offered by itself once the list of rides is in and empty, on a blank page
+    const tourOffered = useRef(false);
+    useEffect(() => {
+        if (tourOffered.current || tour || !settingsLoaded || !ridesLoaded) return;
+        tourOffered.current = true;
+        let seen = true;
+        try { seen = !!localStorage.getItem(TOUR_KEY(user.uid)); } catch { /* storage off: not offered */ }
+        const blank = phase === 'idle' && !messages.length && !pendingAsk && !pendingPhoto;
+        if (blank && shouldOffer({ seen, loaded: ridesLoaded, rides: rides.length })) setTour({ i: 0 });
+    }, [ridesLoaded, settingsLoaded]);  // eslint-disable-line react-hooks/exhaustive-deps
+    function beginTour() {
+        tourKept.current = { scoreSource, routeMode, limits };
+        newRide();
+        setScoreSource(DEMO.settings.score_source);
+        setRouteMode(DEMO.routeMode);
+        setLimits({ detour: DEMO.settings.max_detour, km: DEMO.settings.max_extra_m / 1000 });
+        if (!narrow) setSidebarOpen(true);
+        setFocus({ key: `tour-${Date.now()}`, points: DEMO.view });
+    }
+    function endTour(planOwn) {
+        try { localStorage.setItem(TOUR_KEY(user.uid), 'seen'); } catch { /* offered again next time */ }
+        const kept = tourKept.current;
+        tourKept.current = null;
+        if (kept) { setScoreSource(kept.scoreSource); setRouteMode(kept.routeMode); setLimits(kept.limits); }
+        closeViewer();
+        setTour(null);
+        if (planOwn) newRide();
+    }
+    function tourNext() {
+        if (tourId === 'welcome') beginTour();
+        if (tourId === 'look') closeViewer();
+        if (tourId === 'versions' && viewing) viewVersion(null);
+        setTour({ i: settle(tour.i + 1, tourState) });
+    }
+    // the photo the tour gives, attached as if it were dropped on the message box
+    async function tourPhoto() {
+        try {
+            const blob = await (await fetch(DEMO.photo)).blob();
+            await attachPhoto(new File([blob], 'demo-photo.jpg', { type: blob.type || 'image/jpeg' }));
+        } catch { setMessage('The demo photo could not be loaded.'); }
+    }
+    // The demo's words are planned with the wish read from them before (the same routes every time); other words are read as usual
+    function planTour(sent, picture) {
+        const fixed = DEMO.wish && sameWords(sent, DEMO.text);
+        planRoutes(sent, picture, fixed ? { wish: DEMO.wish, settings: DEMO.settings } : { triage: true, settings: DEMO.settings });
+    }
+    function tourChip(words) {
+        if (pending) return;
+        if (tourId === 'ask') ask(words);
+        else followUp(words, null);
+    }
+    function tourDo() {
+        if (tourId === 'start') setDraftPoint('origin', DEMO.start);
+        else if (tourId === 'stop') setDraftPoint(viaId(0), DEMO.stop);
+        else if (tourId === 'loop') startLoopDraft();
+        else if (tourId === 'photo') tourPhoto();
+        else if (tourId === 'describe' && plan && phase === 'ready' && !pending) planTour(text.trim() || DEMO.text, photo && !photo.busy ? photo : null);
+        else if (tourId === 'routes' && result) {
+            // Best match: the route the tour fine-tunes later (the planner's pick when there is none)
+            const kind = result.routes.some(r => r.kind === 'preferred') ? 'preferred' : result.recommended;
+            const row = document.querySelector(`.route-row[data-kind="${kind}"] .route-main`);
+            if (row) row.click(); else selectRoute(kind);
+        } else if (tourId === 'photos' && shownShots.length) setViewerShot(shownShots[0]);
+        else if (tourId === 'tick' && selected) setChosen(selected);
+        else if (tourId === 'ask') tourChip(DEMO.questions[0]);
+        else if (tourId === 'refine') tourChip(DEMO.refine);
+    }
+    // the place a step asks to tap on the map
+    const tourRing = tourId === 'start' ? { point: DEMO.start, which: 'origin', colour: ROUTE_LINES.light.shortest, label: `Start at ${DEMO.start.name}` }
+        : tourId === 'stop' ? { point: DEMO.stop, which: viaId(0), colour: stopColour(0), label: `Pass ${DEMO.stop.name}` } : null;
+
     const loopRide = kindOf(points) === 'loop';
     const fieldName = id => (id === 'origin' ? 'start' : id === 'destination' ? 'destination' : `stop ${Number(id.slice(3)) + 1}`);
-    // what an empty field asks for: a stop is a place to pass (optional)
-    const askFor = id => (id.startsWith('via') ? 'Add a place to pass (optional): type it or tap the map' : `Set the ${fieldName(id)}: type it or tap the map`);
+    // what an empty field asks for: a stop is a place to pass (recommended)
+    const askFor = id => (id.startsWith('via') ? 'Add a place to pass (recommended): type it or tap the map' : `Set the ${fieldName(id)}: type it or tap the map`);
     const hint = message || persistenceError
-        || (adjusting && phase !== 'idle' && !planningBusy ? `Tap the map to set the ${fieldName(adjusting)} · Esc to cancel`
-        : editing ? (roundWaiting ? roundHint : bothDrafted ? 'Confirm to update the routes · Esc to cancel' : 'Set every point, or press Esc to cancel')
-        : phase === 'idle' ? (bothDrafted ? (roundWaiting ? roundHint : draft.loop ? (draft.via.some(Boolean) ? 'Check the start and the stops, then Confirm' : 'Press Confirm to shape the loop') : 'Check the points, then Confirm')
+        || (adjusting && phase !== 'idle' && !pointsLocked ? `Tap the map to set the ${fieldName(adjusting)} · Esc to cancel`
+        : editing ? (roundWaiting ? roundHint : bothDrafted ? 'Finding the new route…' : 'Set every point, or press Esc to cancel')
+        : phase === 'idle' ? (bothDrafted ? (roundWaiting ? roundHint : holding ? askFor(adjusting) : 'Finding the shortest route…')
             : askFor(adjusting || fieldIds(draft).find(id => !getPoint(draft, id)) || 'origin'))
             : phase === 'planning' ? 'Finding the shortest route…'
                 // the shortest route is in: the conversation says what to do next (③); here only how the scoring goes, or the
                 // same words while the conversation is hidden
                 : phase === 'ready' && !asked && !askedPhoto ? (scoring ? `Reading the satellite images ${scoring.done} of ${scoring.total}`
-                    : convoOpen ? '' : `${loopRide ? 'Loop' : 'Shortest route'} ${(plan.shortest.distance_m / 1000).toFixed(1)} km. Now describe your ride`) : '');
+                    : convoOpen ? '' : `${loopRide ? 'Loop' : 'Shortest route'} ${(plan.shortest.distance_m / 1000).toFixed(1)} km. ${goWish.go ? 'Press Plan my ride when the points look right' : 'Now describe your ride'}`) : '');
     // What the words (or photo) sent before the points are waiting for: only the part still missing, which the fields light up
     const missingField = fieldIds(draft).find(id => !getPoint(draft, id));
     // the field to fill next pulses (in a new ride: the start, then a place to pass, then the destination)
     const wanted = phase === 'idle' && !setupBusy ? (adjusting && !getPoint(draft, adjusting) ? adjusting : missingField) || null : null;
-    const placeholder = pendingAsk || pendingPhoto ? (bothDrafted ? 'Confirm the points…'
+    // a tap on the map would place a point now (the map shows the crosshair)
+    const tapFills = view === 'map' && !shown && !pointsLocked && !!(adjusting || (phase === 'idle' && missingField && !roundWaiting));
+    // the point a click on the map drops now: rings ripple from the mouse pointer over the map, in that point's colour
+    const tapWhich = tapFills ? adjusting || missingField : null;
+    const tapColour = !tapWhich ? null : tapWhich === 'origin' ? ROUTE_LINES.light.shortest
+        : tapWhich === 'destination' ? ROUTE_LINES.light.preferred : stopColour(viaIndex(tapWhich));
+    // they follow a mouse over the map itself (not over a point, a card or a control); a finger has none: the line above the
+    // message box says what a tap does
+    const tapCursor = useRef(null);
+    const tapOn = !!tapColour;
+    useEffect(() => {
+        const ring = tapCursor.current, area = ring?.parentElement;
+        if (!ring || !area) return undefined;
+        const move = e => {
+            const t = e.target;
+            const over = e.pointerType === 'mouse' && !!t.closest?.('.leaflet-container') && !t.closest('.leaflet-marker-icon, .leaflet-control, .map-overlay');
+            if (over) {
+                const box = area.getBoundingClientRect();
+                ring.style.translate = `${e.clientX - box.left}px ${e.clientY - box.top}px`;
+            }
+            ring.toggleAttribute('data-on', over);
+        };
+        const away = () => ring.removeAttribute('data-on');
+        area.addEventListener('pointermove', move);
+        area.addEventListener('pointerleave', away);
+        return () => { area.removeEventListener('pointermove', move); area.removeEventListener('pointerleave', away); };
+    }, [tapOn]);
+    const placeholder = goWish.goKind === 'pending' ? 'Add to your description, or press Plan my ride…'
+        : goWish.goKind === 'reuse' ? 'Describe a different ride, or press Plan my ride…'
+        : pendingAsk || pendingPhoto ? (bothDrafted ? (roundWaiting ? 'Choose how to ride the loop…' : 'Finding the shortest route…')
         : (missingField || 'origin').startsWith('via') ? 'Now add a place to pass, or the destination…' : `Now set the ${fieldName(missingField || 'origin')}…`)
         : phase === 'planning' ? 'Finding the shortest route…'
         : phase === 'running' ? 'Working on your routes…'
@@ -1519,7 +1842,7 @@ export default function Home() {
     return (
         <RouteColours.Provider value={routeLook}>
         <main ref={appRef} className="app" data-view={view} data-side={sidebarOpen === null ? 'auto' : sideOpen ? 'open' : 'closed'} data-convo={convoOpen ? 'open' : 'closed'}
-            data-tone={basemap === 'satellite' || theme === 'dark' ? 'dark' : 'light'} data-base={basemap} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px` }}>
+            data-tone={basemap === 'satellite' || theme === 'dark' ? 'dark' : 'light'} data-base={basemap} data-resizing={resizing || undefined} data-adjusting={tapFills || undefined} style={{ '--side-w': `${sideWidth}px` }}>
             <div className="map-area" data-hide={[!layers.routes && 'routes', !layers.points && phase !== 'idle' && !adjusting && 'points', !layers.areas && 'areas']
                 .filter(Boolean).join(' ') || undefined}>
                 <HexMap traffic={shown ? null : trafficShown} scan={shown ? null : scan} values={shown ? shown.values || {} : values} heat={shown ? 'hidden' : heat}
@@ -1529,19 +1852,18 @@ export default function Home() {
                     routes={shown ? shown.result.routes : routes} changed={changed} selected={shown ? shownKind : selected ?? 'shortest'}
                     chosen={shown ? (viewing.pick ? null : chosenOf(shown)) : chosen}
                     onRouteSelect={shown ? pickViewed : selectRoute}
-                    adjustable={!shown && isComplete(points) && (phase === 'ready' || phase === 'done') && !adjusting && !editing} onPointHover={hoverPoint} faded={editing || phase === 'planning'}
-                    basemap={basemap} labels={labels} mapColours={mapColours} areas={areas} onCentre={c => { mapCentre.current = c; }}
+                    onPointMove={!shown && !tour ? dragPoint : null} faded={editing || phase === 'planning'}
+                    basemap={basemap} labels={labels} mapColours={mapColours} areas={areas} onCentre={c => { mapCentre.current = c; mapSettled(); }}
                     routeColours={routeLook} zoomRef={zoom} focus={focus} inset={inset} overlay={project => (
                         <>
                             {routeCards(project)}
-                            {pointHover && !adjusting && (
-                                <PointMenu which={pointHover.which} point={project(pointHover.latlng)}
-                                    onEnter={() => clearTimeout(pointTimer.current)} onLeave={() => hoverPoint(null)}
-                                    onAdjust={() => { setAdjusting(pointHover.which); setPointHover(null); }} />
-                            )}
+                            {tourRing && <TourRing at={project(tourRing.point)} colour={tourRing.colour} label={tourRing.label}
+                                onPress={() => setDraftPoint(tourRing.which, tourRing.point)} />}
+                            {tourTrace && <TourTrace lines={tourTrace.map(path => path.map(p => project(p)))} />}
                         </>
                     )} />
 
+                {tapColour && <div ref={tapCursor} className="tap-cursor" style={{ '--tap-c': tapColour }} aria-hidden="true" />}
                 {hint && (
                     <div key={`${phase}-${message || persistenceError ? 'm' : ''}`} className={message || persistenceError ? 'status warn' : 'status'} role="status">
                         {(phase === 'planning' || scoring) && <Spinner />}{hint}
@@ -1571,7 +1893,8 @@ export default function Home() {
                 <MapCorner basemap={basemap} labels={labels} mapColours={mapColours} routeColours={routeLook} gradient={scale.gradient}
                     onZoomIn={() => zoom.current?.zoomIn()} onZoomOut={() => zoom.current?.zoomOut()}
                     locate={{ status: location.status, onPress: pressLocate }}
-                    photos={shots.length ? { on: layers.photos, onToggle: () => setLayers(current => ({ ...current, photos: !current.photos })) } : null} />
+                    photos={shots.length ? { on: layers.photos, onToggle: () => setLayers(current => ({ ...current, photos: !current.photos })) } : null}
+                    onTour={() => { if (!tour) setTour({ i: 0 }); }} />
 
                 {hasConvo && convoHidden && (
                     <button type="button" className="ctl-button convo-tab pop" onClick={() => setConvoHidden(false)} aria-controls="conversation">
@@ -1581,11 +1904,14 @@ export default function Home() {
 
                 {/* Bottom up: how to search, the message box, and the two ends of the ride just above it */}
                 <div className="dock" ref={dock}>
+                    {/* Cancel only while a change to planned routes waits (a point missing, the loop's round, a stop to fill):
+                        otherwise the change is planned by itself a moment later */}
                     {view === 'map' && (
-                        <RoutePicker draft={draft} armed={adjusting} wanted={wanted} busy={planningBusy} canConfirm={unconfirmed && bothDrafted && !planningBusy && !roundWaiting}
-                            canCancel={editing && !planningBusy} within={covered} regionFor={searchRegion} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
-                            onMove={moveDraftPoint} onConfirm={confirmOrAsk} onCancel={cancelPoints}
-                            onAddStop={addDraftStop} onRemoveStop={removeDraftStop} onBackToStart={startLoopDraft} onEndElsewhere={endElsewhere} />
+                        <RoutePicker draft={draft} armed={adjusting} wanted={wanted} busy={pointsLocked}
+                            canCancel={editing && !pointsLocked && (!bothDrafted || roundWaiting || holding)} within={covered} regionFor={searchRegion}
+                            onArm={which => setAdjusting(which)} onSet={setDraftPoint} onMove={moveDraftPoint} onCancel={cancelPoints}
+                            onAddStop={addDraftStop} onRemoveStop={removeDraftStop} onBackToStart={startLoopDraft} onEndElsewhere={endElsewhere}
+                            onHere={pickHere} locating={location.status === 'asking' ? hereFor : null} />
                     )}
                     <Composer inputRef={composerInput} pulse={pulse} value={text} onChange={setText} onSubmit={submit} placeholder={placeholder} disabled={false}
                         canSend={canSend} running={busy} glow={glow} failed={!!message}
@@ -1600,15 +1926,21 @@ export default function Home() {
 
             <HomeScreen open={view === 'home'} value={homeText} onChange={setHomeText} onStart={startFromHome} onExplore={() => setView('map')} />
 
-            <ConversationPanel open={convoOpen} history={history} asked={asked}
+            <ConversationPanel rideId={rideId} open={convoOpen} history={history} asked={asked}
                 askedImage={askedPhoto?.thumb} phase={phase} plan={plan} points={points} understood={understood} progress={progress}
                 expand={expand} result={result} selected={selected} chosen={chosen} thinking={thinking} failure={failure}
                 messages={messages} pending={pending} advisorSteps={advisorSteps} onSelect={kind => selectRoute(kind)} onRetry={m => ask(m.question, m.id)}
+                onChoose={phase === 'done' && !shown && !editing ? kind => setChosen(c => (c === kind ? null : kind)) : null}
                 onRetryRoutes={phase === 'done' && plan ? retryRoutes : null} onQuote={quote} onClose={() => setConvoHidden(true)}
                 memories={memories} onRemember={turnId => remember(turnId, rideRef.current)} glow={glow} pulse={pulse}
                 versions={versions} viewing={viewing} onView={viewVersion}
-                loop={loopCards} guide={guide} next={next}
+                loop={loopCards} guide={guide} next={next} nextAction={next && goWish.go ? { label: 'Plan my ride', onClick: planMyRide } : null}
                 choice={liveChoice && { id: liveChoice.id, ticking: ticking === liveChoice.id }} onPlanChange={planChange} onTickChange={tickChange} />
+
+            {tourStep && (
+                <Tutorial step={tourStep} index={tour.i} state={tourState} busy={pending || (tourId === 'describe' && phase !== 'ready')}
+                    onNext={tourNext} onSkip={() => endTour(false)} onDo={tourDo} onChip={tourChip} onPhoto={tourPhoto} onPlan={() => endTour(true)} />
+            )}
 
             <div className="side-scrim" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
             <div className="side-resizer" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabIndex={0}
@@ -1628,10 +1960,11 @@ export default function Home() {
                 <Icon name="sidebar" />
             </button>
 
-            {/* The "goo" filter behind the route card's liquid buttons: blur the shapes, then sharpen the alpha again */}
+            {/* The "goo" filter behind the route card's liquid buttons: blur the shapes, then sharpen the alpha again (in sRGB: in
+                the default linear colours a dark card's edges came out in bands) */}
             <svg className="svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
                 <defs>
-                    <filter id="goo">
+                    <filter id="goo" colorInterpolationFilters="sRGB">
                         <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur" />
                         <feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7.5" />
                     </filter>

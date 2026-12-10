@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CHOICE_TEXT, LOOP_PICKS, earlierOf, isQuestion, keptReply, lengthIn, lengthReply, loopAfter, loopRange, nextStep, setupReply,
+import { CHOICE_TEXT, LOOP_PICKS, earlierOf, holdsWish, isQuestion, keptReply, lengthIn, lengthReply, loopAfter, loopRange, nextStep, quoteWish, setupReply,
     shortestGuide, wishOf, withLimits } from '../src/lib/conversation.mjs';
 import { originLabel } from '../src/lib/versions.mjs';
 
@@ -29,23 +29,30 @@ test('words sent before the points are set: a question waits for the route, a wi
     assert.match(lengthReply(20, null), /Same as start/);
 });
 
-test('the Next line follows the points: a place to pass first, then the destination, then Confirm', () => {
+test('the Next line follows the points: a place to pass first, then the destination; with every point set there is no Confirm', () => {
     const setup = { stage: 'setup', origin: true, destination: false, loop: false, emptyStop: 1, stops: 0, round: null };
-    assert.match(nextStep({ ...setup, origin: false }), /^Set where you start/);
-    assert.match(nextStep(setup), /^Add a place you'd like to pass on the way \(optional\), then your destination/);
-    assert.match(nextStep({ ...setup, emptyStop: 0, stops: 1 }), /^Now your destination.*Same as start/);
-    assert.equal(nextStep({ ...setup, destination: true }), 'Press Confirm to see the shortest route.');
+    assert.match(nextStep({ ...setup, origin: false }), /^Tap the map to set where you start/);
+    assert.match(nextStep(setup), /^Tap the map to drop a place you'd like to pass on the way \(recommended\), then your destination/);
+    assert.match(nextStep({ ...setup, emptyStop: 0, stops: 1 }), /^Now tap the map for your destination.*Same as start/);
+    assert.equal(nextStep({ ...setup, destination: true }), null);      // the shortest route is being found by itself
     const loop = { ...setup, loop: true };
-    assert.match(nextStep(loop), /Press Confirm, and I'll help you shape the loop/);
-    assert.equal(nextStep({ ...loop, round: 'asked' }), null);          // the card in the conversation asks
+    assert.equal(nextStep(loop), null);                                 // the loop's card asks at once
+    assert.equal(nextStep({ ...loop, round: 'asked' }), null);
     assert.equal(nextStep({ ...loop, round: 'loop', emptyStop: 0 }), null);
-    assert.match(nextStep({ ...loop, round: 'stop' }), /stop 1, or tap the map\. Then press Confirm/);
-    assert.match(nextStep({ ...loop, emptyStop: 0, stops: 1 }), /a loop through your stops and back/);
+    assert.match(nextStep({ ...loop, round: 'stop' }), /^Tap the map to drop the place to pass in stop 1, or search for it, and I'll find a loop through it and back/);
+    assert.equal(nextStep({ ...loop, emptyStop: 0, stops: 1 }), null);  // a loop through the stops is being found
+    for (const s of [setup, loop, { ...loop, round: 'stop' }]) assert.ok(!/Confirm/.test(nextStep(s) || ''));
 });
 
 test('after the shortest route, the routes and a tick, the Next line says what is missing; a kept question is named', () => {
     assert.match(nextStep({ stage: 'shortest' })[0], /^Tell me what you'd like to ride past/);
     assert.match(nextStep({ stage: 'shortest', kept: 'Will it rain?' })[1], /tick one, and I'll answer “Will it rain\?”/);
+    // a description waiting for "Plan my ride": quoted, and the points can still move
+    const go = nextStep({ stage: 'shortest', go: quoteWish('quiet streets with trees'), goKind: 'pending' });
+    assert.equal(go[0], 'Points look right? Press Plan my ride and I\'ll plan routes for “quiet streets with trees”.');
+    assert.match(go[1], /move the points, or add to what you asked for/);
+    assert.match(nextStep({ stage: 'shortest', go: quoteWish('', true), goKind: 'reuse' })[0], /for your photo\.$/);
+    assert.match(nextStep({ stage: 'shortest', go: 'x', goKind: 'reuse' })[1], /describe a different ride/);
     const routes = nextStep({ stage: 'routes' });
     assert.equal(routes.length, 2);
     assert.match(routes[0], /tick ✓/);
@@ -97,4 +104,15 @@ test('a new set for a change to an earlier version says where it came from', () 
     const numberOf = id => ({ a: 'v1', b: 'v2' })[id];
     assert.equal(originLabel({ kind: 'plan', from: 'a', chain: 'shady' }, numberOf), 'new set from v1');
     assert.equal(originLabel({ kind: 'plan', from: 'a' }, numberOf), 'described again');
+});
+
+test('a description sent before the points waits for Plan my ride when it holds a wish; questions alone go on', () => {
+    assert.equal(holdsWish('quiet streets with trees', null), true);
+    assert.equal(holdsWish('Will it rain?', null), false);
+    assert.equal(holdsWish('Will it rain?\nalong the river please', null), true);
+    assert.equal(holdsWish('', { thumb: 'x' }), true);
+    assert.equal(holdsWish('', null), false);
+    assert.equal(quoteWish('  quiet\nstreets  ', null), '“quiet streets”');
+    assert.equal(quoteWish('a'.repeat(80), null).length, 60);      // 57 letters, an ellipsis and the quotes
+    assert.equal(quoteWish('trees', { thumb: 'x' }), '“trees” and your photo');
 });

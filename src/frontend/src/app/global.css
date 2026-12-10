@@ -34,11 +34,14 @@
     --danger-fill: #fdeeec;
     --bubble: #e4e4e9;                        /* the rider's own words in the conversation */
 
-    /* Corners: one tight scale (no full pills): 6 px small bits, 8 px rows and controls, 10 px menus, 16 px boxes */
+    /* Corners: one tight scale (no full pills, nothing round but dots and switches): 6 px small bits (tags, the chips in
+       the points row), 8 px rows and controls (buttons, options, the tick), 10 px menus, message bubbles and notes, 12 px
+       cards and boxes (the message box, the points row, Next, a route), 16 px floating panels and dialogs */
     --r-xs: 6px;
     --r-sm: 8px;
     --r-ctl: 8px;
     --r-md: 10px;
+    --r-box: 12px;
     --r-lg: 16px;
     --r-pill: 999px;
 
@@ -119,7 +122,22 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .map-overlay.zooming { opacity: 0; }
 .hex-field { pointer-events: none; }
 .leaflet-container { font-family: inherit; }        /* Leaflet's own stylesheet would set Helvetica on things in the map */
-.map .leaflet-control-attribution { font-size: 10px; color: var(--ink-3); background: var(--frost); border-radius: var(--r-xs) 0 0 0; }
+/* The map's credits (HexMap): shown for a few seconds when the map opens or changes style, then folded into a small "i" */
+.map-credits {
+    position: absolute; right: 4px; bottom: calc(env(safe-area-inset-bottom, 0px) + 4px); z-index: 3;
+    display: flex; align-items: center; gap: 4px; font-size: 10px; line-height: 16px; color: var(--ink-3);
+}
+.map-credits-text {
+    padding: 0 6px; border-radius: var(--r-xs); background: var(--frost); white-space: nowrap;
+    opacity: 0; visibility: hidden; transition: opacity 240ms ease, visibility 0s linear 240ms;
+}
+.map-credits.open .map-credits-text { opacity: 1; visibility: visible; transition: opacity 240ms ease; }
+.map-credits-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.map-credits-toggle {
+    width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: var(--frost); color: var(--ink-3);
+    font: italic 600 10px/16px Georgia, serif; cursor: pointer;
+}
+.map-credits-toggle:hover, .map-credits.open .map-credits-toggle { color: var(--ink); }
 
 /* ---- Floating surfaces ------------------------------------------------------------------------------------------- */
 .ctl-button, .segmented, .legend, .menu-button, .zoom-pair {
@@ -343,7 +361,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .composer {
     position: relative; z-index: 1;
     display: flex; align-items: flex-end; gap: 8px;
-    min-height: 56px; padding: 10px 10px 10px 18px; border-radius: var(--r-lg);
+    min-height: 56px; padding: 10px 10px 10px 18px; border-radius: var(--r-box);
     background: var(--surface);
     box-shadow: var(--bevel), var(--hairline), var(--float-lg);
     transition: box-shadow 200ms ease;
@@ -396,9 +414,9 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     background: conic-gradient(from var(--spin),
         transparent 0deg, transparent 45deg, #5b7cff 105deg, #a98bff 160deg, #f27fc0 225deg, #ff8a3d 295deg, transparent 350deg);
 }
-.glow-halo { inset: -5px; z-index: 0; border-radius: calc(var(--r-lg) + 5px); filter: blur(15px); }
+.glow-halo { inset: -5px; z-index: 0; border-radius: calc(var(--r-box) + 5px); filter: blur(15px); }
 .glow-rim {
-    inset: -1px; z-index: 2; padding: 1.5px; border-radius: calc(var(--r-lg) + 1px);
+    inset: -1px; z-index: 2; padding: 1.5px; border-radius: calc(var(--r-box) + 1px);
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
@@ -461,7 +479,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .sm-note { margin: 4px 10px 8px; font-size: 12.5px; line-height: var(--lead-tight); color: var(--ink-4); }
 .sm-side .sm-item small { margin-left: auto; font-size: 12px; color: var(--ink-4); font-variant-numeric: tabular-nums; }
 .sm-side em {
-    margin-left: 8px; padding: 2px 7px; border-radius: var(--r-pill); background: var(--fill);
+    margin-left: 8px; padding: 2px 7px; border-radius: var(--r-xs); background: var(--fill);
     font-style: normal; font-size: 11px; font-weight: 550; color: var(--ink-3); vertical-align: 1px;
 }
 .sm-two > span small { display: block; margin: 2px 0 0; font-size: 12px; color: var(--ink-4); }
@@ -469,7 +487,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 /* The box becomes "ask about this route": like a drop falling into water, it swells for a moment, a ring spreads out
    (then a fainter second one) and a brief light passes over it. Clear, and quickly gone. */
 .ripple, .ripple::after {
-    position: absolute; inset: -1px; z-index: 3; pointer-events: none; border-radius: calc(var(--r-lg) + 1px);
+    position: absolute; inset: -1px; z-index: 3; pointer-events: none; border-radius: calc(var(--r-box) + 1px);
     animation: ripple-out 900ms var(--press) forwards;
 }
 .ripple::after { content: ""; inset: 0; animation-delay: 160ms; opacity: 0.6; }
@@ -491,18 +509,44 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 @keyframes rim-out { 0% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes halo-out { 0% { opacity: 1; transform: scale(1); } 30% { opacity: 1; transform: scale(1.03); } 100% { opacity: 0; transform: scale(1.02); } }
 
-/* ---- "Adjust start / end" above a point, and the map while a point is being moved ---------------------------------- */
-.point-menu { position: absolute; left: 0; top: 0; width: 0; height: 0; }
-.point-menu-button {
-    position: absolute; left: 0; bottom: 14px; translate: -50% 0; transform-origin: 50% calc(100% + 14px); pointer-events: auto;
-    display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px; white-space: nowrap;
-    border: 0; border-radius: var(--r-ctl); background: var(--surface); color: var(--ink); font-size: 12.5px; font-weight: 550;
-    box-shadow: var(--bevel), var(--hairline), var(--float);
-    transition: scale var(--spring-bounce-dur) var(--spring-bounce), opacity 200ms ease, transform 160ms var(--press);
-}
-@starting-style { .point-menu-button { scale: 0.7; opacity: 0; } }
-.point-menu-button:active { transform: scale(0.96); }
+/* ---- The map while a tap places a point, and a point held to move it -------------------------------------------- */
 .app[data-adjusting] .leaflet-container, .app[data-adjusting] .leaflet-grab, .app[data-adjusting] .leaflet-interactive { cursor: crosshair; }
+/* a point that can be picked up (HexMap holdToMove): pressed it sinks a little, carried it lifts off the map and follows the
+   pointer; "Drag to move" over it after a moment (a mouse), or "Hold to move" for a while after a tap (a touch screen) */
+.leaflet-marker-icon.point-hold { pointer-events: auto; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* easy to take: the area that picks a point up reaches well around the pin's head */
+.map-pin.point-hold::before { content: ''; position: absolute; inset: -7px -9px 3px; border-radius: 50% 50% 40% 40%; }
+/* the words over a point: drag it (a mouse), or hold it (a finger) */
+@media (hover: hover) { .hold-tip .tip-touch { display: none; } }
+@media (hover: none) { .hold-tip .tip-mouse { display: none; } }
+.point-hold > :first-child { transition: transform 200ms var(--press), filter 200ms ease; }
+.point-hold[data-held="press"] > :first-child { transform: scale(0.92); }
+.point-hold[data-held="lifted"] > :first-child { transform: translateY(-10px) scale(1.12); filter: drop-shadow(0 8px 6px rgba(0, 0, 0, 0.3)); }
+.point-hold[data-held="lifted"] .pin-ground { transform: translateX(-50%) scale(1.6); opacity: 0.55; }
+.leaflet-container.point-dragging, .leaflet-container.point-dragging .point-hold { cursor: grabbing; }
+.hold-tip {
+    position: absolute; left: 50%; bottom: calc(100% + 6px); translate: -50% 0; padding: 4px 8px; border-radius: 7px; white-space: nowrap;
+    background: rgba(20, 20, 22, 0.86); color: #fff; font-size: 11.5px; font-style: normal; font-weight: 550; pointer-events: none;
+    opacity: 0; transform: translateY(3px); transition: opacity 150ms ease, transform 150ms var(--press);
+}
+@media (hover: hover) { .point-hold:hover:not([data-held]) .hold-tip { opacity: 1; transform: none; transition-delay: 450ms; } }
+.point-hold[data-tip]:not([data-held]) .hold-tip { opacity: 1; transform: none; }
+
+/* A click on the map drops a point now: two rings ripple out from the mouse pointer, in the colour of that point (page.jsx
+   tapCursor; moved with `translate`, so the rings' own scale is free to animate) */
+.tap-cursor { position: absolute; top: 0; left: 0; z-index: 4; width: 0; height: 0; pointer-events: none; opacity: 0; transition: opacity 120ms ease; }
+.tap-cursor[data-on] { opacity: 1; }
+.tap-cursor::before, .tap-cursor::after {
+    content: ''; position: absolute; left: -15px; top: -15px; width: 30px; height: 30px; box-sizing: border-box; border-radius: 50%;
+    border: 2px solid var(--tap-c, #fff); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+    animation: tap-ripple 1.8s cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+.tap-cursor::after { animation-delay: 0.9s; }
+@keyframes tap-ripple { 0% { transform: scale(0.25); opacity: 0; } 12% { opacity: 1; } 100% { transform: scale(1.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+    .tap-cursor::before { animation: none; transform: scale(0.7); opacity: 0.9; }
+    .tap-cursor::after { display: none; }
+}
 
 /* ---- Route card over the line ------------------------------------------------------------------------------------
    The card springs out of the point on the line. On a pinned card, two drops flow out of its right end: the shapes
@@ -784,12 +828,12 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .msg-user { display: flex; flex-direction: column; align-items: flex-end; }
 .msg-user:not(:first-child) { margin-top: 8px; }
 .ask {
-    max-width: 88%; padding: 8px 13px; border-radius: var(--r-lg); background: var(--bubble);
+    max-width: 88%; padding: 8px 13px; border-radius: var(--r-md); background: var(--bubble);
     font-size: 14px; line-height: var(--lead); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .msg-user .msg-actions { margin: 3px -7px 0 0; }
 /* A photo the rider sent with (or instead of) words, above them */
-.ask-photo { display: block; max-width: min(200px, 88%); max-height: 200px; margin-bottom: 4px; border-radius: var(--r-lg); object-fit: cover; box-shadow: var(--hairline); }
+.ask-photo { display: block; max-width: min(200px, 88%); max-height: 200px; margin-bottom: 4px; border-radius: var(--r-md); object-fit: cover; box-shadow: var(--hairline); }
 .turn-break { width: 100%; height: 1px; margin: 6px 0; border: 0; background: var(--line); }
 
 /* Actions under a message (copy, quote, retry): quiet icons that show on hover, and always on the latest reply */
@@ -838,15 +882,59 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .scores dd { margin: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
 .result { display: flex; flex-direction: column; gap: 8px; }
-.route-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
-.route-list button {
-    width: 100%; display: flex; gap: 10px; align-items: baseline; padding: 4px 8px; margin-left: -8px; border: 0; border-radius: var(--r-xs);
-    background: transparent; text-align: left; font-size: 13px; color: var(--ink-3);
-    transition: background 150ms ease, color 150ms ease;
+.route-list { list-style: none; margin: 2px -14px; padding: 0; display: grid; gap: 8px; }
+/* A route: its row is one button (name with km · time on the right, the reason under it, the details under that). With the
+   pointer over it, and while it is selected, it lifts into a card, and its tick grows out of the card's right edge and
+   settles inside it, in the corner: a drop under the "goo" filter (as on the map's route card) bulges out of the edge
+   and sinks in, while the white square with the check slides in from the edge on top. Every line is 20px high; the text
+   keeps clear of the corner, so nothing moves when the tick comes. */
+.route-row { position: relative; }
+.rr-shadow {
+    position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 180ms ease;
+    filter: drop-shadow(0 0 0.6px rgba(0, 0, 0, 0.3)) drop-shadow(0 4px 12px rgba(30, 30, 60, 0.12));
 }
-.route-list button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.7); box-shadow: var(--pressed); color: var(--ink-2); }
-.route-name { flex: none; min-width: 92px; font-weight: 600; color: var(--ink); }
-.route-list button > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-row:is(:hover, :focus-within, [data-selected]) .rr-shadow { opacity: 1; }
+.rr-goo { position: absolute; inset: -14px; filter: url(#goo); }
+.rr-blob { position: absolute; background: var(--surface); }
+.rr-card { inset: 14px; border-radius: var(--r-box); }
+/* the drop: its middle on the card's edge (a bump), then in the corner (inside the card, where it melts away) */
+.rr-dot {
+    top: 23px; right: 23px; width: 30px; height: 30px; border-radius: var(--r-ctl);
+    transform: translateX(26px) scale(0.45); transition: transform var(--spring-bounce-dur) var(--spring-bounce);
+}
+.route-row:is(:hover, :focus-within, [data-selected], [data-ticked]) .rr-dot { transform: none; }
+.route-main {
+    position: relative; width: 100%; display: grid; padding: 14px 50px 14px 14px; border: 0; border-radius: var(--r-box); background: transparent;
+    text-align: left; font: inherit; line-height: 20px; color: var(--ink-3); cursor: pointer;
+}
+.route-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 12px; }
+.route-size { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.route-why { margin-top: 4px; padding-left: 22px; font-size: 13px; color: var(--ink-3); }
+/* the details fold open under the reason, past a hairline */
+.route-details { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 260ms var(--press); }
+.route-row[data-open] .route-details { grid-template-rows: 1fr; }
+.route-details > span { overflow: hidden; display: grid; row-gap: 4px; padding-left: 22px; font-size: 12.5px; color: var(--ink-3); }
+.route-details > span::before { content: ''; height: 1px; margin: 12px 0 8px; background: var(--line); }
+/* the tick: a raised white square in the card's corner, as far from the top as from the right; in the route's colour once
+   ticked */
+.route-tick {
+    position: absolute; top: 9px; right: 9px; z-index: 1; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--r-ctl);
+    display: grid; place-items: center; background: var(--surface); color: var(--ink-2); cursor: pointer;
+    box-shadow: var(--hairline), 0 1px 3px rgba(0, 0, 0, 0.1);
+    opacity: 0; pointer-events: none; transform: translateX(26px) scale(0.45);
+    transition: transform var(--spring-bounce-dur) var(--spring-bounce), opacity 120ms ease, scale 160ms var(--press);
+}
+.route-row:is(:hover, :focus-within, [data-selected], [data-ticked]) .route-tick {
+    opacity: 1; pointer-events: auto; transform: none;
+    transition: transform var(--spring-bounce-dur) var(--spring-bounce) 40ms, opacity 200ms ease 60ms, scale 160ms var(--press);
+}
+.route-tick[aria-pressed="true"] { color: var(--c); }
+.route-tick:active { scale: 0.9; }
+@media (hover: hover) { .route-tick:hover:not([aria-pressed="true"]) { color: var(--ink); } }
+@media (prefers-reduced-motion: reduce) {
+    .rr-dot, .route-tick, .route-row:is(:hover, :focus-within, [data-selected], [data-ticked]) .route-tick, .route-details { transition: opacity 150ms ease; }
+}
+.route-name { flex: none; font-size: 14px; font-weight: 600; color: var(--ink); }
 .route-name::before { content: ""; display: inline-block; width: 14px; height: 3px; margin-right: 8px; border-radius: 2px; vertical-align: middle; background: var(--c); }
 .route-name.dashed::before { background: repeating-linear-gradient(90deg, var(--c) 0 4px, transparent 4px 7px); }
 .note { font-size: 12.5px; color: var(--ink-4); }
@@ -857,7 +945,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .guide b { font-weight: 650; }
 .next {
     display: grid; grid-template-columns: 24px 1fr; column-gap: 10px; row-gap: 2px; align-items: start;
-    margin-top: 2px; padding: 12px 14px 13px; border-radius: 12px;
+    margin-top: 2px; padding: 12px 14px 13px; border-radius: var(--r-box);
     background: color-mix(in srgb, var(--ink) 5%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
     font-size: 15px; line-height: 1.45; color: var(--ink);
@@ -865,6 +953,9 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .next-ico { grid-row: 1; grid-column: 1; width: 24px; height: 24px; display: grid; place-items: center; }
 .next-title { grid-row: 1; grid-column: 2; justify-self: start; font-size: 15px; font-weight: 650; line-height: 24px; letter-spacing: -0.005em; }
 .next-body { grid-column: 2; display: grid; gap: 5px; }
+/* the go button under the words (Plan my ride): a bigger pill, the panel's main action */
+.next-actions { display: flex; margin-top: 6px; }
+.pill.go { height: 34px; padding: 0 18px; font-size: 14px; font-weight: 600; }
 .next-needle, .next-sway { transform-box: view-box; transform-origin: 12px 12px; }
 .next-needle { animation: needle-find 1200ms both; }
 .next-sway { animation: needle-sway 5200ms ease-in-out 1200ms infinite; }
@@ -889,7 +980,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .choice, .setup { display: flex; flex-direction: column; gap: 8px; }
 .choice-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill {
-    height: 30px; padding: 0 13px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink);
+    height: 30px; padding: 0 13px; border: 0; border-radius: var(--r-ctl); background: var(--surface); color: var(--ink);
     box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06); font: inherit; font-size: 13px; font-weight: 550; white-space: nowrap;
     cursor: pointer; transition: transform 160ms var(--press), background-color 150ms ease;
 }
@@ -925,7 +1016,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .lineage-label { margin-right: 3px; }
 .lineage-arrow { color: var(--ink-4); font-size: 11px; }
 .lineage-chip {
-    height: 24px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink-2);
+    height: 24px; padding: 0 10px; border: 0; border-radius: var(--r-xs); background: var(--surface); color: var(--ink-2);
     box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.05); font: inherit; font-size: 12.5px; font-weight: 600;
     font-variant-numeric: tabular-nums; cursor: pointer; transition: transform 160ms var(--press), background-color 150ms ease, color 150ms ease;
 }
@@ -933,7 +1024,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .lineage-chip[aria-pressed="true"] { background: var(--solid); color: var(--on-solid); box-shadow: none; }
 @media (hover: hover) { .lineage-chip:hover:not([aria-pressed="true"]) { background: var(--fill); } }
 .lineage-prompt {
-    padding: 8px 11px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent);
+    padding: 8px 11px; border-radius: var(--r-md); background: color-mix(in srgb, var(--ink) 5%, transparent);
     font-size: 13.5px; line-height: 1.45; color: var(--ink-2); animation: lineage-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 .lineage-prompt b { margin-right: 4px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -944,7 +1035,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
    the map is lit. */
 .version-tag {
     display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin: 16px 0 4px; padding: 8px 10px 8px 9px;
-    border: 0; border-radius: 12px; background: var(--surface); box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.05);
+    border: 0; border-radius: var(--r-box); background: var(--surface); box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.05);
     font: inherit; text-align: left; color: var(--ink-3); cursor: pointer;
     transition: transform 160ms var(--press), background-color 150ms ease, box-shadow 150ms ease;
 }
@@ -954,7 +1045,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     box-shadow: inset 0 0 0 1px color-mix(in srgb, #3f74ff 30%, transparent);
 }
 .version-n {
-    flex: none; height: 24px; display: inline-grid; place-items: center; padding: 0 9px; border-radius: 999px;
+    flex: none; height: 24px; display: inline-grid; place-items: center; padding: 0 9px; border-radius: var(--r-xs);
     background: var(--bubble); font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink-2);
     transition: background-color 150ms ease, color 150ms ease;
 }
@@ -973,7 +1064,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 /* While an earlier version is on the map: which one, under the message it was asked with */
 .viewing-note {
-    display: grid; gap: 4px; padding: 9px 12px; border-radius: 10px; font-size: 13px; color: var(--ink-2);
+    display: grid; gap: 4px; padding: 9px 12px; border-radius: var(--r-md); font-size: 13px; color: var(--ink-2);
     background: color-mix(in srgb, #3f74ff 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, #3f74ff 22%, transparent);
     animation: lineage-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
@@ -1074,7 +1165,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 .home-ideas {
     position: absolute; top: 100%; left: 0; right: 0; margin: 0; padding: 6px 0 8px; list-style: none;
-    background: var(--surface); border-radius: 0 0 var(--r-lg) var(--r-lg);
+    background: var(--surface); border-radius: 0 0 var(--r-box) var(--r-box);
     box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.13), 0 8px 18px -6px rgba(0, 0, 0, 0.14), 0 26px 52px -18px rgba(0, 0, 0, 0.3);
     clip-path: inset(0 -80px -80px -80px);
     animation: ideas-in 180ms var(--press);
@@ -1114,11 +1205,11 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
-.catch.rim.thick { inset: -1.5px; padding: 2.25px; border-radius: calc(var(--r-lg) + 1.5px); }
-.catch.rim.thin { inset: -0.5px; padding: 1px; border-radius: calc(var(--r-lg) + 0.5px); }
+.catch.rim.thick { inset: -1.5px; padding: 2.25px; border-radius: calc(var(--r-box) + 1.5px); }
+.catch.rim.thin { inset: -0.5px; padding: 1px; border-radius: calc(var(--r-box) + 0.5px); }
 .catch.halo { z-index: 0; }
-.catch.halo.near { inset: -7px -10px; border-radius: calc(var(--r-lg) + 8px); filter: blur(6px); }
-.catch.halo.far { inset: -11px -8px; border-radius: calc(var(--r-lg) + 11px); filter: blur(12px); }
+.catch.halo.near { inset: -7px -10px; border-radius: calc(var(--r-box) + 8px); filter: blur(6px); }
+.catch.halo.far { inset: -11px -8px; border-radius: calc(var(--r-box) + 11px); filter: blur(12px); }
 .sweep { position: absolute; top: 0; bottom: 0; width: 60%; will-change: transform; }
 .sweep.l { left: 0; transform: translateX(-88%); }
 .sweep.r { right: 0; transform: translateX(88%); }
@@ -1277,7 +1368,6 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .ctl-button:hover:not(.on):not(:disabled) { box-shadow: var(--bevel), var(--hairline), var(--float-hover); }
     .ctl-button:hover:not(:disabled) .mb-chevron { color: inherit; }
     .segmented button:hover:not(.on) { color: var(--ink-2); }
-    .route-list button:hover:not([aria-pressed="true"]) { background: rgba(255, 255, 255, 0.55); }
     .ri-action:hover:not(.on) { color: var(--ink); }
     .convo-close:hover { color: var(--ink); background: rgba(0, 0, 0, 0.05); }
     .home-explore:hover { color: var(--ink); }
@@ -1336,7 +1426,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .status { top: calc(env(safe-area-inset-top, 0px) + 10px + var(--dock-h, 52px) + 10px); bottom: auto; max-width: calc(100% - 24px); }
     .map-controls { top: calc(env(safe-area-inset-top, 0px) + 10px + var(--dock-h, 52px) + 48px); right: 12px; transform: none; }
     .segmented button { padding: 8px 12px; }
-    .map .leaflet-control-attribution { font-size: 9px; margin-bottom: env(safe-area-inset-bottom, 0px); }
+    .map-credits { font-size: 9px; }
 
     .convo { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 48vh; border-radius: var(--r-lg) var(--r-lg) 0 0; transform: translateY(24px); transform-origin: bottom center; }
     .convo-scroll { padding: 44px 20px calc(env(safe-area-inset-bottom, 0px) + 24px); }
@@ -1380,7 +1470,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 /* ---- The points of the ride: one row of chips just above the message box (RoutePicker), in riding order ------------ */
 .route-picker {
     position: relative; z-index: 2; box-sizing: border-box; display: flex; align-items: center; gap: 6px;
-    padding: 6px; background: var(--surface); border-radius: 14px; container: picker / inline-size;
+    padding: 6px; background: var(--surface); border-radius: var(--r-box); container: picker / inline-size;
     /* the message box below is the main thing: no drop shadow here, so nothing falls across the box; and the fields sit
        over the box's glow, so its light never tints them */
     box-shadow: var(--bevel), var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.1);
@@ -1390,7 +1480,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 /* A chip shares the row with the others (flex 1 each); the one being filled takes more, an empty destination a little
    more (room for "Same as start"). Narrower than 76px it shows only its mark (the container query below). */
 .rp-chip {
-    position: relative; flex: 1 1 0; min-width: 34px; height: 34px; box-sizing: border-box; border-radius: 9px;
+    position: relative; flex: 1 1 0; min-width: 34px; height: 34px; box-sizing: border-box; border-radius: var(--r-xs);
     background: var(--fill); container: rp / inline-size;
     transition: flex-grow 260ms var(--press), transform 220ms var(--press), background-color 150ms ease, box-shadow 150ms ease;
 }
@@ -1432,12 +1522,25 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 /* "Same as start" inside the empty destination: one press makes the ride a round trip */
 .rp-same {
     flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px 0 7px; margin-right: -3px;
-    border: 0; border-radius: 7px; background: var(--surface); color: var(--ink-3); box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06);
+    border: 0; border-radius: var(--r-xs); background: var(--surface); color: var(--ink-3); box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06);
     font: inherit; font-size: 12px; font-weight: 550; white-space: nowrap; cursor: pointer;
     transition: color 150ms ease, transform 160ms var(--press);
 }
 .rp-chip:is(:focus-within, [data-armed]) .rp-same { background: var(--fill); box-shadow: none; }
 .rp-same:active { transform: scale(0.96); }
+/* "Use my location" inside an empty field: the locate mark; it pulses while the position is being found. In a stop it
+   keeps clear of the × that removes the stop. */
+.rp-here {
+    flex: none; display: grid; place-items: center; width: 26px; height: 24px; margin-right: -3px; padding: 0; border: 0;
+    border-radius: var(--r-xs); background: transparent; color: var(--ink-4); cursor: pointer;
+    transition: color 150ms ease, background-color 150ms ease, transform 160ms var(--press);
+}
+.rp-chip[data-kind="via"] .rp-here { margin-right: 17px; }
+.rp-here:active { transform: scale(0.92); }
+.rp-here[data-locating] { color: #1a73e8; animation: rp-locating 1s ease-in-out infinite; }
+@keyframes rp-locating { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .rp-here[data-locating] { animation: none; } }
+@media (hover: hover) { .rp-here:hover { color: #1a73e8; background: color-mix(in srgb, #1a73e8 10%, transparent); } }
 /* The round trip's end: back at the start; without stops it holds the length */
 .rp-chip.rp-back { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
 .rp-back-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); font-size: 13.5px; }
@@ -1454,7 +1557,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 @container rp (max-width: 76px) {
     .rp-in { justify-content: center; padding: 0; }
     .rp-in input { position: absolute; width: 1px; opacity: 0; }
-    .rp-x, .rp-same, .rp-back-label { display: none; }
+    .rp-x, .rp-same, .rp-here, .rp-back-label { display: none; }
 }
 @container rp (max-width: 200px) { .rp-same { width: 26px; padding: 0; justify-content: center; } .rp-same span { display: none; } }
 /* its name, over a chip too narrow to show it: after a moment, then at once while moving along the row */
@@ -1468,7 +1571,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .rp-tip small { display: block; margin-top: 2px; font-size: 11px; opacity: 0.6; }
 @keyframes rp-tip-in { from { opacity: 0; transform: translateY(2px) scale(0.97); } }
 .rp-add {
-    flex: none; display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 10px 0 8px; border: 0; border-radius: 9px;
+    flex: none; display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 10px 0 8px; border: 0; border-radius: var(--r-xs);
     background: transparent; color: var(--ink-3); font: inherit; font-size: 12.5px; font-weight: 550; white-space: nowrap; cursor: pointer;
     transition: background-color 150ms ease, color 150ms ease, transform 160ms var(--press);
 }
@@ -1481,7 +1584,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 .rp-list {
     position: absolute; bottom: calc(100% + 10px); left: 0; right: 0; z-index: 5; margin: 0; padding: 4px; list-style: none; background: var(--surface);
-    border-radius: 12px; box-shadow: var(--bevel), var(--hairline), var(--float-lg); max-height: 260px; overflow-y: auto;
+    border-radius: var(--r-box); box-shadow: var(--bevel), var(--hairline), var(--float-lg); max-height: 260px; overflow-y: auto;
 }
 .rp-list button {
     display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink);
@@ -1491,21 +1594,20 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .rp-list small { display: block; font-size: 11.5px; color: var(--ink-4); }
 .rp-note { padding: 5px 10px; font-size: 11.5px; color: var(--ink-4); }
 .rp-actions { flex: none; display: flex; gap: 6px; }
-.rp-cancel, .rp-confirm { border: 0; border-radius: 9px; padding: 8px 16px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.rp-cancel { background: transparent; color: var(--ink-4); }
-.rp-confirm { display: inline-flex; align-items: center; gap: 7px; background: var(--solid); color: var(--on-solid); }
-.rp-confirm:disabled { opacity: 0.35; cursor: default; }
-.rp-confirm .spinner { width: 14px; height: 14px; }
-/* the numbered stops on the map */
-/* The start and destination on the map (HexMap): a coloured dot in a white ring */
-.point-dot { display: grid; place-items: center; }
-.point-dot span { display: block; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; border: 3px solid #fff; }
-.stop-pin { display: grid; place-items: center; }
-.stop-pin span {
-    display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: #f5a524; color: #fff;
-    font-size: 10.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
-    box-shadow: 0 0 0 2.5px #fff, 0 1px 4px rgba(0, 0, 0, 0.35);
+.rp-cancel { border: 0; border-radius: var(--r-ctl); padding: 8px 16px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    background: transparent; color: var(--ink-4); }
+/* The points: glossy pins standing on their tips (HexMap pinHtml), a white disc in the head (a stop's number on it, or the
+   start's or destination's colour), a soft shadow on the ground; the start and destination are the smaller ones */
+.map-pin { position: relative; }
+.map-pin .pin-body { position: absolute; inset: 0; z-index: 1; filter: drop-shadow(0 2px 1.5px rgba(0, 0, 0, 0.35)); }
+.map-pin svg { display: block; overflow: visible; }
+.map-pin .pin-disc { fill: #fff; stroke: rgba(0, 0, 0, 0.14); stroke-width: 0.6; }
+.map-pin text { font-size: 11px; font-weight: 750; font-family: inherit; font-variant-numeric: tabular-nums; }
+.map-pin .pin-ground {
+    position: absolute; left: 50%; bottom: 0; width: 14px; height: 5px; border-radius: 50%; transform: translateX(-50%);
+    background: radial-gradient(closest-side, rgba(0, 0, 0, 0.45), transparent); transition: transform 200ms var(--press), opacity 200ms ease;
 }
+.map-pin .hold-tip { bottom: calc(100% + 2px); }
 @media (prefers-reduced-motion: reduce) {
     .rp-chip, .rp-strip[data-sorting] .rp-chip { transition: background-color 150ms ease, box-shadow 150ms ease; }
     .rp-tip { animation-name: fade-in; }
@@ -1572,6 +1674,15 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 .map-corner > * { position: relative; }
 .ctl-button.ctl-square { width: 36px; padding: 0; justify-content: center; }
+/* The street photos switch (MapCorner): on, it is lit and pressed in, like a pressed button anywhere in the app (solid);
+   off, it floats as the other controls do, its camera muted and struck through */
+.ctl-button.photo-switch { position: relative; color: var(--ink-4); }
+.ctl-button.photo-switch.on { background: var(--solid); color: var(--on-solid); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), var(--hairline); }
+.photo-slash { position: absolute; inset: 0; margin: auto; fill: none; stroke-linecap: round; pointer-events: none; }
+.photo-slash path { stroke: currentColor; stroke-width: 1.6; stroke-dasharray: 20; stroke-dashoffset: 0; transition: stroke-dashoffset 220ms var(--press); }
+.photo-slash path.gap { stroke: var(--surface); stroke-width: 4.2; }
+.photo-switch.on .photo-slash path { stroke-dashoffset: 20; }
+@media (hover: hover) { .ctl-button.photo-switch.on:hover { color: var(--on-solid); opacity: 0.88; } }
 .zoom-pair { display: grid; width: 36px; border-radius: var(--r-ctl); overflow: hidden; }
 .zoom-pair button {
     height: 36px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--ink-2);
@@ -1623,6 +1734,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .lg-rows.short li:only-child { grid-column: 1 / -1; }
 .lg-rows.short li > :first-child { width: 30px; }
 .lg-rows.short li > .lg-dot { width: 14px; margin: 0 8px; }
+.lg-rows li > .lg-pin { flex: none; margin: 0 14px; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25)); }
+.lg-rows.short li > .lg-pin { margin: 0 9px; }
 
 /* ---- The rider's picture (Avatar) ------------------------------------------------------------------------------ */
 .avatar {
@@ -2010,9 +2123,108 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 :root[data-theme="dark"] .home-ideas { box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.15), 0 8px 18px -6px rgba(0, 0, 0, 0.5), 0 26px 52px -18px rgba(0, 0, 0, 0.65); }
 :root[data-theme="dark"] .composer:focus-within { box-shadow: var(--bevel), 0 0 0 1px rgba(255, 255, 255, 0.18), var(--float-lg); }
 :root[data-theme="dark"] .composer.failed textarea::placeholder, :root[data-theme="dark"] .composer.failed .composer-secret::placeholder { color: #ff8a85; }
-:root[data-theme="dark"] .route-list button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.08); }
 :root[data-theme="dark"] .home-auth-actions button { background: rgba(38, 38, 40, 0.72); border-color: var(--line); }
 :root[data-theme="dark"] .auth-error, :root[data-theme="dark"] .home-auth p.auth-error { color: #ff8aa8; }
-@media (hover: hover) {
-    :root[data-theme="dark"] .route-list button:hover:not([aria-pressed="true"]) { background: rgba(255, 255, 255, 0.05); }
+/* a route's card and its tick's drop: a step lighter than the panel (the goo filter needs a solid colour) */
+:root[data-theme="dark"] .rr-blob { background: #343437; }
+:root[data-theme="dark"] .route-tick { background: #3d3d41; }
+:root[data-theme="dark"] .route-details > span::before { background: rgba(255, 255, 255, 0.1); }   /* --line is the card's own grey */
+
+/* ---- The tour (components/Tutorial.jsx) ---------------------------------------------------------------------------
+   The page dims, except the parts a step is about: they are lit as they are, to their own edges and corners, with nothing
+   round them, the light fading softly into the dim just past their edges (a route on the map lights along its line). From one step to the next the lit places fade (out, and in
+   at the next parts), and nothing glides. Only the parts the step asks to press can be pressed (.tour-block covers the rest). The card is a floating panel (the same surface, corners and shadow as
+   the others). */
+.tour { position: fixed; inset: 0; z-index: 1500; pointer-events: none; }
+.tour-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.tour-dim { fill: rgba(12, 12, 16, 0.5); pointer-events: none; transition: fill 320ms ease; }
+.tour[data-dim="off"] .tour-dim { fill: rgba(12, 12, 16, 0); }
+.tour-hole { fill: #000000; opacity: 0; transition: opacity 220ms ease; }
+.tour-hole.on { opacity: 1; }
+.tour-hole.line { fill: none; stroke: #000000; stroke-width: 18px; stroke-linecap: round; stroke-linejoin: round; }
+.tour-block { fill: transparent; pointer-events: all; }
+/* routes on the map a step is about (in the map's overlay): traced for the tour to light, not drawn */
+.tour-traces { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.tour-trace { fill: none; stroke: none; }
+/* while the routes are first shown, the one to click is Best match: no route can be ticked yet */
+:root[data-tour-step="routes"] .route-tick, :root[data-tour-step="routes"] .rr-dot { visibility: hidden; }
+/* while routes are lit along their lines (compared, or a stretch a change made), the street photos and the route's card on the
+   map step aside: the light along a line would cut across them */
+:root:is([data-tour-step="compare"], [data-tour-step="changed"]) :is(.shot, .route-info) { visibility: hidden; }
+
+.tour-card {
+    position: fixed; left: 0; top: 0; width: min(344px, calc(100vw - 20px)); pointer-events: auto; overflow: hidden;
+    background: var(--surface); color: var(--ink); border-radius: var(--r-lg); box-shadow: var(--hairline), var(--float-lg);
+    animation: tour-card-in 220ms ease-out both;
+}
+@keyframes tour-card-in { from { opacity: 0; } }
+.tour-card[data-nudge="a"] { animation: tour-nudge-a 380ms var(--press); }
+.tour-card[data-nudge="b"] { animation: tour-nudge-b 380ms var(--press); }
+@keyframes tour-nudge-a { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
+@keyframes tour-nudge-b { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
+.tour-progress { height: 3px; background: var(--fill-2); }
+.tour-progress i { display: block; height: 100%; background: #f5a524; transform-origin: left; }
+.tour-in { padding: 14px 16px; }
+.tour-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--ink-4); }
+.tour-part { font-size: 11px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; }
+.tour-count { font-size: 12px; font-variant-numeric: tabular-nums; }
+.tour-title { margin: 6px 0 5px; font-size: 17px; font-weight: 650; line-height: var(--lead-tight); letter-spacing: var(--track-head); }
+.tour-body { margin: 0; font-size: 14.5px; line-height: var(--lead); letter-spacing: var(--track); color: var(--ink-2); }
+.tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.tour-grow { flex: 1; }
+.tour-skip {
+    padding: 6px 4px; border: 0; border-radius: var(--r-xs); background: none; font: inherit; font-size: 13.5px; color: var(--ink-4); cursor: pointer;
+    transition: color 160ms ease;
+}
+.tour-skip:hover { color: var(--ink); }
+.tour-go, .tour-do { height: 34px; padding: 0 16px; font-size: 14px; font-weight: 600; }
+.tour-chips { display: grid; gap: 6px; margin-top: 12px; }
+.tour-chip {
+    padding: 9px 12px; border: 0; border-radius: var(--r-md); background: var(--fill); box-shadow: var(--hairline);
+    font: inherit; font-size: 14px; line-height: var(--lead-tight); text-align: left; color: var(--ink); cursor: pointer;
+    transition: background 160ms ease, transform 160ms var(--press);
+}
+.tour-chip:hover { background: var(--fill-2); }
+.tour-chip:active { transform: scale(0.98); }
+.tour-chip:disabled { opacity: 0.5; cursor: default; transform: none; }
+/* how well routes fit, side by side: a bar each */
+.tour-compare { display: grid; gap: 7px; margin-top: 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--fill); }
+.tour-compare-cap { font-size: 12px; font-weight: 600; color: var(--ink-4); }
+.tour-bar { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-2); }
+.tour-bar[data-strong] { color: var(--ink); font-weight: 600; }
+.tour-bar-name { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tour-bar-name i { flex: none; width: 10px; height: 4px; border-radius: 2px; }
+.tour-bar-track { height: 8px; border-radius: 4px; background: var(--fill-2); overflow: hidden; }
+.tour-bar-track b { display: block; height: 100%; border-radius: 4px; background: var(--ink-4); transform-origin: left; }
+.tour-bar[data-strong] .tour-bar-track b { background: #f5a524; }
+.tour-bar-num { text-align: right; font-variant-numeric: tabular-nums; }
+.tour-compare-note { margin: 2px 0 0; font-size: 12.5px; line-height: var(--lead-tight); color: var(--ink-4); }
+.tour-tray { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.tour-photo {
+    flex: none; width: 116px; height: 78px; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; cursor: grab; touch-action: none;
+    box-shadow: var(--hairline), 0 4px 12px rgba(0, 0, 0, 0.18); transition: opacity 160ms ease;
+    animation: tour-wiggle 2800ms ease-in-out 700ms infinite;
+}
+.tour-photo img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.tour-photo[data-lifted] { opacity: 0.3; animation: none; }
+@keyframes tour-wiggle { 0%, 78%, 100% { transform: none; } 84% { transform: rotate(-3deg) translateY(-2px); } 90% { transform: rotate(2deg) translateY(-2px); } 95% { transform: none; } }
+.tour-tray-note { display: grid; gap: 4px; font-size: 13px; line-height: var(--lead-tight); color: var(--ink-4); }
+.tour-tray-note small { font-size: 11px; }
+.tour-ghost {
+    position: fixed; left: 0; top: 0; z-index: 1600; border-radius: var(--r-md); object-fit: cover; pointer-events: none;
+    box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35); rotate: -3deg; scale: 1.05;
+}
+.tour-ghost.back { transition: translate 300ms var(--press), rotate 300ms var(--press), scale 300ms var(--press); rotate: 0deg; scale: 1; }
+.tour-ghost.dropped { transition: opacity 200ms ease, scale 200ms var(--press); opacity: 0; scale: 0.6; }
+:root[data-tour-drop] .dock .composer { box-shadow: 0 0 0 2px #f5a524, var(--float); }
+
+/* the place a step asks to tap on the map: a dot in the point's colour, rings rippling out of it */
+.tour-ring { position: absolute; left: -26px; top: -26px; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; pointer-events: auto; }
+.tour-ring i { position: absolute; inset: 0; border-radius: 50%; }
+.tour-ring i:first-child { inset: 15px; background: var(--ring-c); box-shadow: 0 0 0 3px #ffffff, 0 2px 8px rgba(0, 0, 0, 0.35); transition: transform 160ms var(--press); }
+.tour-ring i:last-child { border: 2.5px solid #ffffff; animation: tour-ripple 1600ms cubic-bezier(0.23, 1, 0.32, 1) infinite; }
+.tour-ring:active i:first-child { transform: scale(0.88); }
+@keyframes tour-ripple { from { transform: scale(0.45); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+    .tour-ring i:last-child, .tour-photo { animation: none; }
 }

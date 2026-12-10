@@ -1,6 +1,7 @@
 // What the conversation says by itself, and how a message is sent, stage by stage (PLAN-conversation-flow.md):
 //   ① no points yet, ② a loop being set up: the words wait for the points (no model reads them), each with a fixed reply;
-//      a ride back to the start with no place to pass asks one round of questions on Confirm (a place to pass, or a length);
+//      there is no Confirm: once every point is set the shortest route is found by itself, and a ride back to the start with
+//      no place to pass asks one round of questions instead (a place to pass, or a length);
 //   ③ the shortest route is in, ④ routes are in and none is ticked: the API reads the message first (triage): a question goes
 //      to the advisor, a change to the routes on the map waits for a choice (a new set, or tick a route), a wish is planned;
 //   ⑤ a route is ticked: /route/refine, as before.
@@ -49,7 +50,7 @@ export function lengthReply(km, where) {
     return `Noted: about ${km} km. For a loop of that length, choose Same as start in the destination.`;
 }
 
-// ---------- A ride back to the start without a place to pass: one round of questions on Confirm (②) ----------
+// ---------- A ride back to the start without a place to pass: one round of questions, as soon as it is set (②) ----------
 
 export const LOOP_ASK = 'This ride comes back to where it starts. I\'d suggest adding a place to pass on the way: it gives the loop a clear shape. How would you like to go on?';
 export const LOOP_PICKS = { stop: 'Add a place to pass', loop: 'Just ride a loop' };     // the recommended one first
@@ -81,28 +82,48 @@ export function keptReply(topic, routesOnMap) {
 
 // ---------- The Next line under the newest reply: what to do now ----------
 
+// Words sent before the points (one message a line) hold a wish unless every line is a question; a photo is a wish. A wish
+// waits for "Plan my ride"; questions alone go on by themselves once the shortest route is in.
+export const holdsWish = (text, photo) => !!photo || (text || '').split('\n').some(line => line.trim() && !isQuestion(line));
+
+// A waiting description as the Next line quotes it: its words in quotes (cut short), or "your photo"
+export function quoteWish(text, photo) {
+    const words = (text || '').replace(/\s+/g, ' ').trim();
+    if (!words) return photo ? 'your photo' : 'your ride';
+    return `“${words.length > 60 ? `${words.slice(0, 57).trimEnd()}…` : words}”${photo ? ' and your photo' : ''}`;
+}
+
 // s.stage: 'setup' (the points), 'shortest' (③), 'routes' (④, none ticked), 'ticked' (⑤). For setup: s.origin, s.destination
 // (set or not), s.loop (back to the start), s.emptyStop (the number of the first empty stop, or 0), s.stops (filled),
 // s.round (the loop's round of questions: null, 'asked', 'loop', 'stop'), s.needsLength. s.kept: a question waiting for a
-// route. One line or several; null when a card in the conversation is the question.
+// route. For 'shortest': s.go, the description waiting for "Plan my ride" (quoteWish), and s.goKind: 'pending' (sent before
+// the points) or 'reuse' (the earlier routes' own, after the points moved). One line or several; null when a card in the
+// conversation is the question. The map comes first: tapping it is the quickest way to set a point.
 export function nextStep(s) {
     if (s.stage === 'setup') {
-        if (!s.origin) return 'Set where you start: search for a place, or tap the map.';
+        if (!s.origin) return 'Tap the map to set where you start, or search for a place.';
+        // every point set: the route is being found by itself (no Confirm), and a loop with no place to pass asks in a card
         if (s.loop) {
-            if (s.stops === 0 && (s.round === 'asked' || s.round === 'loop')) return null;      // the card asks
-            if (s.round === 'stop' && s.emptyStop) return `Search for the place to pass in stop ${s.emptyStop}, or tap the map. Then press Confirm.`;
-            if (s.stops > 0) return 'Press Confirm, and I\'ll find a loop through your stops and back.';
-            return 'Press Confirm, and I\'ll help you shape the loop.';
+            if (s.round === 'stop' && s.emptyStop) return `Tap the map to drop the place to pass in stop ${s.emptyStop}, or search for it, and I'll find a loop through it and back.`;
+            return null;
         }
         if (!s.destination) {
             return s.emptyStop === 1 && s.stops === 0
-                ? 'Add a place you\'d like to pass on the way (optional), then your destination: search for them, or tap the map.'
-                : 'Now your destination: search for it, or tap the map. To come back to the start, choose Same as start.';
+                ? 'Tap the map to drop a place you\'d like to pass on the way (recommended), then your destination. You can also search for them.'
+                : 'Now tap the map for your destination, or search for it. To come back to the start, choose Same as start.';
         }
-        return 'Press Confirm to see the shortest route.';
+        return null;
     }
     const kept = s.kept ? `“${s.kept}”` : '';
     if (s.stage === 'shortest') {
+        // a description is waiting (sent before the points, or the one the earlier routes were planned for): nothing costly
+        // starts until "Plan my ride" is pressed, so the points can still be moved
+        if (s.go) {
+            return [`Points look right? Press Plan my ride and I'll plan routes for ${s.go}.`,
+                s.goKind === 'reuse' ? 'You can still move the points, or describe a different ride.'
+                    : 'You can still move the points, or add to what you asked for.',
+                ...(kept ? [`Then tick one, and I'll answer ${kept} for it.`] : [])];
+        }
         return ['Tell me what you\'d like to ride past, or add a photo, and I\'ll plan a few routes.',
             ...(kept ? [`Then tick one, and I'll answer ${kept} for it.`] : [])];
     }

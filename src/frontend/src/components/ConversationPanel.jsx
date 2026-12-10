@@ -14,6 +14,7 @@ import { ROUTE_LABELS } from './palette';
 import { askedOf, labelsFor, lineage, originLabel, promptOf, recap, restoreNote } from '@/lib/versions.mjs';
 import { LOOP_ASK, LOOP_LENGTH_ASK, LOOP_PICKS, LOOP_PRESETS, TICK_TEXT, loopRange } from '@/lib/conversation.mjs';
 import { LOOP_DEFAULT_KM, LOOP_MAX_KM, LOOP_MIN_KM } from '@/lib/ride-points.mjs';
+import { rideTime, routeDetails, whyRoute } from '@/lib/route-words.mjs';
 import { useRouteColours } from './routeColours';
 import MemoryCard from '@/components/MemoryCard';
 
@@ -21,7 +22,6 @@ const pretty = name => name.replace(/_/g, ' ');
 const pct = value => `${Math.round(value * 100)}%`;
 const km = metres => `${(metres / 1000).toFixed(1)} km`;
 const signed = value => `${value > 0 ? '+' : '−'}${Math.abs(value).toFixed(2)}`;
-const signedPct = value => `${value < 0 ? '−' : '+'}${pct(Math.abs(value))}`;
 
 function list(parts) {
     return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
@@ -76,9 +76,10 @@ export function resultSummary(result) {
     const lead = result.refine
         ? `I changed your route into ${result.routes.length - 1} option${result.routes.length > 2 ? 's' : ''}.`
         : `I found ${result.routes.length} route${result.routes.length > 1 ? 's' : ''}.`;
+    const why = r => whyRoute(r, shortest, result.weights, { refine: !!result.refine });
     return [
-        `${lead} ${labels[best.kind]}: ${km(best.distance_m)}, ${pct(best.match)} match${best.kind !== 'shortest' ? ` (${labels.shortest.toLowerCase()} ${km(shortest.distance_m)}, ${pct(shortest.match)})` : ''}.`,
-        ...result.routes.map(r => `- ${labels[r.kind]}: ${km(r.distance_m)}${r.kind !== 'shortest' ? `, ${signedPct(r.detour)}` : ''}, ${pct(r.match)} match`),
+        `${lead} ${labels[best.kind]}: ${km(best.distance_m)}, about ${rideTime(best.distance_m)}. ${why(best)}`,
+        ...result.routes.map(r => `- ${labels[r.kind]}: ${km(r.distance_m)} · ${rideTime(r.distance_m)}. ${why(r)}`),
     ].join('\n');
 }
 
@@ -140,13 +141,6 @@ function Thinking({ running, steps, seconds }) {
     );
 }
 
-// The result in words: how many routes, why the selected one, and the options as a short list
-// "adds 0.8 km (+3%)" or "saves 1.2 km (−4%)"
-function lengthChange(route, base) {
-    const d = route.distance_m - base.distance_m;
-    return `${d >= 0 ? 'adds' : 'saves'} ${km(Math.abs(d))} (${signedPct(route.detour)})`;
-}
-
 // The versions this one came from, as chips under its routes ("Built from v1 → v2 → v3 now"). A chip shows that version
 // on the map (pressed again: back to the latest); the message it was asked with appears under the chips, and under that
 // which version is on the map (note). The last chip is this version, and shows what was asked for it.
@@ -176,66 +170,71 @@ function Lineage({ trail, current, viewing, onView, prompt, note }) {
     );
 }
 
-function Result({ result, selected, chosen, onSelect, onQuote, onRetry, latest, points, lineage: trail }) {
+// The result in words: how many routes, then the routes as a list. Each row has its length, about how long it takes and
+// one sentence on why it is offered; a click shows it on the map and opens its details under it (a second click closes
+// them). With the pointer over a row (and on the selected one) the row lifts into a card and its tick flows out of the
+// card's right end as a drop, as on the map's route card (the same "goo" filter): it makes the conversation about that route.
+function Result({ result, selected, chosen, onSelect, onChoose, onQuote, onRetry, latest, points, lineage: trail }) {
     const labels = labelsFor(result, ROUTE_LABELS);
     const refine = result.refine;
     const shortest = result.routes.find(r => r.kind === 'shortest');
-    const route = result.routes.find(r => r.kind === selected) || shortest;
-    const name = labels[route.kind];
-    const base = refine ? 'original' : 'shortest';
     const noBetter = !refine && result.weights.length > 0 && !result.improved;
     const colours = useRouteColours().ui;
+    const [open, setOpen] = useState(null);
+    useEffect(() => { setOpen(null); }, [result]);
     let i = 0;
     const rise = () => ({ '--i': i++ });
-
-    let summary;
-    if (route.kind === 'shortest') summary = refine ? `Your original route matches the new wish ${pct(route.match)}.` : `The shortest route matches your ride ${pct(route.match)}.`;
-    else if (route.alternative && !refine) summary = `The ${name} route takes different streets: ${km(route.distance_m - shortest.distance_m)} longer, ${pct(route.match)} match.`;
-    else summary = `The ${name.toLowerCase()} ${lengthChange(route, shortest)} and raises the match from ${pct(shortest.match)} to ${pct(route.match)}.`;
-
-    const compared = route.kind === 'shortest' ? [] : [...result.weights]
-        .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, 3)
-        .filter(w => shortest.profile?.[w.dimension] !== undefined && route.profile?.[w.dimension] !== undefined)
-        .map(w => {
-            const a = shortest.profile[w.dimension], b = route.profile[w.dimension];
-            const way = b > a + 0.01 ? 'more' : b < a - 0.01 ? 'less' : 'about the same';
-            return `${way} ${pretty(w.dimension)} (${a.toFixed(2)} → ${b.toFixed(2)})`;
-        });
+    const why = r => whyRoute(r, shortest, result.weights, { refine: !!refine });
 
     const options = result.routes.length - 1;
     const lead = refine
-        ? `I changed your route${options > 1 ? ' two ways: a small change and a bigger one' : ''}. ${summary}`
-        : `I found ${result.routes.length} route${result.routes.length > 1 ? 's' : ''}. ${summary}`;
+        ? `I changed your route${options > 1 ? ' two ways: a small change and a bigger one' : ''}.`
+        : `I found ${result.routes.length} route${result.routes.length > 1 ? 's' : ''}.`;
     const unsupported = refine?.unsupported?.length ? `I cannot change ${list(refine.unsupported)} yet, only the scenery and the length, so I left that out.` : '';
+    const nothingBetter = noBetter ? 'No route a little longer fits your ride better than the shortest one, so the others simply take different streets.' : '';
     const recapped = recap(points, result);
     const plain = [
-        recapped,
-        lead,
-        compared.length ? `Compared with the ${base} route it has ${list(compared)}.` : '',
-        unsupported,
-        ...result.routes.map(r => `${labels[r.kind]}: ${km(r.distance_m)}${r.kind !== 'shortest' ? `, ${signedPct(r.detour)}` : ''}, ${pct(r.match)} match`),
+        recapped, lead, unsupported, nothingBetter,
+        ...result.routes.map(r => `${labels[r.kind]}: ${km(r.distance_m)} · ${rideTime(r.distance_m)}. ${why(r)}`),
     ].filter(Boolean).join('\n');
 
     return (
         <section className="result msg">
             {recapped && <p className="recap rise" style={rise()}>{recapped}</p>}
             <p className="rise" style={rise()}>{lead}</p>
-            {compared.length > 0 && <p className="rise" style={rise()}>Compared with the {base} route it has {list(compared)}.</p>}
             {unsupported && <p className="rise" style={rise()}>{unsupported}</p>}
-            {noBetter && (
-                <p className="rise" style={rise()}>
-                    No route within {pct(result.max_detour)} extra length fits your ride better than the shortest one, so the others are simply different streets.
-                </p>
-            )}
+            {nothingBetter && <p className="rise" style={rise()}>{nothingBetter}</p>}
             <ul className="route-list rise" style={rise()}>
-                {result.routes.map(r => (
-                    <li key={r.kind}>
-                        <button type="button" aria-pressed={r.kind === selected} onClick={() => onSelect(r.kind)}>
-                            <span className={r.kind === 'shortest' ? 'route-name dashed' : 'route-name'} style={{ '--c': colours[r.kind] }}>{labels[r.kind]}</span>
-                            <span>{km(r.distance_m)}{r.kind !== 'shortest' && ` · ${signedPct(r.detour)}`} · {pct(r.match)} match</span>
-                        </button>
-                    </li>
-                ))}
+                {result.routes.map(r => {
+                    const name = labels[r.kind], isOpen = open === r.kind, ticked = chosen === r.kind;
+                    return (
+                        <li key={r.kind} className="route-row" data-kind={r.kind} data-selected={r.kind === selected || undefined} data-open={isOpen || undefined}
+                            data-ticked={ticked || undefined} data-tick={onChoose ? '' : undefined} style={{ '--c': colours[r.kind] }}>
+                            <div className="rr-shadow" aria-hidden="true">
+                                <div className="rr-goo"><span className="rr-blob rr-card" />{onChoose && <span className="rr-blob rr-dot" />}</div>
+                            </div>
+                            <button type="button" className="route-main" aria-pressed={r.kind === selected} aria-expanded={isOpen}
+                                onClick={() => { onSelect(r.kind); setOpen(isOpen ? null : r.kind); }}>
+                                <span className="route-head">
+                                    <span className={r.kind === 'shortest' ? 'route-name dashed' : 'route-name'}>{name}</span>
+                                    <span className="route-size">{km(r.distance_m)} · {rideTime(r.distance_m)}</span>
+                                </span>
+                                <span className="route-why">{why(r)}</span>
+                                <span className="route-details" aria-hidden={!isOpen}>
+                                    <span>{routeDetails(r, shortest, result.weights, { refine: !!refine }).map(line => <span key={line}>{line}</span>)}</span>
+                                </span>
+                            </button>
+                            {onChoose && (
+                                <button type="button" className="route-tick" aria-pressed={ticked}
+                                    aria-label={ticked ? `Untick the ${name} route` : `Tick the ${name} route`}
+                                    title={ticked ? 'Ticked: the conversation is about this route' : 'Tick this route to ask about it or fine-tune it'}
+                                    onClick={() => onChoose(r.kind)}>
+                                    <Icon name="check" size={17} />
+                                </button>
+                            )}
+                        </li>
+                    );
+                })}
             </ul>
             {trail && <div className="rise" style={rise()}><Lineage {...trail} /></div>}
             <p className="note rise" style={rise()}>
@@ -329,7 +328,7 @@ function Choice({ message, choice, onPlan, onTick }) {
     );
 }
 
-// A ride back to the start with no place to pass, on Confirm: a place to pass (recommended), or a loop of a length? The card
+// A ride back to the start with no place to pass, as soon as it is set: a place to pass (recommended), or a loop of a length? The card
 // stays live while the loop has no stop, so the other answer can still be picked (loop: the live cards and their actions).
 function LoopAsk({ message, loop }) {
     const live = loop?.askId === message.id;
@@ -381,7 +380,7 @@ function LoopLength({ message, loop }) {
 
 // What to do now, under the newest reply (lib/conversation.mjs nextStep): one line, or several, beside a compass whose
 // needle swings round each time the step changes (the box is keyed by its words)
-function NextStep({ next }) {
+function NextStep({ next, action = null }) {
     const lines = Array.isArray(next) ? next : [next];
     return (
         <div className="next rise">
@@ -394,7 +393,10 @@ function NextStep({ next }) {
                 </svg>
             </span>
             <b className="next-title">Next</b>
-            <div className="next-body">{lines.map(line => <p key={line}>{line}</p>)}</div>
+            <div className="next-body">
+                {lines.map(line => <p key={line}>{line}</p>)}
+                {action && <div className="next-actions"><button type="button" className="pill solid go" onClick={action.onClick}>{action.label}</button></div>}
+            </div>
         </div>
     );
 }
@@ -464,7 +466,7 @@ function ViewingNote({ viewing }) {
             <p>
                 <b>Viewing {viewing.name}</b>
                 {viewing.error ? ` · ${viewing.error}` : !viewing.ride ? ' · loading…'
-                    : route ? ` · ${labels[route.kind]}: ${km(route.distance_m)}, ${pct(route.match)} match` : ''}
+                    : route ? ` · ${labels[route.kind]}: ${km(route.distance_m)} · ${rideTime(route.distance_m)}` : ''}
             </p>
             {viewing.ride && <small>Click one of its routes and tick ✓ to go back to {viewing.name}, or type a change. Press it again for the latest.</small>}
         </div>
@@ -491,9 +493,9 @@ function GlowLayers() {
 
 export default function ConversationPanel({
     open, history = [], asked, askedImage, phase, plan, points = null, understood, progress, expand, result, selected, chosen, thinking, failure,
-    messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose, memories, onRemember, glow = 'off', pulse = 0,
+    rideId = null, messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose, memories, onRemember, glow = 'off', pulse = 0,
     versions = [], viewing = null, onView,
-    loop = null, guide = null, next = null, choice = null, onPlanChange, onTickChange,
+    loop = null, guide = null, next = null, nextAction = null, choice = null, onChoose = null, onPlanChange, onTickChange,
 }) {
     const versionOf = id => versions.find(v => v.id === id);
     const nameOf = id => versionOf(id)?.name;
@@ -568,6 +570,13 @@ export default function ConversationPanel({
         if (!el) return;
         el.scrollTo({ top: el.scrollHeight, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     }, [messages.length, pending, !!result, steps.length, advisorSteps.length, open, said, viewedId, history.length]);
+    // A ride opened from the list starts at its newest line, put there before it is drawn (not scrolled down to)
+    const shownRide = useRef(rideId);
+    useLayoutEffect(() => {
+        if (shownRide.current === rideId) return;
+        shownRide.current = rideId;
+        if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+    });
     // ...and it stays put on screen even when the note of the version on show closes above it: the button pressed last is
     // measured on the press and put back where it was before the change is drawn
     const pressed = useRef(null);
@@ -604,7 +613,7 @@ export default function ConversationPanel({
                         {described && <Thinking running={running} steps={steps} seconds={seconds} />}
                     </>}
                     {failure && <p className="answer error rise" role="alert">{failure}</p>}
-                    {result && <Result result={result} selected={selected} chosen={chosen} onSelect={onSelect} points={points}
+                    {result && <Result result={result} selected={selected} chosen={chosen} onSelect={onSelect} onChoose={onChoose} points={points}
                         onQuote={onQuote} onRetry={running ? null : onRetryRoutes} latest={!messages.length && !pending} lineage={trail} />}
                     {messages.map((m, i) => (
                         <Message key={m.id} message={m} onRetry={onRetry} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember}
@@ -614,7 +623,7 @@ export default function ConversationPanel({
                     {pending && (advisorSteps.length > 0
                         ? <Thinking running steps={advisorSteps} seconds={0} />
                         : <p className="answer working rise" role="status"><Spinner /><span className="shimmer">Finding guidance…</span></p>)}
-                    {next && <NextStep key={[next].flat().join(' ')} next={next} />}
+                    {next && <NextStep key={[next].flat().join(' ')} next={next} action={nextAction} />}
                 </div>
             </div>
         </aside>

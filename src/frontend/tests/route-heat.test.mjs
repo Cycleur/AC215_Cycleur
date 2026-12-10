@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { latLngToCell } from 'h3-js';
-import { heatStretches } from '../src/lib/route-heat.mjs';
+import { heatStretches, meanAlong, pathLength } from '../src/lib/route-heat.mjs';
 
 // A straight line east along 42.36 N, a point every ~40 m
 const line = n => Array.from({ length: n }, (_, i) => [-71.1 + i * 0.0005, 42.36]);
@@ -70,4 +70,25 @@ test('against itself, a short extreme stretch does not set the ends', () => {
     const own = heatStretches(coords, values);
     assert.equal(own[0].value, 0);                                 // the weak start is still the weakest end, not pushed up by the dip
     assert.equal(own[own.length - 1].value, 1);
+});
+
+test('a path is as long as its legs, in metres', () => {
+    assert.equal(pathLength([]), 0);
+    assert.equal(pathLength([[42.36, -71.1]]), 0);
+    const east = pathLength([[42.36, -71.1], [42.36, -71.09]]);              // 0.01° of longitude at 42.36 N: about 823 m
+    assert.ok(Math.abs(east - 823) < 5, `${east}`);
+    const north = pathLength([[42.36, -71.1], [42.37, -71.1], [42.38, -71.1]]);
+    assert.ok(Math.abs(north - 2 * 1112) < 25, `${north}`);
+});
+
+test('the mean score along paths is weighted by length, and leaves out places with no score', () => {
+    const latlng = line(21).map(([lon, lat]) => [lat, lon]);
+    const half = 10;
+    const values = Object.fromEntries(line(21).map((c, i) => [cellOf(c), i < half ? 0.2 : 0.8]));
+    const mean = meanAlong([latlng], values);
+    assert.ok(mean > 0.2 && mean < 0.8, `${mean}`);
+    assert.equal(meanAlong([latlng.slice(0, 3)], Object.fromEntries(line(3).map(c => [cellOf(c), 0.4]))).toFixed(6), '0.400000');
+    assert.equal(meanAlong([latlng], {}), null);
+    assert.equal(meanAlong([], values), null);
+    assert.equal(meanAlong([latlng.slice(0, 5)], Object.fromEntries(line(5).map(c => [cellOf(c), null]))), null);
 });

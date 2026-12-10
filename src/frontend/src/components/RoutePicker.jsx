@@ -1,18 +1,21 @@
 'use client';
 // The points of the ride, in one row just above the message box, in riding order: the start, the stops (numbered 1 to
 // MAX_VIA, added with "+ Stop") and the destination. Each is a chip: type a place in it (or tap the map while it is
-// picked), change it as often as you like, and confirm. Nothing is planned until Confirm is pressed.
+// picked), change it as often as you like. There is no Confirm: once every point is set the page plans the shortest route by
+// itself, a moment after the last change, and plans it again whenever a point changes.
 // The chips share the row: the more there are, the narrower they get. The one being filled is wider; a narrow one shows
 // only its mark, and the pointer over it shows what it holds. Drag a chip to change the order (or Alt + ← / → in its
 // field): whatever ends up first is the start and last the destination, the rest are the stops in order.
 // There is no switch between a route and a round trip: the kind follows the points. "Same as start" in the destination
-// makes the ride end where it started: with stops it goes through them and back, without any a length is asked for once
-// Confirm is pressed (in the conversation, which holds the slider; the map shows how far a loop of that length reaches).
+// makes the ride end where it started: with stops it goes through them and back, without any the conversation asks at once
+// whether to add a place to pass or how long the loop should be (its card holds the slider; the map shows how far a loop of
+// that length reaches).
 // × on "Back to start" makes it a route again. A new ride has an empty stop before the destination: it is filled first.
 // The rider's own position (shared with the map) is the start to begin with (origin.here), marked with the locate icon.
+// Any empty field can take it too: its locate button ("Use my location"), unless another point is there already.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import DataService from '@/services/DataService';
-import { Icon, Spinner } from './icons';
+import { Icon } from './icons';
 import { reducedMotion } from './spring';
 import { stopColour } from './palette';
 import { MAX_VIA, getPoint, hasLength, viaId, viaIndex } from '@/lib/ride-points.mjs';
@@ -24,7 +27,7 @@ const NARROW_PX = 76;     // a chip this narrow shows only its mark (as in the C
 const TIP_DELAY_MS = 320; // as in the CSS
 const fieldInfo = id => (id === 'origin' ? { name: 'Start', placeholder: 'Choose a starting point' }
     : id === 'destination' ? { name: 'Destination', placeholder: 'Choose a destination' }
-        : { name: `Stop ${viaIndex(id) + 1}`, placeholder: 'A place to pass (optional)' });
+        : { name: `Stop ${viaIndex(id) + 1}`, placeholder: 'A place to pass (recommended)' });
 
 export const pointLabel = point => (point ? point.name || `Pin ${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}` : '');
 
@@ -51,7 +54,7 @@ const rubber = (over, size) => (over * size * 0.55) / (size + 0.55 * Math.abs(ov
 function Badge({ which, point }) {
     const stop = viaIndex(which);
     if (stop >= 0) return <span className="rp-badge via" style={{ background: stopColour(stop) }}>{stop + 1}</span>;
-    if (which === 'origin' && point?.here) return <span className="rp-badge here"><Icon name="locate" size={14} /></span>;
+    if (point?.here) return <span className="rp-badge here"><Icon name="locate" size={14} /></span>;
     return <span className={`rp-badge ${which}`} />;
 }
 
@@ -59,10 +62,11 @@ function Badge({ which, point }) {
 // armed: the id of the field the next map tap fills. wanted: the field the conversation asks for (its outline pulses).
 // within(point): inside an outline on the map. regionFor(id): the region id
 // to search the places typed in that field. onArm(id|null), onSet(id, point|null), onMove(from, to) (places in riding
-// order), onConfirm, onCancel, onAddStop(), onRemoveStop(i), onBackToStart() ("Same as start"), onEndElsewhere() (back to a
-// route with a destination).
-export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, canCancel, within, regionFor, onArm, onSet, onMove, onConfirm, onCancel,
-    onAddStop, onRemoveStop, onBackToStart, onEndElsewhere }) {
+// order), onCancel (canCancel: changes to a planned ride can still be given up), onAddStop(), onRemoveStop(i),
+// onBackToStart() ("Same as start"), onEndElsewhere() (back to a route with a destination), onHere(id) (the rider's
+// position in that field; locating: the field waiting for the first fix).
+export default function RoutePicker({ draft, armed, wanted, busy, canCancel, within, regionFor, onArm, onSet, onMove, onCancel,
+    onAddStop, onRemoveStop, onBackToStart, onEndElsewhere, onHere, locating = null }) {
     const loop = !!draft.loop;
     const ids = ['origin', ...draft.via.map((_, i) => viaId(i)), ...(loop ? [] : ['destination'])];
     const lengthShown = hasLength(draft) && !!draft.loop.km;       // a loop's length, once it is chosen
@@ -166,8 +170,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
         else if (event.key === 'ArrowUp' && listed) { event.preventDefault(); setActive(i => Math.max(i - 1, 0)); }
         else if (event.key === 'Enter') {
             event.preventDefault();
-            if (listed) choose(which, places[active]);
-            else if (!typing && canConfirm) onConfirm();
+            if (listed) choose(which, places[active]);      // the place it sets may complete the ride: then it is planned
         } else if (event.key === 'Escape' && typing) {
             event.stopPropagation();
             setTyping(null);
@@ -270,7 +273,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
     const typingName = typing ? fieldInfo(typing.which).name.toLowerCase() : '';
     return (
         <form className="route-picker" aria-label={loop ? 'Start, stops and loop length' : 'Start, stops and destination'}
-            onSubmit={e => { e.preventDefault(); if (canConfirm) onConfirm(); }}>
+            onSubmit={e => e.preventDefault()}>
             <span id={hintId} hidden>Drag a point, or press Alt and an arrow key in its field, to change the order.</span>
             <div className="rp-strip" ref={strip} data-sorting={sorting ? '' : undefined}>
                 {chips.map(chip => {
@@ -279,6 +282,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
                     const own = typing?.which === which;
                     const stop = viaIndex(which) >= 0;
                     const clearable = stop || (own ? typing.text : point);
+                    const hereOffered = !point && !(own && typing.text) && !busy && !chips.some(c => c.which !== which && c.point?.here);
                     return (
                         <div key={key} ref={el => { if (el) chipEls.current.set(key, el); else chipEls.current.delete(key); }}
                             className="rp-chip" data-kind={stop ? 'via' : which} data-armed={armed === which || undefined}
@@ -298,6 +302,13 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
                                     onChange={e => setTyping({ which, text: e.target.value })}
                                     onBlur={() => setTyping(current => (current?.which === which ? null : current))}
                                     onKeyDown={e => keys(which, e)} />
+                                {hereOffered && (
+                                    <button type="button" className="rp-here" title="Use my location" aria-label={`Use my location as the ${name.toLowerCase()}`}
+                                        data-locating={locating === which || undefined}
+                                        onMouseDown={e => e.preventDefault()} onClick={() => { setTyping(null); inputs.current[which]?.blur(); onHere(which); }}>
+                                        <Icon name="locate" size={15} />
+                                    </button>
+                                )}
                                 {which === 'destination' && !point && !(own && typing.text) && !busy && draft.origin && (
                                     <button type="button" className="rp-same" title="End where the ride starts: a round trip" aria-label="Same as start"
                                         onMouseDown={e => e.preventDefault()} onClick={() => { setTyping(null); onBackToStart(); }}>
@@ -368,12 +379,9 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
                     {places.length > 0 && <li className="rp-note">Search by Photon · © OpenStreetMap contributors</li>}
                 </ul>
             )}
-            {(canConfirm || canCancel || busy) && (
+            {canCancel && (
                 <div className="rp-actions">
-                    {canCancel && <button type="button" className="rp-cancel" onClick={() => { setTyping(null); onCancel(); }}>Cancel</button>}
-                    <button type="submit" className="rp-confirm" disabled={!canConfirm}>
-                        {busy ? <><Spinner />Working…</> : 'Confirm'}
-                    </button>
+                    <button type="button" className="rp-cancel" onClick={() => { setTyping(null); onCancel(); }}>Cancel</button>
                 </div>
             )}
         </form>

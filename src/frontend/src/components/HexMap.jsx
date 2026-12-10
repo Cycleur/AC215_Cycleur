@@ -8,15 +8,29 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { maplibreGL } from '@maplibre/maplibre-gl-leaflet';
 import { DEFAULT_MAP_COLOURS, MAP_ATTRIBUTION, loadMapStyle, paintMap, paintStyle } from './mapStyle';
 import { HexField } from './HexField';
-import { ROUTE_LINES, routePalette, stopColour } from './palette';
+import { PIN_PATH, ROUTE_LINES, routePalette, stopColour } from './palette';
 import { spring, settleTime, springEasing, reducedMotion } from './spring';
 import { cutRoute, TRAFFIC_COLORS } from '@/lib/traffic.mjs';
 import { heatStretches } from '@/lib/route-heat.mjs';
 
-const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
+// Esri serves the same tiles from two hosts. Each allows a browser only 6 requests at a time, so the tiles are spread over
+// both ({s}: picked by the tile's place, so a tile always comes from the same host and stays cached)
+const ESRI = 'https://{s}.arcgisonline.com/ArcGIS/rest/services';
+const ESRI_HOSTS = ['server', 'services'];
+// Close in, a coarse copy of the raster map lies under it, so a part of the map still loading shows blurred instead of
+// empty: from this zoom, made of tiles of that zoom (one or two of them cover the window)
+const UNDER_FROM = 13;
+const UNDER_NATIVE = 10;
+// MapLibre (about 1 MB) only draws the vector street map: it is loaded when that map is shown, or once the first tiles
+// are in, so switching to it stays quick
+// The credits (each map's sources must be named on it): shown this long when the map opens or changes style, then folded
+// into a small "i" that shows them again
+const CREDITS_MS = 6000;
+let vectorLib = null;
+const loadVector = () => (vectorLib ||= import('@maplibre/maplibre-gl-leaflet').then(mod => mod.maplibreGL)
+    .catch(error => { vectorLib = null; throw error; }));
 // street is a vector map whose names are text layers inside it; the raster maps get names from a separate tile layer.
 // fallback: the raster map shown if the vector style cannot be loaded.
 const BASEMAPS = {
@@ -109,21 +123,47 @@ function grow(map, layers, path, delay) {
     return () => { cancelAnimationFrame(frame); finish(); for (const layer of layers) layer.setLatLngs(points); };
 }
 
-// A start or end point pops in from a smaller size with a light bounce
-function pop(layer) {
+// A start or end point pops in from a smaller size with a light bounce; a stop's pin drops in onto its tip
+function pop(layer, drop = false) {
     // a marker's own element is placed by Leaflet's transform: its inner mark is what grows
     const el = layer instanceof L.Marker ? layer.getElement?.()?.firstElementChild : layer.getElement?.();
     if (!el?.animate || reducedMotion()) return;
     el.style.transformBox = 'fill-box';
-    el.style.transformOrigin = 'center';
+    el.style.transformOrigin = drop ? '50% 100%' : 'center';
     const s = springEasing(0.55, 0.42);
-    el.animate([{ transform: 'scale(0.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: s.duration, easing: s.easing });
+    el.animate(drop ? [{ transform: 'translateY(-16px) scale(0.85)', opacity: 0 }, { transform: 'none', opacity: 1 }]
+        : [{ transform: 'scale(0.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: s.duration, easing: s.easing });
 }
+
+// A point on the map: a glossy pin standing on its tip, with a soft shadow on the ground, and a white disc in its head. A
+// stop's pin is in the stops' palette with its number on the disc, in a deeper shade of that colour (readable on the white,
+// amber too); the start and the destination are smaller pins in their colours (as in the fields), a dot of it on the disc.
+// The shine is white over any colour, so every pin can share it.
+const deeper = (hex, k = 0.42) => `#${[1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - k)).toString(16).padStart(2, '0')).join('')}`;
+const pinHtml = (colour, label, [w, h]) => `<span class="pin-body"><svg viewBox="0 0 28 40" width="${w}" height="${h}" aria-hidden="true">`
+    + '<defs><radialGradient id="pin-shine" cx="34%" cy="26%" r="70%"><stop offset="0" stop-color="#fff" stop-opacity="0.6"/>'
+    + '<stop offset="0.42" stop-color="#fff" stop-opacity="0.06"/><stop offset="1" stop-color="#000" stop-opacity="0.22"/></radialGradient></defs>'
+    + `<path d="${PIN_PATH}" fill="${colour}"/><path d="${PIN_PATH}" fill="url(#pin-shine)" stroke="rgba(0,0,0,0.3)" stroke-width="1"/>`
+    + '<circle class="pin-disc" cx="14" cy="14" r="8.25"/>'
+    + (label == null ? `<circle cx="14" cy="14" r="3.75" fill="${colour}"/>`
+        : `<text x="14" y="14.6" text-anchor="middle" dominant-baseline="central" fill="${deeper(colour)}">${label}</text>`)
+    + '</svg></span><span class="pin-ground"></span>';
+const STOP_PIN = [30, 43], END_PIN = [24, 34];      // on screen; the tip is at 38/40 of the height
+const pinIcon = (colour, label, size, extra) => L.divIcon({
+    className: label == null ? 'map-pin end-pin' : 'map-pin', html: pinHtml(colour, label, size) + extra,
+    iconSize: size, iconAnchor: [size[0] / 2, Math.round((size[1] * 38) / 40)],
+});
+const HOLD_TIP = '<em class="hold-tip"><span class="tip-mouse">Drag to move</span><span class="tip-touch">Hold to move</span></em>';
+const DRAG_PX = 3;            // a mouse moving a point this far carries it
+const HOLD_MS = 200;          // a finger held this long on a point picks it up
+const HOLD_SLOP_PX = 10;      // a finger moving further before that pans the map instead
 
 // scan: {key, cells, route} the cells to scan around the shortest route ([[lat, lng], ...]); a new key starts afresh.
 // values: {h3_index: match 0..1 or null}, growing as predictions arrive. heat: off | scan | settle | shown | hidden;
 // onHeatSettled(): the scan finished and the heatmap faded by itself.
 // points: {origin, destination, via: [...]} as {lat, lng} or null (a stop not set yet is null); onPick(latlng): the map was clicked.
+// onPointMove(which, {lat, lng}) or null: a point was held and dragged there (returns false if it cannot go there); while
+// it is null the points cannot be picked up.
 // routes: route options (GeoJSON LineStrings, [lon, lat]); selected: the pinned route (drawn on top), chosen: the route
 // the conversation is about (the others are dimmed).
 // onRouteHover(kind or null, latlng), onRouteSelect(kind, latlng): the pointer is over / clicked a route line, at the
@@ -134,13 +174,13 @@ function pop(layer) {
 // (the page opens it in the street viewer). viewer: {lat, lng, compass} where the photo in the street viewer was taken, or
 // null. changed: stretches ([[lat, lng], ...]) where a changed route leaves the original, lit up underneath. routeHeat: colour the selected route by the scores in `values` (with `colors`), against its own range (route-heat.mjs). overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
 // areas: [[[lat, lng], ...], ...] outlines of the supported areas (a state's shape, or a box), one ring each. onCentre(latlng): the map stopped moving
-// with its middle there. focus: {key, points, settle?}; the map flies to the points each time the key changes (with
-// settle, it only adjusts: it is already close).
+// with its middle there. focus: {key, points, settle?, ifHidden?}; the map flies to the points each time the key changes
+// (with settle, it only adjusts: it is already close; with ifHidden, only when one of them is out of sight).
 // inset: {top, right, bottom, left} pixels covered by panels. routeColours: routePalette() of the colours chosen in
 // Settings. zoomRef: given {zoomIn, zoomOut} for the zoom buttons in the corner.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, changed, selected, chosen, onRouteHover, onRouteSelect,
-    adjustable, onPointHover, faded, basemap, reach, me, onMeCentred, shots, onShot, viewer, routeHeat, labels, mapColours, areas, onCentre, focus,
+    onPointMove, faded, basemap, reach, me, onMeCentred, shots, onShot, viewer, routeHeat, labels, mapColours, areas, onCentre, focus,
     inset, overlay, traffic, routeColours, zoomRef,
 }) {
     const container = useRef(null);
@@ -149,12 +189,17 @@ export default function HexMap({
     const field = useRef(null);
     const renderers = useRef({});
     const markers = useRef({ group: null, origin: '', destination: '', via: [] });
+    const grab = useRef(false);                     // a point is pressed or carried: the points are not drawn again under it
+    const drawLatest = useRef(null);                // draws the points as they are now (once a point is let go)
     const lines = useRef({ group: null, drawn: new Set(), stops: [] });
     const placed = useRef(false);               // the map has a view (set by the first fit or the first focus)
     const latest = useRef({});
-    latest.current = { me, onMeCentred, onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointHover, onShot, onCentre, values, heat, inset, colors, labels, mapColours, areas };
+    latest.current = { me, onMeCentred, onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointMove, onShot, onCentre, values, heat, inset, colors, labels, mapColours, areas };
     const [view, setView] = useState(0);        // bumps when the map moves, so the overlay follows
     const [zooming, setZooming] = useState(false);
+    const [streetFailed, setStreetFailed] = useState(false);   // the vector street map could not load: Esri's raster stands in
+    const [creditsOpen, setCreditsOpen] = useState(true);
+    const creditsTimer = useRef(0);
 
     // The first view shows all the supported areas, once the map has a size and the areas are known (unless a route was
     // focused first). Reads refs only, so the resize observer can keep the copy of the first render.
@@ -180,7 +225,7 @@ export default function HexMap({
         // squeezes those together the speed comes out huge and a short drag throws the map far away, so cap it
         // maxBounds: the world cannot be dragged off the top or bottom (sideways it repeats, as on any web map)
         const m = L.map(container.current, {
-            zoomControl: false, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, inertiaMaxSpeed: 600, inertiaDeceleration: 3400,
+            zoomControl: false, attributionControl: false, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, inertiaMaxSpeed: 600, inertiaDeceleration: 3400,
             maxBounds: L.latLngBounds([-85.05, -1e5], [85.05, 1e5]), maxBoundsViscosity: 1,
         });
         // Zoomed out no further than the world filling the map's height: past that it shrank into a strip with grey
@@ -191,7 +236,6 @@ export default function HexMap({
         };
         fitWorld();
         placed.current = false;                 // a fresh map (also after a remount in development) has no view yet
-        m.attributionControl.setPrefix(false);
         // Panes keep the order labels < cells < routes < markers however late each layer is added
         m.createPane('labels').style.zIndex = 300;
         m.getPane('labels').style.pointerEvents = 'none';
@@ -243,18 +287,27 @@ export default function HexMap({
         let cancelled = false;
         layers.current.base?.remove();
         layers.current.base = null;
+        layers.current.under?.remove();
+        layers.current.under = null;
         const raster = url => {
-            layers.current.base = L.tileLayer(url, { maxNativeZoom: style.native, maxZoom: 19, attribution: 'Imagery © Esri' }).addTo(m);
-            layers.current.base.bringToBack();
+            // fixed order (the map may have no view yet, when bringToBack does nothing): the coarse copy under the map
+            layers.current.under = L.tileLayer(url, { subdomains: ESRI_HOSTS, minZoom: UNDER_FROM, maxNativeZoom: UNDER_NATIVE, maxZoom: 19, zIndex: 0 }).addTo(m);
+            layers.current.base = L.tileLayer(url, { subdomains: ESRI_HOSTS, maxNativeZoom: style.native, maxZoom: 19, zIndex: 1 }).addTo(m);
+            // the street map's code is fetched once this map's first tiles are in (it is not needed to show them)
+            if (!vectorLib) layers.current.base.once('load', () => {
+                const fetchVector = () => loadVector().catch(() => {});
+                if (window.requestIdleCallback) window.requestIdleCallback(fetchVector, { timeout: 5000 }); else setTimeout(fetchVector, 1000);
+            });
         };
         if (!style.vector) raster(style.base);
         else {
-            loadMapStyle().then(json => {
+            Promise.all([loadMapStyle(), loadVector()]).then(([json, maplibreGL]) => {
                 if (cancelled || map.current !== m) return;
                 const { mapColours: colours, labels: names } = latest.current;
-                layers.current.base = maplibreGL({ style: paintStyle(json, colours || DEFAULT_MAP_COLOURS, !!names), attribution: MAP_ATTRIBUTION }).addTo(m);
+                layers.current.base = maplibreGL({ style: paintStyle(json, colours || DEFAULT_MAP_COLOURS, !!names) }).addTo(m);
                 layers.current.base.vector = true;
-            }, () => { if (!cancelled && map.current === m) raster(style.fallback); });
+                setStreetFailed(false);
+            }, () => { if (!cancelled && map.current === m) { raster(style.fallback); setStreetFailed(true); } });
         }
         return () => { cancelled = true; };
     }, [basemap]);
@@ -269,7 +322,7 @@ export default function HexMap({
         const base = layers.current.base;
         if (base?.vector) paintMap(base.getMaplibreMap(), mapColours || DEFAULT_MAP_COLOURS, !!labels);
         if (!labels || !style.labels) return;
-        layers.current.labels = L.tileLayer(style.labels, { pane: 'labels', maxNativeZoom: style.labelsNative, maxZoom: 19 }).addTo(m);
+        layers.current.labels = L.tileLayer(style.labels, { pane: 'labels', subdomains: ESRI_HOSTS, maxNativeZoom: style.labelsNative, maxZoom: 19 }).addTo(m);
     }, [basemap, labels, mapColours]);
 
     // The cells: a new scan replaces them; predictions colour them; the heat mode drives the animation
@@ -311,41 +364,121 @@ export default function HexMap({
         return () => circle.remove();
     }, [reach?.lat, reach?.lng, reach?.radius_m, basemap]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-    useEffect(() => {
+    // Pick a point up and move it: a mouse carries it as soon as it moves; a finger holds it HOLD_MS first (moving before that
+    // pans the map, as usual). Where it is let go it moves to (the page plans again, even while it is still planning: the last
+    // place wins). A tap on it does nothing (it does not drop another point).
+    function holdToMove(marker, which) {
+        const el = marker.getElement();
+        if (!el) return;
+        el.classList.add('point-hold');
+        el.addEventListener('click', e => e.stopPropagation());
+        el.addEventListener('pointerdown', e => {
+            const m = map.current;
+            if (!m || !latest.current.onPointMove || (e.pointerType === 'mouse' && e.button !== 0) || grab.current) return;
+            e.stopPropagation();                    // not the map's own drag: this pointer is the point's now
+            e.preventDefault();
+            el.setPointerCapture?.(e.pointerId);
+            grab.current = true;
+            el.dataset.held = 'press';
+            const mouse = e.pointerType === 'mouse';
+            const id = e.pointerId, from = marker.getLatLng(), start = { x: e.clientX, y: e.clientY };
+            let mode = 'wait', last = start, offset = null;
+            const lift = () => {
+                mode = 'drag';
+                el.dataset.held = 'lifted';
+                marker.setZIndexOffset(1000);
+                m.getContainer().classList.add('point-dragging');
+                // where on the point it was taken, so it does not jump under the pointer
+                offset = m.latLngToContainerPoint(from).subtract(m.mouseEventToContainerPoint({ clientX: last.x, clientY: last.y }));
+                if (!mouse) navigator.vibrate?.(8);
+            };
+            const timer = mouse ? null : setTimeout(lift, HOLD_MS);
+            const move = ev => {
+                if (ev.pointerId !== id) return;
+                const at = { x: ev.clientX, y: ev.clientY }, far = Math.hypot(at.x - start.x, at.y - start.y);
+                if (mode === 'wait' && mouse && far > DRAG_PX) lift();
+                else if (mode === 'wait' && far > HOLD_SLOP_PX) {
+                    mode = 'pan';
+                    clearTimeout(timer);
+                    delete el.dataset.held;
+                }
+                if (mode === 'pan') m.panBy([last.x - at.x, last.y - at.y], { animate: false });
+                else if (mode === 'drag') marker.setLatLng(m.containerPointToLatLng(m.mouseEventToContainerPoint(ev).add(offset)));
+                last = at;
+            };
+            const end = ev => {
+                if (ev.pointerId !== id) return;
+                clearTimeout(timer);
+                el.removeEventListener('pointermove', move);
+                el.removeEventListener('pointerup', end);
+                el.removeEventListener('pointercancel', end);
+                delete el.dataset.held;
+                marker.setZIndexOffset(0);
+                m.getContainer().classList.remove('point-dragging');
+                grab.current = false;
+                const stale = markers.current.stale;
+                markers.current.stale = false;
+                if (mode === 'drag') {
+                    const to = marker.getLatLng(), onMove = latest.current.onPointMove;
+                    const moved = ev.type === 'pointerup' && m.latLngToContainerPoint(to).distanceTo(m.latLngToContainerPoint(from)) > 2;
+                    if (moved && onMove && onMove(which, { lat: to.lat, lng: to.lng }) !== false) {
+                        markers.current.dropped = pointKey(to);    // drawn again with the new points, already in place
+                        return;
+                    }
+                    marker.setLatLng(from);
+                } else if (mode === 'wait' && ev.type === 'pointerup' && !mouse) {
+                    // a tap on a touch screen: say how to move it
+                    el.dataset.tip = '';
+                    setTimeout(() => { delete el.dataset.tip; }, 1600);
+                }
+                if (stale) drawLatest.current?.();     // the points changed while this one was held
+            };
+            el.addEventListener('pointermove', move);
+            el.addEventListener('pointerup', end);
+            el.addEventListener('pointercancel', end);
+        });
+    }
+
+    const movable = !!onPointMove;
+    function drawPoints() {
         const m = map.current;
         if (!m) return;
         const previous = markers.current;
         previous.group?.remove();
         // Markers (not circle markers): the vector layer is scaled while the map flies and redrawn only once it stops, so a
         // dot sized in pixels on it swells to a huge disc on a long zoom (to the rider, from the whole state)
-        const dot = (p, color) => L.marker(p, {
-            pane: 'markers', interactive: false, keyboard: false,
-            icon: L.divIcon({ className: 'point-dot', html: `<span style="background:${color}"></span>`, iconSize: [16, 16], iconAnchor: [8, 8] }),
-        });
-        const origin = points?.origin && dot(points.origin, ROUTE_LINES.light.shortest);
-        const destination = points?.destination && dot(points.destination, ROUTE_LINES.light.preferred);
-        // the stops carry their number and colour (amber to blue), as in the fields; an empty stop keeps its place, so the
-        // numbers stay
+        const tip = movable ? HOLD_TIP : '';
+        const end = (p, color) => L.marker(p, { pane: 'markers', interactive: false, keyboard: false, icon: pinIcon(color, null, END_PIN, tip) });
+        const origin = points?.origin && end(points.origin, ROUTE_LINES.light.shortest);
+        const destination = points?.destination && end(points.destination, ROUTE_LINES.light.preferred);
+        // the stops are pins with their number and colour (amber to blue), as in the fields; an empty stop keeps its place,
+        // so the numbers stay
         const pin = (p, i) => L.marker(p, {
             pane: 'markers', interactive: false, keyboard: false,
-            icon: L.divIcon({ className: 'stop-pin', html: `<span style="background:${stopColour(i)}">${i + 1}</span>`, iconSize: [22, 22], iconAnchor: [11, 11] }),
+            icon: pinIcon(stopColour(i), i + 1, STOP_PIN, tip),
         });
         const stops = (points?.via || []).map((p, i) => p && pin(p, i));
-        // Once the ride is set, a wider invisible circle over each point reports the pointer (for its "Adjust" button)
-        const named = [['origin', points?.origin], ...(points?.via || []).map((p, i) => [`via${i}`, p]), ['destination', points?.destination]];
-        const hits = adjustable ? named.filter(([, p]) => p).map(([which, p]) => {
-            const hit = L.circleMarker(p, { pane: 'markers', renderer: renderers.current.markers, radius: 15, stroke: false, fillOpacity: 0, interactive: true, bubblingMouseEvents: false });
-            hit.on('mouseover click', () => latest.current.onPointHover?.(which, p));
-            hit.on('mouseout', () => latest.current.onPointHover?.(null));
-            return hit;
-        }) : [];
-        const group = L.layerGroup([origin, destination, ...stops, ...hits].filter(Boolean)).addTo(m);
+        const group = L.layerGroup([origin, destination, ...stops].filter(Boolean)).addTo(m);
+        if (movable) {
+            if (origin) holdToMove(origin, 'origin');
+            if (destination) holdToMove(destination, 'destination');
+            stops.forEach((marker, i) => { if (marker) holdToMove(marker, `via${i}`); });
+        }
+        // a point that appears (or moves) pops in; one just dragged there is already in place
+        const dropped = previous.dropped;
         const stopKeys = (points?.via || []).map(p => pointKey(p));
-        if (origin && pointKey(points.origin) !== previous.origin) pop(origin);
-        if (destination && pointKey(points.destination) !== previous.destination) pop(destination);
-        stops.forEach((dotMarker, i) => { if (dotMarker && stopKeys[i] !== previous.via?.[i]) pop(dotMarker); });
+        const fresh = (p, before) => pointKey(p) !== before && pointKey(p) !== dropped;
+        if (origin && fresh(points.origin, previous.origin)) pop(origin, true);
+        if (destination && fresh(points.destination, previous.destination)) pop(destination, true);
+        stops.forEach((marker, i) => { if (marker && fresh(points.via[i], previous.via?.[i])) pop(marker, true); });
         markers.current = { group, origin: pointKey(points?.origin), destination: pointKey(points?.destination), via: stopKeys };
-    }, [points, adjustable]);
+    }
+    drawLatest.current = drawPoints;
+    useEffect(() => {
+        // a point in the hand is not taken from under it: the points are drawn once it is let go
+        if (grab.current) { markers.current.stale = true; return; }
+        drawPoints();
+    }, [points, movable]);  // eslint-disable-line react-hooks/exhaustive-deps
 
     // The rider: a blue dot with a white ring, a pale circle for how far off the fix may be, and a cone for the way they face.
     // Made once, then moved and turned in place (the cone's turn is animated by the CSS), so a fix every second costs nothing.
@@ -359,7 +492,7 @@ export default function HexMap({
                 className: 'me-icon', iconSize: [64, 64], iconAnchor: [32, 32],
                 html: '<div class="me"><i class="me-beam"></i><i class="me-dot"></i></div>',
             });
-            const marker = L.marker([me.lat, me.lng], { pane: 'markers', icon, interactive: false, keyboard: false, zIndexOffset: 500 });   // over a start set to it
+            const marker = L.marker([me.lat, me.lng], { pane: 'markers', icon, interactive: false, keyboard: false, zIndexOffset: -1000 });   // under the pins: a start set to it stands on it
             const halo = L.circle([me.lat, me.lng], {
                 pane: 'markers', renderer: renderers.current.markers, radius: me.accuracy || 1, interactive: false,
                 stroke: false, fillColor: '#1a73e8', fillOpacity: 0.14,
@@ -599,18 +732,27 @@ export default function HexMap({
         const i = latest.current.inset || {};
         const options = { paddingTopLeft: [(i.left ?? 0) + 40, (i.top ?? 0) + 40], paddingBottomRight: [(i.right ?? 0) + 40, (i.bottom ?? 0) + 40] };
         const bounds = L.latLngBounds(focus.points);
+        const size = m.getSize();
+        // ifHidden: only when a point is out of sight (off the map, or under a panel); a place typed in view leaves it be
+        if (focus.ifHidden && placed.current && m._loaded) {
+            const seen = focus.points.every(p => {
+                const c = m.latLngToContainerPoint(p);
+                return c.x >= (i.left ?? 0) && c.y >= (i.top ?? 0) && c.x <= size.x - (i.right ?? 0) && c.y <= size.y - (i.bottom ?? 0);
+            });
+            if (seen) return;
+        }
         flewAt.current = performance.now();
         // Flying needs a current view and a size; the very first placement (a ride opened while the map loads) jumps there
-        const size = m.getSize();
         if (!placed.current || !m._loaded || !size.x || !size.y || reducedMotion()) m.fitBounds(bounds, { ...options, animate: false });
         // settle: the map already flew close (to a ride's two ends while it loaded): adjust, rather than fly again
         else if (focus.settle) m.fitBounds(bounds, { ...options, animate: true });
         else {
-            // flyTo divides by the distance it travels, so for a target at the same centre it just zooms instead
+            // Somewhere in view (another ride in the same area, the routes of this one): a quick glide and zoom, so the
+            // imagery stays sharp. Only a place out of sight is flown to (out, across and in).
             const target = m._getBoundsCenterZoom(bounds, options);
-            const far = m.project(m.getCenter()).distanceTo(m.project(target.center)) > 2;
-            if (far) m.flyToBounds(bounds, { ...options, duration: 0.9, easeLinearity: 0.35 });
-            else m.fitBounds(bounds, { ...options, animate: true });
+            const near = m.getBounds().intersects(bounds) && Math.abs(target.zoom - m.getZoom()) <= 4;
+            if (near) m.fitBounds(bounds, { ...options, animate: true });
+            else m.flyToBounds(bounds, { ...options, duration: 0.9, easeLinearity: 0.35 });
         }
         placed.current = true;
     }, [focus?.key]);  // eslint-disable-line react-hooks/exhaustive-deps
@@ -621,10 +763,26 @@ export default function HexMap({
         return map.current.latLngToContainerPoint(latlng);
     }, [view]);  // eslint-disable-line react-hooks/exhaustive-deps
 
+    // The credits of the map on screen (kept here, not by Leaflet: the street map's plugin adds its own and never takes it off)
+    const credit = (BASEMAPS[basemap] || BASEMAPS.satellite).vector && !streetFailed ? 'street' : 'esri';
+    const [creditsFor, setCreditsFor] = useState(credit);
+    if (creditsFor !== credit) { setCreditsFor(credit); setCreditsOpen(true); }     // another map's credits: shown again
+    useEffect(() => {
+        creditsTimer.current = setTimeout(() => setCreditsOpen(false), CREDITS_MS);
+        return () => clearTimeout(creditsTimer.current);
+    }, [credit]);
+    const toggleCredits = () => { clearTimeout(creditsTimer.current); setCreditsOpen(open => !open); };
+
     return (
         <div className="map-wrap">
             <div ref={container} className="map" />
             <div className={zooming ? 'map-overlay zooming' : 'map-overlay'}>{overlay?.(project)}</div>
+            <div className={creditsOpen ? 'map-credits open' : 'map-credits'}>
+                {credit === 'street'
+                    ? <span className="map-credits-text" dangerouslySetInnerHTML={{ __html: MAP_ATTRIBUTION }} />
+                    : <span className="map-credits-text">Imagery © Esri</span>}
+                <button type="button" className="map-credits-toggle" aria-label="Map credits" aria-expanded={creditsOpen} onClick={toggleCredits}>i</button>
+            </div>
         </div>
     );
 }

@@ -85,7 +85,7 @@ function Layers({ layers, onLayer, routeColours, basemap, gradient }) {
                 <Rows short rows={routes} />
             </Layer>
             <Layer icon="pin" name="Start and destination" about="Always shown while you choose them." on={layers.points} onChange={set('points')}>
-                <Rows short rows={[['dot', 'Start', ROUTE_LINES.light.shortest], ['dot', 'Destination', ROUTE_LINES.light.preferred]]} />
+                <Rows short rows={[['pin', 'Start', ROUTE_LINES.light.shortest], ['pin', 'Destination', ROUTE_LINES.light.preferred]]} />
             </Layer>
             <Layer icon="camera" name="Street photos" on={layers.photos} onChange={set('photos')}
                 about="Photos of the best places along a route you tap. Open one to walk along the street." />

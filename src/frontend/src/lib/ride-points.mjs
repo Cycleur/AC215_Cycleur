@@ -7,7 +7,7 @@
 export const MAX_VIA = 3;                                  // the API accepts this many (loops.MAX_VIA)
 export const LOOP_MIN_KM = 3, LOOP_MAX_KM = 60, LOOP_DEFAULT_KM = 15;   // the API: loop_m between 3000 and 60000
 export const NO_POINTS = { origin: null, destination: null, via: [], loop: null };
-// A new ride's fields: the start, then a place to pass (optional, filled first), then the destination
+// A new ride's fields: the start, then a place to pass (recommended, filled first), then the destination
 export const NEW_RIDE_POINTS = { ...NO_POINTS, via: [null] };
 
 // The id of a field: 'origin', 'destination', or 'via0', 'via1', ... for the stops in order
