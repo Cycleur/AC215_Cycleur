@@ -21,6 +21,9 @@ INSTRUCTION = """Now answer the rider with ride advice, as JSON.
 - "weather", "sunset", "elevation": one or two sentences each: what that fact means for this rider and what to do.
 - Write every field in the same language as the rider's question quoted below (not the language of these instructions).
 - Use only numbers written in the facts below, copied exactly (times stay in 24-hour form). Do not convert or compute.
+- Plain text only: no [words](# "...") notes; where the tool results have one, use only its words. The figures are
+  shown under each recommendation, so say them in words ("cold", "a light breeze", "almost flat") and write as numbers
+  only the times of sunset and dark.
 - Keep the minus sign of a temperature below zero (write -3 °C, not "3 degrees below zero").
 - If a topic is "unavailable", say that you could not check it, without any number."""
 
@@ -28,7 +31,8 @@ INSTRUCTION = """Now answer the rider with ride advice, as JSON.
 TRAFFIC_INSTRUCTION = """
 - "traffic" in the facts is the motor traffic right now on the streets beside the route. Add one sentence about it to the
   summary: slow stretches, closures or reports, that it is the traffic now, and, if the data covers only part of the route,
-  that the rest is unknown. Never call the route clear, quiet or safe because of it."""
+  that the rest is unknown, in words ("much of the route"), not as a percentage. Never call the route clear, quiet or safe
+  because of it."""
 NO_TRAFFIC_INSTRUCTION = """
 - "traffic" is "unavailable": say in one short sentence of the summary that live traffic could not be checked."""
 
@@ -51,13 +55,16 @@ def _allowed(facts) -> set[str]:
 def _fallback(result: ToolResult) -> str:
     if not result.ok:
         return "I could not check this one. Look it up before you set off."
+    if result.said:                      # its figures are listed under the recommendation anyway
+        return result.said
     return ". ".join(f"{label}: {value}" for label, value in result.display) + "."
 
 
 def compose(model, system: str, contents: list, question: str, results: dict[str, ToolResult], route_facts,
             timeout_s: float, street_facts=(), traffic: ToolResult | None = None):
     """Return (summary, recommendations, (prompt tokens, output tokens))."""
-    facts = {topic: ({"status": "ok", "facts": dict(results[topic].scores)} if results[topic].ok
+    # weather and hills come in plain words (their figures are shown under each recommendation); sunset keeps its times
+    facts = {topic: ({"status": "ok", "facts": results[topic].words or dict(results[topic].scores)} if results[topic].ok
                      else {"status": "unavailable"}) for topic in TOPICS}
     if route_facts:      # so that "how long will it take?" can be answered with a number that passes the check
         facts["route"] = dict(route_facts)
@@ -68,9 +75,12 @@ def compose(model, system: str, contents: list, question: str, results: dict[str
     quoted = question.replace("<", "(").replace(">", ")")
     ask = types.Part(text=f"{instruction}\n<data>\nRider's question: {quoted}\nFacts: {json.dumps(facts, ensure_ascii=False)}\n</data>")
     turn = types.Content(role="user", parts=[*contents[-1].parts, ask])      # one user turn, after the tool results
-    allowed = {topic: (_allowed(results[topic].scores + route_facts) if results[topic].ok else set()) for topic in TOPICS}
+    # a topic given in words may not quote any number (its figures are listed under it); the others only the facts' ones
+    allowed = {topic: (_allowed(results[topic].scores + route_facts) if results[topic].ok and not results[topic].words
+                       else set()) for topic in TOPICS}
     # street numbers belong in the summary only (the one-way warning), not in the weather, sunset or hill texts
-    allowed["summary"] = set().union(*allowed.values()) | _allowed(route_facts) | _allowed(list(street_facts))
+    allowed["summary"] = (set().union(*allowed.values()) | _allowed(route_facts) | _allowed(list(street_facts))
+                          | set().union(*(_allowed(results[t].scores) for t in TOPICS if results[t].ok)))
     if traffic is not None and traffic.ok:
         allowed["summary"] |= _allowed(traffic.scores)
     advice, wrong, tokens = None, {}, [0, 0]

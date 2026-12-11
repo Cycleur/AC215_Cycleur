@@ -105,7 +105,11 @@ def test_route_card_reports_the_streets_and_what_is_unknown():
     assert "posted limits up to 30 mph, 14% of the route is above 25 mph; mapped for 88%" in card
     assert "67% mapped as lit, 33% not mapped (unknown)" in card and "14 junctions with traffic lights" in card
     assert "2193 m of the route goes against one-way streets" in card and "signed as not allowed" not in card
-    assert "14 traffic lights, 29% on bike paths or lanes, 2193 m against one-way streets" in card
+    assert ('[quite a few traffic lights](# "14 traffic lights"), [some on bike paths or lanes](# "29% on bike paths or '
+            'lanes"), 2193 m against one-way streets') in card
+    # shares and counts come worded, with the figures behind them for hover
+    assert '[most of it is lit, but much of it is not mapped](# "67% mapped as lit, 33% not mapped (unknown)")' in card
+    assert '[a little of it on paths away from cars, a little with a bike lane](# "10% on paths' in card
 
 
 def test_a_route_without_road_data_says_nothing_about_streets():

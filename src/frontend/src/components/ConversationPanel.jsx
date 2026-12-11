@@ -16,6 +16,7 @@ import { LOOP_ASK, LOOP_LENGTH_ASK, LOOP_PICKS, LOOP_PRESETS, TICK_TEXT, differe
 import { LOOP_DEFAULT_KM, LOOP_MAX_KM, LOOP_MIN_KM, hasLength } from '@/lib/ride-points.mjs';
 import { useRouteColours } from './routeColours';
 import MemoryCard from '@/components/MemoryCard';
+import { plainText } from '@/lib/advisor.mjs';
 
 const pretty = name => name.replace(/_/g, ' ');
 const pct = value => `${Math.round(value * 100)}%`;
@@ -251,7 +252,7 @@ function Recommendations({ items }) {
     return (
         <ul className="advice" aria-label="Ride advice">
             {items.map(item => (
-                <li key={item.topic} data-status={item.status}>
+                <li key={item.topic} data-status={item.status} tabIndex={item.facts ? 0 : undefined}>
                     <b>{TOPICS[item.topic] || item.topic}</b>
                     <p>{item.text}</p>
                     {item.facts && <small>{item.facts.map(([name, value]) => `${name}: ${value}`).join(' · ')}</small>}
@@ -405,7 +406,9 @@ function Message({ message, onRetry, onQuote, pending, latest, memories = [], on
             {message.steps?.length > 0 && <Thinking running={false} steps={message.steps} seconds={message.seconds} />}
             <div className="md">
                 <ReactMarkdown skipHtml components={{
-                    a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+                    a: ({ node, href, title, children, ...props }) => href === '#'
+                        ? (title && title !== String(children) ? <Note figures={title}>{children}</Note> : children)
+                        : <a href={href} title={title} {...props} target="_blank" rel="noopener noreferrer">{children}</a>,
                     img: () => null,
                 }}>{message.text}</ReactMarkdown>
             </div>
@@ -413,8 +416,19 @@ function Message({ message, onRetry, onQuote, pending, latest, memories = [], on
             {message.memory?.length > 0 && onRemember && <MemoryCard items={message.memory} onRemember={() => onRemember(message.turn_id)}
                 saved={memories.some(m => m.id.startsWith(`${message.turn_id}-`))} />}
             <Sources sources={message.sources} />
-            <Actions text={message.text} onQuote={onQuote} onRetry={!pending && message.question ? () => onRetry(message) : null} always={latest} />
+            <Actions text={plainText(message.text)} onQuote={onQuote} onRetry={!pending && message.question ? () => onRetry(message) : null} always={latest} />
         </div>
+    );
+}
+
+// Figures the advisor said in plain words ("in the early afternoon"): the words look like something to press, and the
+// exact figures ("14:00–14:37") show above them on hover, or on a tap, which focuses them.
+function Note({ figures, children }) {
+    return (
+        <span className="note" tabIndex={0}>
+            {children}
+            <span className="note-tip" role="tooltip">{figures}</span>
+        </span>
     );
 }
 

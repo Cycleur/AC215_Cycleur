@@ -10,6 +10,7 @@ from functools import lru_cache
 import httpx
 from google.genai import types
 
+from api.advisor.context import note
 from api.advisor.tools import Tool, ToolContext, ToolResult, ride
 from api.logging import log_event
 
@@ -61,7 +62,24 @@ def analyse(points: list[tuple[float, float]], heights: list[float]) -> dict:
         if run >= GRADE_M and (grade := (smooth[j] - smooth[i]) / run) > steepest:
             steepest, where = grade, along[i]
     return {"climb_m": up, "descent_m": down, "steepest_pct": steepest * 100, "steepest_at_km": where / 1000,
-            "highest_m": max(smooth), "lowest_m": min(smooth)}
+            "highest_m": max(smooth), "lowest_m": min(smooth), "length_km": along[-1] / 1000}
+
+
+# Plain words for the figures, so that answers can say "almost flat, with one short steep bit near the end" and keep the
+# numbers for hover. Each list is (upper bound, word); the first bound above the value wins.
+HILLINESS = [(5, "almost flat"), (10, "gently rolling"), (20, "hilly"), (math.inf, "very hilly")]       # climb, m per km
+STEEPNESS = [(3, None), (6, "a gentle climb"), (9, "a short steep bit"), (math.inf, "a steep climb")]   # steepest, %
+
+
+def in_words(result: dict) -> dict:
+    per_km = result["climb_m"] / max(result["length_km"], 0.5)
+    words = {"Overall": next(w for bound, w in HILLINESS if per_km < bound)}
+    if steepest := next(w for bound, w in STEEPNESS if result["steepest_pct"] < bound):
+        share = result["steepest_at_km"] / max(result["length_km"], 0.1)
+        where = ("right at the start" if share < 0.1 else "early on" if share < 0.35 else "around the middle"
+                 if share < 0.65 else "later on" if share < 0.9 else "near the end")
+        words["Steepest"] = f"{steepest} {where}"
+    return words
 
 
 def _run(args: dict, ctx: ToolContext) -> ToolResult:
@@ -84,7 +102,13 @@ def _run(args: dict, ctx: ToolContext) -> ToolResult:
     else:
         facts.append(["Steepest climb", "none to speak of"])
     summary = f"Climbs {facts[0][1]} and descends {facts[1][1]} in total; steepest climb: {facts[2][1]}."
-    return ToolResult(data={"elevation": dict(facts), "note": "Estimates from a terrain model; bridges and ramps may be off."},
+    # The model gets the figures already worded, so that it says them in words; the page lists them as they are
+    words = in_words(result)
+    worded = {"Overall": note(words["Overall"], f"{facts[0][1]} of climb and {facts[1][1]} of descent in total")}
+    worded["Steepest"] = note(words["Steepest"], facts[2][1]) if "Steepest" in words else "no climbs to speak of"
+    return ToolResult(data={"elevation": worded, "note": "Estimates from a terrain model; bridges and ramps may be off."},
+                      words={"Overall": words["Overall"], "Steepest": words.get("Steepest", "no climbs to speak of")},
+                      said=f"The route is {words['Overall']}, with {words.get('Steepest', 'no climbs to speak of')}.",
                       summary=summary, scores=facts,
                       sources=[ride.source("usgs-3dep", "Elevation from the USGS 3D Elevation Program",
                                            "https://www.usgs.gov/3d-elevation-program")])

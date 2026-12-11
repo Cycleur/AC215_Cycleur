@@ -26,6 +26,8 @@ class ToolResult:
     shown: list = field(default_factory=list)     # the part of `scores` the page shows, when not all of it
     proposal: dict | None = None                  # a riding habit the rider is asked whether to keep
     overlay: dict | None = None                   # what the page can colour the route with (traffic)
+    words: dict | None = None                     # the figures in plain words, which ride advice says instead
+    said: str = ""                                # those words as one sentence, when the advice cannot word them
 
     @property
     def display(self) -> list:
