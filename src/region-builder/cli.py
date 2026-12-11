@@ -7,7 +7,9 @@ GreenPath region builder: prepares one area for the app from a box of coordinate
   crop     an aerial tile per cell, chunk by chunk (data-collector's code, shared cache). A finished chunk is saved and
            skipped next time, so after an interruption just run crop again. On Cloud Run each task takes its own chunks.
   finish   joins the chunks into cells.parquet, completes region.json, then scores every cell with the Model Service
-  all      the three in a row;   score: only the scores again (e.g. after a new model)
+  all      the three in a row;   score: only the scores again (e.g. after a new model). score never replaces a model's
+           scores file that is already there (--overwrite to score it again), and --model RUN_ID scores only if the Model
+           Service answers with that model: both are checked before the first cell is scored
   outline  only the outline of a whole-state region again (prepare --network writes it)
   webp     a WebP copy of every usable tile (a quarter of the bytes, for the Model Service), beside the PNG; a run over the
            whole region then lists them in cells.parquet (tile_path_webp). Again after finish, which writes cells.parquet anew.
@@ -30,12 +32,12 @@ gs://<bucket>/networks/<network>/:
   python cli.py network-sync --network us_ma --regions city_ma_greater_boston
 On Cloud Run (large regions) the same steps run as jobs: see cloud-run.sh.
 """
-import argparse, importlib.util, io, json, os, re, sys, time
+import argparse, importlib.util, io, json, os, re, sys, threading, time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path
 
-import google.auth, google.auth.transport.requests, google.oauth2.id_token
+import google.auth, google.auth.exceptions, google.auth.transport.requests, google.oauth2.id_token
 import h3, pandas as pd, requests, yaml
 from dotenv import load_dotenv, find_dotenv
 from shapely.geometry import Point, shape
@@ -60,6 +62,13 @@ MAX_CELLS = 250_000
 COLS = ["h3_index", "lat", "lon", "tile_path", "tile_ok", "tile_reason", "naip_item", "naip_date", "naip_year", "nodata_frac"]
 MODEL_SERVICE = "projects/{project}/locations/us-east4/services/greenpath-model-service"
 BATCH, SCORE_WORKERS = 200, 24          # cells per /predict call, calls at a time (6 GPU instances x 8)
+# A /predict call that fails for a moment is made again after these waits (seconds, about 8 minutes in all): a cold Model
+# Service answers 429 / 5xx while it starts, and a network can drop for a while (a Wi-Fi that reconnects)
+RETRY_WAITS = (5, 10, 20, 40, 60, 120, 120, 120)
+RETRY_STATUS = (429, 500, 502, 503, 504)
+NETWORK_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError,
+                  google.auth.exceptions.TransportError)
+SCORES_DIR = Path(__file__).resolve().parent / "tmp" / "scores"   # a copy of every scores file on this machine (score)
 
 # the settings the collector's own setup() would make
 c.BUCKET = BUCKET
@@ -224,7 +233,7 @@ def finish(region):
                 naip_years=sorted(int(y) for y in cells.naip_year.dropna().unique()), finished_at=c.now())
     write_info(region, info)
     print(json.dumps(info, indent=2), flush=True)
-    score(region)
+    score(region, overwrite=True)        # the cells were made again: so are their scores
 
 
 # ---------- score ----------
@@ -253,12 +262,19 @@ def auth(url):
 
 
 def predict(url, ids):
-    for wait in (5, 10, 20, 40, 60, 0):                   # a cold Model Service may answer 429 / 5xx while it starts
-        r = requests.post(f"{url}/predict", json={"h3_indices": ids}, headers=auth(url), timeout=300)
-        if r.status_code not in (429, 500, 502, 503, 504) or not wait:
-            r.raise_for_status()
-            return r.json()
-        time.sleep(wait)
+    # tried again after RETRY_WAITS on a 429 / 5xx or a network error; any other answer (401, 403, 404, ...) is raised at once
+    for pause in (*RETRY_WAITS, None):
+        try:
+            r = requests.post(f"{url}/predict", json={"h3_indices": ids}, headers=auth(url), timeout=300)
+        except NETWORK_ERRORS as e:
+            if pause is None:
+                raise
+            print(f"  /predict: {type(e).__name__}, trying again in {pause} s", flush=True)
+        else:
+            if r.status_code not in RETRY_STATUS or pause is None:
+                r.raise_for_status()
+                return r.json()
+        time.sleep(pause)
 
 
 def predict_batch(url, ids):
@@ -271,25 +287,77 @@ def predict_batch(url, ids):
     return answer["run_id"], Counter(r["status"] for r in answer["results"]), scores
 
 
-def score(region):
+def model_run(url):
+    # the model the Model Service at url scores with (GET /health; a cold start loads the model first: a few minutes)
+    r = requests.get(f"{url}/health", headers=auth(url), timeout=600)
+    r.raise_for_status()
+    return r.json()["run_id"]
+
+
+def score(region, overwrite=False, model=None):
+    # Before any cell is scored: the model must be the one asked for (model), and its scores file must not be there yet
+    # (unless overwrite). So a wrong address (the live service instead of a new model) never replaces older scores
     cells = pd.read_parquet(out(region, "cells.parquet"), columns=["h3_index", "tile_ok"])
     ids = cells.h3_index[cells.tile_ok].tolist()
     url = model_url()
-    auth(url)
+    run_id = model_run(url)
+    target = out(region, f"scores/{run_id}.parquet")
+    if model and run_id != model:
+        raise SystemExit(f"{region}: the Model Service at {url} scores with {run_id}, not {model}: nothing scored")
+    if not overwrite and c.fs.exists(target):
+        raise SystemExit(f"{region}: {target} is already there: nothing scored (--overwrite scores it again)")
     batches = [ids[i:i + BATCH] for i in range(0, len(ids), BATCH)]
     print(f"{region}: scoring {len(ids):,} cells in {len(batches)} batches at {url}", flush=True)
-    with ThreadPoolExecutor(SCORE_WORKERS) as ex:
-        answers = list(ex.map(lambda b: predict_batch(url, b), batches))
+    answers = run_batches(region, url, batches)
     status = dict(sum((a[1] for a in answers), Counter()))
     assert "not_downloaded" not in status, (
         f"the Model Service does not know {status['not_downloaded']:,} of these cells yet ({status}). It looks for new "
         "regions at most once a minute: wait a minute, then run score again")
     runs = sorted({a[0] for a in answers})
-    assert len(runs) == 1, f"the Model Service changed model during the run ({runs}): run score again"
+    assert runs == [run_id], f"the Model Service changed model during the run ({run_id} at the start, then {runs}): run score again"
     scores = pd.concat([a[2] for a in answers], ignore_index=True)
-    run_id = runs[0]
-    scores.to_parquet(out(region, f"scores/{run_id}.parquet"), index=False)
+    # first a copy on this machine, then to the bucket with a timeout, tried 3 times (tiles.py): an upload that fails or
+    # hangs loses nothing (the copy can go up with gcloud storage cp)
+    local = SCORES_DIR / region / f"{run_id}.parquet"
+    local.parent.mkdir(parents=True, exist_ok=True)
+    scores.to_parquet(local, index=False)
+    tiles._write_bytes(local.read_bytes(), target)
     print(f"{region}: {len(scores):,} of {len(ids):,} cells scored by {run_id}", flush=True)
+
+
+def run_batches(region, url, batches):
+    # every batch's answer, in order, SCORE_WORKERS calls at a time; progress about every 5%. When one call fails (after
+    # its tries), the calls not started yet are cancelled, so a failed run stops in minutes instead of scoring the rest
+    started, finished, lock = time.time(), [0], threading.Lock()
+    every = max(1, len(batches) // 20)
+
+    def progress(future):
+        if future.cancelled() or future.exception():
+            return
+        with lock:
+            finished[0] += 1
+            n = finished[0]
+        if n % every == 0 or n == len(batches):
+            print(f"{region}: {n:,} of {len(batches):,} batches ({n / len(batches):.0%}) in {(time.time() - started) / 60:.1f} min",
+                  flush=True)
+
+    with ThreadPoolExecutor(SCORE_WORKERS) as ex:
+        futures = [ex.submit(predict_batch, url, b) for b in batches]
+        for f in futures:
+            f.add_done_callback(progress)
+        try:
+            wait(futures, return_when=FIRST_EXCEPTION)
+        except BaseException:          # Ctrl-C: stop once the calls already running end
+            for f in futures:
+                f.cancel()
+            raise
+        failed = next((f for f in futures if f.done() and not f.cancelled() and f.exception()), None)
+        if failed:
+            cancelled = sum(f.cancel() for f in futures)
+            print(f"{region}: a batch failed ({type(failed.exception()).__name__}); {cancelled:,} batches not started are "
+                  "cancelled, nothing is written", flush=True)
+            raise failed.exception()
+    return [f.result() for f in futures]
 
 
 # ---------- networks ----------
@@ -350,6 +418,8 @@ def main():
     p.add_argument("--pbf", help="network-build: a local OSM file instead of the cached state extract")
     p.add_argument("--regions-root", help="network-sync: where the region folders are (default gs://<bucket>/regions)")
     p.add_argument("--resample", action="store_true", help="network-sync: draw the baseline sample again")
+    p.add_argument("--model", help="score: the model's run_id; nothing is scored if the Model Service answers with another")
+    p.add_argument("--overwrite", action="store_true", help="score: score again a model whose scores file is already there")
     a = p.parse_args()
     if a.step.startswith("network-"):
         if not a.network:
@@ -378,7 +448,7 @@ def main():
     if a.step in ("finish", "all"):
         finish(a.region)
     if a.step == "score":
-        score(a.region)
+        score(a.region, a.overwrite, a.model)
     if a.step == "outline":
         write_outline(a.region)
     if a.step == "webp":         # on Cloud Run each task converts its own share; one task also writes tile_path_webp
