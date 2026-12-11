@@ -62,8 +62,18 @@ def violations(graph: Graph, prep: Prepared, result: SearchResult) -> list[str]:
             elif (overlap := route_search._overlap(graph, routes[a], routes[b])) >= route_search.RELAXED_OVERLAP:
                 out.append(f"{a} and {b} run along each other for {overlap:.0%} (at most {route_search.RELAXED_OVERLAP:.0%})")
 
+    better = sorted(((n, c) for n, c in result.options.items() if c.match > shortest.match + route_search.MIN_GAIN),
+                    key=lambda nc: nc[1].length_m)
+    for (a, ca), (b, cb) in zip(better, better[1:]):
+        if not (cb.length_m > ca.length_m and cb.match > ca.match):
+            out.append(f"{b}: is longer than {a} but does not fit the preference better")
+
     if result.recommended not in ("shortest", *result.options):
         out.append(f"recommends {result.recommended!r}, which is not offered")
+    elif result.recommended != "shortest":
+        worth = route_search._worth_it(shortest, list(result.options.values()), prep.base_length)
+        if not any(result.options[result.recommended] is c for c in worth):
+            out.append(f"recommends {result.recommended}, which is not worth its extra length")
     if "preferred" in result.options and len(result.options) > 1:
         best = max(c.match for c in result.options.values())
         if result.options["preferred"].match < best - 1e-9:

@@ -403,6 +403,48 @@ def test_alternatives_are_offered_even_when_nothing_fits_the_preference_better()
     result = route_search.search(graph, prep, X, weights(1.0), add_alternatives=True)
     assert len(result.options) == 3 and not result.improved
     assert all(o < route_search.MAX_OVERLAP for o in pairwise_overlaps(graph, result))
+    assert result.recommended == "shortest"                     # none of them is worth riding further for
+
+
+def test_a_route_is_worth_its_length_only_if_each_step_up_buys_enough_match():
+    C = route_search.Candidate
+    shortest = C([0, 1], [0], 1000.0, 0.40)
+    tiny = C([0, 2, 1], [1, 2], 1010.0, 0.404)            # +1 %: +0.004 is less than MIN_GAIN
+    step = C([0, 3, 1], [3, 4], 1100.0, 0.42)             # +10 %: +0.02 (needs +0.01)
+    flat = C([0, 4, 1], [5, 6], 1500.0, 0.43)             # +40 % more than `step`: +0.01 (needs +0.04)
+    climb = C([0, 5, 1], [7, 8], 1600.0, 0.50)            # +50 % more than `step`: +0.08 (needs +0.05)
+    kept = route_search._worth_it(shortest, [climb, flat, tiny, step], 1000.0)
+    assert [c.length_m for c in kept] == [1100.0, 1600.0]
+    assert route_search._worth_it(shortest, [tiny, flat], 1000.0) == []            # `flat` alone: +50 % for +0.03
+
+
+def test_an_added_route_keeps_longer_options_fitting_better():
+    C = route_search.Candidate
+    base_match, option = 0.40, C([0, 1], [0], 1200.0, 0.60)
+    assert route_search._in_order(C([0, 2], [1], 1400.0, 0.70), [option], base_match)       # longer and better
+    assert route_search._in_order(C([0, 2], [1], 1100.0, 0.50), [option], base_match)       # shorter and worse
+    assert not route_search._in_order(C([0, 2], [1], 1400.0, 0.50), [option], base_match)   # longer but worse
+    assert not route_search._in_order(C([0, 2], [1], 1100.0, 0.70), [option], base_match)   # shorter and better
+    assert route_search._in_order(C([0, 2], [1], 1500.0, 0.40), [option], base_match)       # no better than the shortest: other streets
+
+
+def fan_with(canopy):
+    """The fan at +100 % with this tree canopy on its five routes (8, 10, 12, 14 and 16 long)."""
+    graph, prep, X = fan(1.0)
+    for row, i in enumerate(prep.cells):
+        X[row, CANOPY] = canopy[FAN_CELLS.index(graph.cell_list[i]) // 2]
+    return graph, prep, X
+
+
+def test_a_strong_wish_gets_the_longest_route_still_worth_its_length():
+    # The 14 and 16 long routes fit barely better than the 12 long one: offered, but not worth riding further for
+    graph, prep, X = fan_with([0.0, 0.6, 0.8, 0.81, 0.82])
+    result = route_search.search(graph, prep, X, weights(1.0), add_alternatives=True)
+    assert result.options["preferred"].length_m == 16.0
+    assert result.recommended != "preferred" and result.options[result.recommended].length_m == 12.0
+    # The same routes and the same strong wish: when every step up is worth it, the best route is recommended
+    graph, prep, X = fan_with([0.0, 0.6, 0.8, 0.9, 1.0])
+    assert route_search.search(graph, prep, X, weights(1.0), add_alternatives=True).recommended == "preferred"
 
 
 def fan_route(*paths, match):

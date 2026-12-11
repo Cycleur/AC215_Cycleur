@@ -97,6 +97,7 @@ def test_three_options_even_when_no_route_fits_the_preference_better(toy, monkey
     data = client.post("/route", json=BODY).json()
     assert [r["kind"] for r in data["routes"]] == KINDS and not data["improved"] and data["max_detour"] == 1.0
     assert len({json.dumps(r["geometry"]) for r in data["routes"]}) == 4
+    assert data["recommended"] == "shortest"                 # other streets are offered, but no detour is worth riding
 
 
 def test_only_the_cells_under_the_detour_ellipse_are_sent_to_the_model(toy):
@@ -180,7 +181,7 @@ def test_a_place_without_scores_gets_the_shortest_route_only(toy, monkeypatch):
     assert data["intensity"] > 0 and data["routes"][0]["match"] < 1          # the wish is kept and the match is measured
 
 
-def test_cells_without_a_prediction_are_counted_and_still_give_three_options(toy, monkeypatch):
+def test_cells_without_a_prediction_are_counted_and_still_give_routes(toy, monkeypatch):
     allow(monkeypatch, 1.0)
     scored = set(FAN_CELLS[:4])                                                # 4 of 10: above MIN_SCORED_SHARE
     monkeypatch.setattr(model_client, "predict", lambda tiles, on_batch=None: [
@@ -188,7 +189,11 @@ def test_cells_without_a_prediction_are_counted_and_still_give_three_options(toy
         if t.h3_index in scored else TileScore(h3_index=t.h3_index, status="no_naip_coverage", scores=None) for t in tiles])
     data = client.post("/route", json=BODY).json()
     assert data["cells_without_score"] == 6 and data["cells_scored"] == 10 and not data["too_few_scores"]
-    assert [r["kind"] for r in data["routes"]] == KINDS
+    # Only the 10 long route has known canopy. The 12 and 14 long ones (no score: match 0.5) fit better than the shortest
+    # route but worse than the 10 long one, so they are not offered: a longer option never fits worse than a shorter one.
+    routes = {r["kind"]: r for r in data["routes"]}
+    assert list(routes) == ["shortest", "balanced"] and routes["balanced"]["distance_m"] == 10.0
+    assert data["recommended"] == "balanced" and data["improved"]
 
 
 def test_errors_map_to_http_statuses(toy, monkeypatch):

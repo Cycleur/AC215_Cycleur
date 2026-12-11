@@ -42,14 +42,14 @@ The data layer may change how the graph is stored, loaded and cut, and how the e
 | `weights` | 15 weights in −1..1 from the preference parser (0 = does not care) |
 | `must_have` | Dimension indexes the rider insists on |
 | `reference` | The yardstick the scores are standardized against. The app passes the model's own predictions on its training places (`api/yardstick.py`), for live and precomputed scores and every place. `None` means the scored cells of `X` itself (experiments only) ([baseline-experiment.md](baseline-experiment.md), [network.md](network.md#the-baseline)). |
-| `add_alternatives` | The API always passes `True`: fill up to three options with routes that merely differ |
+| `add_alternatives` | The API always passes `True`: fill up to three options with routes that merely differ (an added route that fits better than the shortest one keeps the options in order, so there may be fewer than three) |
 
 | `SearchResult` field | Meaning | Used by |
 |---|---|---|
 | `shortest` | The `Candidate` of `prep`'s shortest route | Shown dashed; the reference for `detour` |
 | `options` | Up to three `Candidate`s named `efficient`, `balanced`, `preferred` | The route cards |
-| `recommended` | `"shortest"` or one of the option names | The highlighted route |
-| `intensity` | The largest absolute weight (how strongly the rider asked) | Picks `recommended` |
+| `recommended` | `"shortest"` or one of the option names: the option the intensity asks for, among those worth their extra length (`_worth_it`); `"shortest"` when none is | The highlighted route |
+| `intensity` | The largest absolute weight (how strongly the rider asked) | Picks `recommended` (≤ 0.4 efficient, ≤ 0.8 balanced, above preferred; the closest one worth its length) |
 | `mismatch` | Per `prep.cells`: 0 = fits the wish, 1 = does not, NaN = no score | **The heat-map colours** (match = 1 − mismatch) |
 | `candidates` | Every distinct route found, shortest first | The length/match trade-off chart |
 | `improved` | At least one option fits the wish better than the shortest route | The "no better route" message |
@@ -80,6 +80,8 @@ These rules are tested on every regression case with every preference, in `regre
 6. No two offered routes (the shortest one included) are the same. No two run along each other for `RELAXED_OVERLAP` (85 %) or more.
 7. `match` is in 0..1. `mismatch` has one value per `prep.cells`, in 0..1 or NaN.
 8. `recommended` is offered.
+9. Among the options that fit better than the shortest route (by `MIN_GAIN`), a longer one fits better: no option is beaten by a shorter one on both length and match.
+10. `recommended` is `"shortest"` or an option worth its extra length: sorted by length from the shortest route, each route kept fits better than the one kept before it by `MIN_GAIN_PER_DETOUR` (0.1) per unit of detour (+0.01 per +10 %), and at least by `MIN_GAIN`.
 
 Two definitions also stay fixed until both sides agree on a change:
 - How a cell's mismatch is computed (`cell_mismatch`, which uses `reference`). It sets the map colours as well as the search, and stage 1 is the decision about it.

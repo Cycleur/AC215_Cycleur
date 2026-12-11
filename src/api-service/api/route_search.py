@@ -8,12 +8,13 @@ Steps (see plan_route in routing.py for the orchestration):
      are offered, spread over the allowed extra length (20 %, 50 % and 100 % of the maximum detour), clearly different
      from each other and from the shortest route (they run along each other for at most MAX_OVERLAP of their length) and in length (at least
      MIN_LENGTH_STEP apart), each longer one fitting the preference better than the shorter ones. When the preference
-     does not yield three such routes, different routes are added with a penalty method, so that every request gets three
-     options whenever the road network allows inside the maximum detour (detour_limit).
+     does not yield three such routes, different routes are added with a penalty method; an added route that fits better
+     than the shortest one must keep that order too (longer = fits better), so a request may get fewer than three options.
 
 The preference weights are split into a direction (what to look for, scaled so the largest weight is 1) and an
-intensity (the largest absolute weight). Mismatch uses the direction only; the intensity only chooses which of the
-offered routes is recommended.
+intensity (the largest absolute weight). Mismatch uses the direction only. The intensity chooses which offered route is
+recommended, among the ones worth their length (_worth_it: each step up in length buys MIN_GAIN_PER_DETOUR of match per
+unit of detour); when none is, the shortest route is recommended.
 """
 from dataclasses import dataclass, field
 
@@ -35,6 +36,7 @@ MAX_DETOUR = 0.5
 MAX_EXTRA_M = 2000.0
 TIER_FRACTIONS = (0.2, 0.5, 1.0)        # the three options are the best routes within these fractions of the maximum detour
 MIN_GAIN = 0.005                        # a route improves on the shortest one only if its match is higher by this much
+MIN_GAIN_PER_DETOUR = 0.1               # a route is recommended only if every step up in length buys this much match per unit of detour (+1 point per +10 %)
 ALTERNATIVE_SENSITIVITY = 8             # the s used to look for different routes when the preference gives too few
 MAX_OVERLAP = 0.7                       # two offered routes (or an option and the shortest route) may run along each other for at most this part of the shorter one
 RELAXED_OVERLAP = 0.85                  # last resort, when the road network holds no three routes that differ by MAX_OVERLAP
@@ -452,6 +454,25 @@ def _distinct(graph: Graph, candidate: Candidate, others: list[Candidate], max_o
     return all(_overlap(graph, candidate, o) < max_overlap for o in others)
 
 
+def _in_order(c: Candidate, routes: list[Candidate], base_match: float) -> bool:
+    """c keeps the options in order (longer = fits better) among the routes that fit better than the shortest one
+    (base_match). A route that fits no better than the shortest one only offers other streets."""
+    if c.match <= base_match + MIN_GAIN:
+        return True
+    return all((c.length_m - o.length_m) * (c.match - o.match) > 0 for o in routes if o.match > base_match + MIN_GAIN)
+
+
+def _worth_it(shortest: Candidate, routes: list[Candidate], base_length: float) -> list[Candidate]:
+    """The routes worth their length, shortest first: each fits better than the one kept before it (the shortest route
+    first) by MIN_GAIN, and by MIN_GAIN_PER_DETOUR for every unit of detour it adds."""
+    kept, last = [], shortest
+    for c in sorted(routes, key=lambda c: (c.length_m, -c.match)):
+        if c.match >= last.match + max(MIN_GAIN, MIN_GAIN_PER_DETOUR * (c.length_m - last.length_m) / base_length):
+            kept.append(c)
+            last = c
+    return kept
+
+
 def _select(graph: Graph, shortest: Candidate, improving: list[Candidate], base_length: float, max_detour: float) -> list[Candidate]:
     """Up to WANTED_OPTIONS routes that fit the preference better than the shortest one, spread over the allowed extra length.
 
@@ -508,7 +529,8 @@ def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: lis
             seen.append(path[1])
             candidate = _candidate(graph, path, edge_mis, ALTERNATIVE_SENSITIVITY)
             if candidate.length_m <= limit and (accept is None or accept(candidate)) and all(_overlap(graph, candidate, c) < max_overlap
-                                                   and abs(candidate.length_m - c.length_m) >= min_step * prep.base_length for c in taken + found):
+                                                   and abs(candidate.length_m - c.length_m) >= min_step * prep.base_length for c in taken + found) \
+                    and _in_order(candidate, taken[1:] + found, taken[0].match):
                 found.append(candidate)
                 used[candidate.edges] += 1
                 break
@@ -657,15 +679,9 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
     chosen = _select(graph, shortest, improving, prep.base_length, prep.max_detour)
     candidates = list(found.values())
     if add_alternatives:
-        # Fill up to three. Routes whose lengths are spread out come first: other routes that fit better than the shortest one
-        # but are beaten by a chosen option, then routes that merely differ (penalty method); then the same without the spacing.
+        # Fill up to three with routes that differ (penalty method), lengths spread out first, then without the spacing. An
+        # added route that fits better than the shortest one keeps the order of such options (_in_order: longer = fits better).
         for step in (MIN_LENGTH_STEP, 0.0):
-            while len(chosen) < WANTED_OPTIONS:
-                pool = [c for c in improving if all(c is not o for o in chosen) and _distinct(graph, c, [shortest, *chosen])
-                        and all(abs(c.length_m - o.length_m) >= step * prep.base_length for o in chosen)]
-                if not pool:
-                    break
-                chosen.append(max(pool, key=lambda c: (round(c.match, 6), -c.length_m)))
             if len(chosen) < WANTED_OPTIONS:
                 extra = _alternatives(graph, prep, edge_mis, [shortest] + chosen, WANTED_OPTIONS - len(chosen), step, network=network, path_fn=path_fn, accept=accept)
                 chosen += extra
@@ -681,7 +697,9 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
     options = _name(chosen)
     # judged on what is offered, so the flag never contradicts the numbers shown (an added route can fit better too)
     improved = any(c.match > shortest.match + MIN_GAIN for c in chosen)
-    return SearchResult(shortest, options, recommend(intensity, list(options)), intensity, mismatch, candidates, improved)
+    worth = _worth_it(shortest, list(options.values()), prep.base_length)
+    return SearchResult(shortest, options, recommend(intensity, [n for n, c in options.items() if any(c is w for w in worth)]),
+                        intensity, mismatch, candidates, improved)
 
 
 # ---------- Refining a chosen route ----------

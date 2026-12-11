@@ -65,3 +65,21 @@ def test_the_rules_catch_a_route_over_the_limit_and_a_copy():
     assert any(v.startswith("preferred:") and "over the detour limit" in v for v in found)
     assert any(v.startswith("preferred:") and "outside the detour ellipse" in v for v in found)
     assert "efficient and balanced are the same route" in found
+
+
+def test_the_rules_catch_options_out_of_order_and_a_recommendation_not_worth_its_length():
+    graph = fan_graph()
+    prep = route_search.prepare(graph, FAN_S, FAN_D, 1.0)
+
+    def route(k, match):
+        nodes, edges = [0, 2 + k, 1], [2 * k, 2 * k + 1]
+        return Candidate(nodes, edges, float(graph.length[edges].sum()), match)
+
+    # 10 long fits 0.8, 12 long only 0.7, 16 long 0.81: +60 % over the 10 long one for +0.01
+    options = {"efficient": route(1, 0.8), "balanced": route(2, 0.7), "preferred": route(4, 0.81)}
+    found = violations(graph, prep, SearchResult(route(0, 0.0), options, "preferred", 1.0, np.zeros(len(prep.cells))))
+    assert "balanced: is longer than efficient but does not fit the preference better" in found
+    assert "recommends preferred, which is not worth its extra length" in found
+    assert not any("efficient" in v and "worth" in v for v in found)
+    ok = violations(graph, prep, SearchResult(route(0, 0.0), options, "efficient", 1.0, np.zeros(len(prep.cells))))
+    assert not any("worth" in v for v in ok)
