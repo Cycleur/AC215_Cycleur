@@ -1,11 +1,14 @@
 # One public entrance: a Google global external load balancer, made from these objects by GKE's
-# Gateway controller. It answers on the static IP from deploy_base. Route requests (/api/route...) go straight to the
-# API, so that one rider's requests reach the same API pod (session affinity below); everything else goes to the
-# frontend, which forwards the other /api/* calls to the API itself.
+# Gateway controller. It answers on the static IP from deploy_base, over HTTPS (https://<the IP with dashes>.sslip.io,
+# with the certificate deploy_base keeps; browsers give a page the rider's location only over https); plain http is sent
+# there. Route requests (/api/route...) go straight to the API, so that one rider's requests reach the same API pod
+# (session affinity below); everything else goes to the frontend, which forwards the other /api/* calls to the API itself.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
   name: greenpath
+  annotations:
+    networking.gke.io/certmap: greenpath-certmap # the certificate map's name in deploy_base
 spec:
   gatewayClassName: gke-l7-global-external-managed
   addresses:
@@ -15,6 +18,24 @@ spec:
     - name: http
       protocol: HTTP
       port: 80
+    - name: https # its certificate comes from the map above, so no tls section
+      protocol: HTTPS
+      port: 443
+---
+# http://... answers with a permanent redirect to the same path over https, on the app's name: the certificate is for that
+# name, so an http://<IP> link lands on the app too. deploy-k8s.sh adds the name (requestRedirect.hostname) from deploy_base.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: greenpath-to-https
+spec:
+  parentRefs:
+    - name: greenpath
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect: { scheme: https, statusCode: 301 }
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -23,7 +44,7 @@ metadata:
 spec:
   parentRefs:
     - name: greenpath
-      sectionName: http
+      sectionName: https
   rules:
     # /api/route, /api/route/plan, /prescore and /stream: the API's /route... (the frontend's own proxy for them,
     # src/frontend/src/app/api/route/, is what Cloud Run uses). A path prefix matches whole segments only.

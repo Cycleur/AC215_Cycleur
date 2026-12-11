@@ -106,30 +106,41 @@ Run everything in the deployment container. First time only: push the model imag
 `src/model-service/docker-build-push.sh` (the cluster uses its `:gpu` image).
 
 ```sh
-# The static IP for the Gateway (once)
+# The static IP for the Gateway and its HTTPS certificate (once)
 cd /app/src/deployment/deploy_base && pulumi stack select dev --create && pulumi up --stack dev -y
 # Build and push frontend, api, rag and chroma (tagged by a hash of their files); pin the model image
 cd /app/src/deployment/deploy_images && pulumi stack select dev --create && pulumi up --stack dev -y
 # The network, the cluster and its three node pools (web 3 x e2-standard-2, api 8 x n2-standard-8,
 # model 1 x e2-standard-4), about 10 minutes
 cd /app/src/deployment/deploy_k8s && pulumi stack select dev --create && pulumi up --stack dev -y
-# Apply k8s/gke with your project's settings and the pinned images, wait, and print the app's address
+# Apply k8s/gke with your project's settings and the pinned images, wait, let Firebase sign-in accept the app's
+# address, and print it (https://<the IP with dashes>.sslip.io)
 cd /app/src/deployment && ./scripts/deploy-k8s.sh
 # Before an event: every API pod plans a few rides of the area once, so no rider waits for the network to load
 ./scripts/warm-api.sh regions
 ./scripts/warm-api.sh <region_id> <lat,lon> <lat,lon> [<lat,lon> <lat,lon> ...]
 ```
 
-Watch it with `kubectl -n greenpath get pods -o wide`: 62 pods, 7 API pods on each api node. The quotas this needs are
+Watch it with `kubectl -n greenpath get pods -o wide`: 62 pods, 7 API pods on each api node.
+
+The app is served over HTTPS at `https://<the IP with dashes>.sslip.io` (sslip.io answers that name with the IP, so no
+domain of our own is needed); plain http redirects there. Browsers give a page the rider's location only over https.
+Google issues the certificate (deploy_base, Certificate Manager) and renews it every 90 days by answering for the name on
+the load balancer, so only while the cluster runs: if the cluster was down long enough for it to expire, the first bring-up
+waits up to an hour for a new one (`deploy-k8s.sh` says so). The certificate and the IP stay when the cluster is destroyed.
+
+Each API pod may use up to 8 GiB while it plans a long ride (about 1 GB per million road nodes); the API refuses a ride
+over 4 million nodes (about 140 km across Massachusetts, `NETWORK_MAX_RIDE_NODES` in `api/network.py`) with a sentence
+the app shows. The quotas this needs are
 in `deploy_k8s/create_cluster.py` (all within the project's defaults: E2 10 of 24 CPUs, N2 64 of 200, 12 nodes of 24).
 
 | File | What it does |
 |---|---|
-| `deploy_base/__main__.py` | The Gateway's static IP (the image registry already exists) |
+| `deploy_base/__main__.py` | The Gateway's static IP and its HTTPS certificate for `<the IP with dashes>.sslip.io` (the image registry already exists) |
 | `deploy_images/__main__.py` | Builds and pushes the images, tagged by a hash of their files; pins the model's `:gpu` image |
 | `deploy_k8s/` | The network, Cloud NAT, the cluster, its web, api and model node pools, and Workload Identity |
 | `k8s/base/` | The five workloads, the same on every cluster |
-| `k8s/gke/gateway.yaml` | The Gateway: one public address; route requests to the API (a cookie keeps a rider on one pod), the rest to the frontend; a 15-minute timeout |
+| `k8s/gke/gateway.yaml` | The Gateway: one public address over HTTPS (http redirects); route requests to the API (a cookie keeps a rider on one pod), the rest to the frontend; a 15-minute timeout |
 | `scripts/deploy-k8s.sh` | Pins the images and your settings in an overlay (`.local/`), then applies `k8s/gke` |
 | `scripts/warm-api.sh` | Warms each API pod directly (the Gateway would reach only a few): it plans the rides you give it once |
 | `scripts/destroy-k8s.sh` | Takes the cluster down in the right order |

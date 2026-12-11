@@ -32,6 +32,12 @@ identity() {
         "$1" "$2" "${project}"
 }
 
+# redirect_to <name>: http requests go to https on the app's name, the one the certificate is for (an http://<IP> link too)
+redirect_to() {
+    printf '  - target: { kind: HTTPRoute, name: greenpath-to-https }\n    patch: |\n      - op: add\n        path: /spec/rules/0/filters/0/requestRedirect/hostname\n        value: %s\n' "$1"
+}
+
+host="$(output deploy_base app_host)"       # https://<the IP with dashes>.sslip.io (deploy_base)
 overlay=".local/k8s-${stack}"
 mkdir -p "${overlay}"
 {
@@ -62,6 +68,7 @@ YAML
     identity model-service greenpath-model-service
     identity rag-service greenpath-rag-service
     identity vector-db greenpath-rag-service
+    redirect_to "${host}"
 } > "${overlay}/kustomization.yaml"
 
 # The sunset forecast key, only when .env has it. It goes straight into a Secret, never into a file.
@@ -80,6 +87,14 @@ if [[ -n "${TOMTOM_API_KEY:-}" ]]; then
         kubectl --context "${context}" apply -f -
 fi
 
+# The street photos' key, the same way.
+if [[ -n "${MAPILLARY_TOKEN:-}" ]]; then
+    kubectl --context "${context}" apply -f k8s/base/namespace.yaml
+    kubectl --context "${context}" -n greenpath create secret generic mapillary \
+        --from-file=token=<(printf %s "${MAPILLARY_TOKEN}") --dry-run=client -o yaml |
+        kubectl --context "${context}" apply -f -
+fi
+
 kubectl --context "${context}" apply -k "${overlay}"
 
 # Wait for every workload, Chroma first (RAG needs it), then for the Gateway's load balancer. 15 minutes: an update
@@ -89,9 +104,30 @@ for deployment in vector-db rag-service model-service api-service frontend; do
 done
 kubectl --context "${context}" -n greenpath wait gateway/greenpath --for=condition=Programmed --timeout=600s
 
+# Sign-in on the app's address: Firebase Authentication accepts it only from the domains it lists (added once, kept)
+token="$(gcloud auth print-access-token)"
+auth_config="https://identitytoolkit.googleapis.com/admin/v2/projects/${firebase_project}/config"
+auth_call() { curl -fsS -H "Authorization: Bearer ${token}" -H "x-goog-user-project: ${firebase_project}" "$@"; }
+domains="$(auth_call "${auth_config}")"
+if ! grep -qF "\"${host}\"" <<<"${domains}"; then
+    python3 -c 'import json, sys; d = json.load(sys.stdin)["authorizedDomains"]; print(json.dumps({"authorizedDomains": d + [sys.argv[1]]}))' \
+        "${host}" <<<"${domains}" |
+        auth_call -X PATCH -H "Content-Type: application/json" "${auth_config}?updateMask=authorizedDomains" -d @- > /dev/null
+    echo "Firebase sign-in now accepts ${host}."
+fi
+
+# The certificate (deploy_base) is issued and renewed only while the load balancer answers for the name
+certificate="$(gcloud certificate-manager certificates describe "$(output deploy_base certificate_name)" \
+    --project "${project}" --format='value(managed.state)')"
+if [[ "${certificate}" != "ACTIVE" ]]; then
+    echo "The HTTPS certificate is ${certificate}: Google issues it now that the load balancer answers, up to an hour." \
+         "Until then https://${host} fails (and http redirects there). Watch it with:" \
+         "gcloud certificate-manager certificates describe greenpath-cert --format='value(managed.state)'"
+fi
+
 cat <<MSG
 
 Deployed to ${context}. The load balancer can take a few minutes more before it answers:
-  App:    http://$(output deploy_base gateway_ip)
+  App:    https://${host}
   Watch:  kubectl -n greenpath get pods -o wide
 MSG

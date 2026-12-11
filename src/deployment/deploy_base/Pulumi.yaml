@@ -1,5 +1,5 @@
 name: greenpath-base
-description: Long-lived pieces that outlive the cluster - the Gateway's static IP
+description: Long-lived pieces that outlive the cluster - the Gateway's static IP and its HTTPS certificate
 runtime:
   name: python
   options:

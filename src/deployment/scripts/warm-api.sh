@@ -10,7 +10,7 @@
 # three places a ride away, in different directions (a pod keeps 150 tiles of about 3.5 km). Run it again to check: a
 # warm pod plans the same rides in a fraction of the first time.
 # Sign-in: the API wants a Firebase ID token. Set ID_TOKEN, or the script signs in as a new guest with the app's public
-# web key (NEXT_PUBLIC_FIREBASE_API_KEY in .env) and deletes that guest at the end. The token is never printed and
+# web key (NEXT_PUBLIC_FIREBASE_API_KEY in .env, else the frontend Dockerfile's default) and deletes that guest at the end. The token is never printed and
 # never goes on a command line.
 # STACK=dev by default; PARALLEL=14 pods at a time; WARM_TEXT, the wish Gemini reads (once a ride on each pod).
 set -euo pipefail
@@ -103,7 +103,9 @@ context="gke_${project}_${zone}_${cluster}"
 # A Firebase ID token: ID_TOKEN, or a new guest that is deleted when the script ends
 token="${ID_TOKEN:-}"
 if [[ -z "${token}" ]]; then
-    key="${NEXT_PUBLIC_FIREBASE_API_KEY:?set ID_TOKEN, or NEXT_PUBLIC_FIREBASE_API_KEY, the public web key of the app, in .env}"
+    # the app's public web key: from .env, or else the default the frontend image is built with
+    key="${NEXT_PUBLIC_FIREBASE_API_KEY:-$(sed -n 's/^ARG NEXT_PUBLIC_FIREBASE_API_KEY=//p' ../frontend/Dockerfile | head -n 1)}"
+    [[ -n "${key}" ]] || { echo "Set ID_TOKEN, or NEXT_PUBLIC_FIREBASE_API_KEY (the app's public web key) in .env" >&2; exit 1; }
     identity="https://identitytoolkit.googleapis.com/v1/accounts"
     token="$(curl -sS -X POST "${identity}:signUp?key=${key}" -H 'Content-Type: application/json' \
         -d '{"returnSecureToken": true}' | python3 -c '

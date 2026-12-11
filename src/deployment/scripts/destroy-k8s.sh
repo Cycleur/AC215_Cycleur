@@ -2,7 +2,7 @@
 # Take the cluster down cleanly: delete the workloads first, so GKE removes the Gateway's load
 # balancer (and lets go of the static IP), then destroy the deploy_k8s stack. Destroying the cluster
 # with the Gateway still in it can leave load balancer parts behind, holding the IP and still billing.
-# deploy_base (the IP) and deploy_images (the images) are not touched.
+# deploy_base (the IP and its HTTPS certificate) and deploy_images (the images) are not touched.
 #   ./scripts/destroy-k8s.sh          (STACK=dev by default)
 set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."

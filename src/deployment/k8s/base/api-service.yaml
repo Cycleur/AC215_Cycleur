@@ -70,17 +70,22 @@ spec:
               valueFrom: { secretKeyRef: { name: sunsethue, key: api-key, optional: true } }
             - name: TOMTOM_API_KEY # deploy-k8s.sh makes the Secret from .env; without it there is no live traffic
               valueFrom: { secretKeyRef: { name: tomtom, key: api-key, optional: true } }
+            - name: MAPILLARY_TOKEN # deploy-k8s.sh makes the Secret from .env; without it there are no street photos
+              valueFrom: { secretKeyRef: { name: mapillary, key: token, optional: true } }
             # The state network's tiles (about 4.5 MB each in memory) and joined graphs (about 650 bytes a node) kept in
-            # memory, smaller than on Cloud Run (400 tiles, 3 million nodes) to fit the 4 GiB limit below
+            # memory between rides, smaller than on Cloud Run (400 tiles, 3 million nodes)
             - { name: NETWORK_MAX_TILES, value: "150" }
             - { name: NETWORK_MAX_NODES, value: "1500000" }
           resources:
             # 900m: 7 copies per n2-standard-8 with room left for GKE's own pods and a rolling update. No CPU limit,
             # so a copy may use a CPU its neighbours leave idle.
-            # Memory: on Cloud Run (400 tiles, 3 million nodes) it reaches about 4 GiB (p99, December 2026); with the
-            # smaller caches above, about 2-3 GiB. 7 x 3 GiB fits the node's ~28 GiB.
+            # Memory: a copy idles at about 1.3 GiB and, with the smaller caches above, usually stays within 2-3 GiB:
+            # 7 x 3 GiB requested fits the node's ~28 GiB. But one long ride needs more while it is planned, about 1 GB per
+            # million road nodes (a 64 km ride 2.7 GB; the API refuses rides over 4 million, NETWORK_MAX_RIDE_NODES in
+            # api/network.py): a 4 GiB limit killed a copy planning a 200 km loop (December 2026). 8 GiB, as on Cloud
+            # Run, leaves room for the largest ride the API plans; a node has room for a few copies doing that at once.
             requests: { cpu: 900m, memory: 3Gi }
-            limits: { memory: 4Gi }
+            limits: { memory: 8Gi }
           readinessProbe:
             httpGet: { path: /, port: http }
             periodSeconds: 5
