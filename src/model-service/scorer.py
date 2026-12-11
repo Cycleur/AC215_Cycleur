@@ -20,6 +20,7 @@ import pyarrow.parquet as pq
 import torch
 from PIL import Image
 
+import fusion                         # a two-head (multitask) run's outputs -> the 15 scores (fusion.py)
 from artifacts import network as N    # the same network.py used in training: build model, preprocess, load weights
 
 BUCKET = os.environ["GREENPATH_BUCKET"]
@@ -39,10 +40,13 @@ if os.environ.get("TORCH_THREADS"):
 CONFIG = json.load(open("artifacts/config.json"))
 RUN_ID = CONFIG["run_id"]                         # e.g. dinov2_s-linear-seed42-ebcc811f
 TRAINING_ID = CONFIG["settings"]["training_id"]   # which training set it was trained on, e.g. full_v2
-TARGETS = CONFIG["targets"]                       # names of the 15 scores, order = the order of the model outputs
+# A multitask run (15 street + 14 aerial outputs) has a "fusion" block in its config: its outputs are mixed into the 15
+# scores by fusion.py. A single-head run's outputs are the 15 scores
+FUSION = fusion.plan(CONFIG["targets"], CONFIG["fusion"]) if CONFIG.get("fusion") else None
+TARGETS = FUSION[0] if FUSION else CONFIG["targets"]   # names of the 15 scores, in the order they are returned
 
-# Step 2: the model. First build the full DINOv2 + linear layer, then swap in the trained part; eval() = score only, no training
-MODEL = N.build_model(len(TARGETS))
+# Step 2: the model. First build the full DINOv2 + head(s), then swap in the trained part; eval() = score only, no training
+MODEL = N.build_multitask_model() if FUSION else N.build_model(len(TARGETS))
 N.load_weights(MODEL, "artifacts/best_model.pt")
 MODEL.to(DEVICE).eval()
 TRANSFORM = N.eval_transform()                    # preprocessing: resize to 224x224, normalize
@@ -127,7 +131,7 @@ def add_new_regions():
             SEEN.update(files)
 print(json.dumps({"severity": "INFO", "message": "Model ready", "service": "model-service", "event": "model_ready",
                   "request_id": None, "trace_id": None, "model_run_id": RUN_ID, "training_id": TRAINING_ID,
-                  "target_count": len(TARGETS), "cell_count": len(INDEX), "image_format": IMAGE_FORMAT,
+                  "target_count": len(TARGETS), "fused": FUSION is not None, "cell_count": len(INDEX), "image_format": IMAGE_FORMAT,
                   "webp_cell_count": int(INDEX.tile_path.str.endswith(".webp").sum()), "device": DEVICE}), flush=True)
 
 
@@ -159,7 +163,8 @@ def score_images(images, timings=None):
         x = torch.stack([f.result() for f in pending])
         pending = start(k + 1)
         t1 = time.perf_counter()
-        rows += MODEL(model_input(x)).cpu().tolist()  # .cpu() waits for the GPU to finish, so the timing is right
+        out = MODEL(model_input(x)).float().cpu().numpy()  # .cpu() waits for the GPU to finish, so the timing is right
+        rows += (fusion.fuse(out, FUSION) if FUSION else out).tolist()
         timings["decode"] = timings.get("decode", 0) + t1 - t0
         timings["model"] = timings.get("model", 0) + time.perf_counter() - t1
     return [dict(zip(TARGETS, (round(v, 4) for v in row))) for row in rows]
