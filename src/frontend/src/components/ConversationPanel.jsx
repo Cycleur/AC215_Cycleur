@@ -11,9 +11,9 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Icon, Spinner } from './icons';
 import { ROUTE_LABELS } from './palette';
-import { askedOf, labelsFor, lineage, originLabel, promptOf, recap, restoreNote } from '@/lib/versions.mjs';
-import { LOOP_ASK, LOOP_LENGTH_ASK, LOOP_PICKS, LOOP_PRESETS, TICK_TEXT, loopRange } from '@/lib/conversation.mjs';
-import { LOOP_DEFAULT_KM, LOOP_MAX_KM, LOOP_MIN_KM } from '@/lib/ride-points.mjs';
+import { askedOf, isLoopResult, labelsFor, lineage, originLabel, promptOf, recap, restoreNote } from '@/lib/versions.mjs';
+import { LOOP_ASK, LOOP_LENGTH_ASK, LOOP_PICKS, LOOP_PRESETS, TICK_TEXT, differences, loopRange, routeLine } from '@/lib/conversation.mjs';
+import { LOOP_DEFAULT_KM, LOOP_MAX_KM, LOOP_MIN_KM, hasLength } from '@/lib/ride-points.mjs';
 import { useRouteColours } from './routeColours';
 import MemoryCard from '@/components/MemoryCard';
 
@@ -34,10 +34,11 @@ function wishes(weights) {
 }
 
 // The thinking steps so far, each with a stable key so a line keeps its place while its text updates
-function thinkingSteps({ plan, understood, progress, expand, result, running, photo }) {
+// loop: a loop of a length (no place to pass), whose first route is the plain loop rather than the shortest ride
+function thinkingSteps({ plan, understood, progress, expand, result, running, photo, loop = false }) {
     const steps = [];
     const refine = result?.refine;
-    if (plan && !refine) steps.push({ key: 'plan', text: `Found the shortest route: ${km(plan.shortest.distance_m)} on bike-friendly roads, with ${plan.cells.length} places around it to look at.` });
+    if (plan && !refine) steps.push({ key: 'plan', text: `Found ${loop ? 'a plain loop' : 'the shortest route'}: ${km(plan.shortest.distance_m)} on bike-friendly roads, with ${plan.cells.length} places around it to look at.` });
     if (understood) {
         const weights = [...(understood.weights || [])].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight));
         steps.push({
@@ -140,12 +141,6 @@ function Thinking({ running, steps, seconds }) {
     );
 }
 
-// The result in words: how many routes, why the selected one, and the options as a short list
-// "adds 0.8 km (+3%)" or "saves 1.2 km (−4%)"
-function lengthChange(route, base) {
-    const d = route.distance_m - base.distance_m;
-    return `${d >= 0 ? 'adds' : 'saves'} ${km(Math.abs(d))} (${signedPct(route.detour)})`;
-}
 
 // The versions this one came from, as chips under its routes ("Built from v1 → v2 → v3 now"). A chip shows that version
 // on the map (pressed again: back to the latest); the message it was asked with appears under the chips, and under that
@@ -176,31 +171,23 @@ function Lineage({ trail, current, viewing, onView, prompt, note }) {
     );
 }
 
+// The result in words: how many routes, why the selected one, and the options as a short list
 function Result({ result, selected, chosen, onSelect, onQuote, onRetry, latest, points, lineage: trail }) {
     const labels = labelsFor(result, ROUTE_LABELS);
     const refine = result.refine;
     const shortest = result.routes.find(r => r.kind === 'shortest');
     const route = result.routes.find(r => r.kind === selected) || shortest;
     const name = labels[route.kind];
-    const base = refine ? 'original' : 'shortest';
+    const baseName = refine ? 'original route' : isLoopResult(result) ? 'plain loop' : 'shortest route';
     const noBetter = !refine && result.weights.length > 0 && !result.improved;
     const colours = useRouteColours().ui;
     let i = 0;
     const rise = () => ({ '--i': i++ });
 
-    let summary;
-    if (route.kind === 'shortest') summary = refine ? `Your original route matches the new wish ${pct(route.match)}.` : `The shortest route matches your ride ${pct(route.match)}.`;
-    else if (route.alternative && !refine) summary = `The ${name} route takes different streets: ${km(route.distance_m - shortest.distance_m)} longer, ${pct(route.match)} match.`;
-    else summary = `The ${name.toLowerCase()} ${lengthChange(route, shortest)} and raises the match from ${pct(shortest.match)} to ${pct(route.match)}.`;
-
-    const compared = route.kind === 'shortest' ? [] : [...result.weights]
-        .sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, 3)
-        .filter(w => shortest.profile?.[w.dimension] !== undefined && route.profile?.[w.dimension] !== undefined)
-        .map(w => {
-            const a = shortest.profile[w.dimension], b = route.profile[w.dimension];
-            const way = b > a + 0.01 ? 'more' : b < a - 0.01 ? 'less' : 'about the same';
-            return `${way} ${pretty(w.dimension)} (${a.toFixed(2)} → ${b.toFixed(2)})`;
-        });
+    // In plain words, never the raw scores (lib/conversation.mjs)
+    const summary = routeLine({ route, base: shortest, name, baseName, refine: !!refine });
+    const compared = route === shortest ? [] : differences(shortest, route, result.weights, pretty);
+    const comparedLine = compared.length ? `It has ${list(compared)} than the ${baseName}.` : '';
 
     const options = result.routes.length - 1;
     const lead = refine
@@ -211,7 +198,7 @@ function Result({ result, selected, chosen, onSelect, onQuote, onRetry, latest, 
     const plain = [
         recapped,
         lead,
-        compared.length ? `Compared with the ${base} route it has ${list(compared)}.` : '',
+        comparedLine,
         unsupported,
         ...result.routes.map(r => `${labels[r.kind]}: ${km(r.distance_m)}${r.kind !== 'shortest' ? `, ${signedPct(r.detour)}` : ''}, ${pct(r.match)} match`),
     ].filter(Boolean).join('\n');
@@ -220,11 +207,11 @@ function Result({ result, selected, chosen, onSelect, onQuote, onRetry, latest, 
         <section className="result msg">
             {recapped && <p className="recap rise" style={rise()}>{recapped}</p>}
             <p className="rise" style={rise()}>{lead}</p>
-            {compared.length > 0 && <p className="rise" style={rise()}>Compared with the {base} route it has {list(compared)}.</p>}
+            {comparedLine && <p className="rise" style={rise()}>{comparedLine}</p>}
             {unsupported && <p className="rise" style={rise()}>{unsupported}</p>}
             {noBetter && (
                 <p className="rise" style={rise()}>
-                    No route within {pct(result.max_detour)} extra length fits your ride better than the shortest one, so the others are simply different streets.
+                    No route within {pct(result.max_detour)} extra length fits your ride better than the {baseName}, so the others are simply different streets.
                 </p>
             )}
             <ul className="route-list rise" style={rise()}>
@@ -545,7 +532,8 @@ export default function ConversationPanel({
     const running = phase === 'running';
     const described = !!(asked || askedImage);     // words, a photo, or both
     const currentTag = described && current && versions.length > 1;   // the newest version's line starts its turn
-    const steps = thinkingSteps({ plan, understood, progress, expand, result, running, photo: askedImage ? (asked ? 'with words' : 'only') : null });
+    const steps = thinkingSteps({ plan, understood, progress, expand, result, running, photo: askedImage ? (asked ? 'with words' : 'only') : null,
+        loop: !!points && hasLength(points) });
     const seconds = thinking?.end ? Math.max(1, Math.round((thinking.end - thinking.start) / 1000)) : 0;
 
     // Trying the light outside the panel (as round the message box); ?glow=inside in the address brings back the light

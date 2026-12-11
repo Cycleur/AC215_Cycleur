@@ -62,6 +62,15 @@ function setupPair(sent, picture = null, reply = setupReply(sent, !!picture)) {
     return [{ id: `setup-${id}-user`, role: 'user', text: sent, setup: true, ...(picture ? { image: picture.thumb } : {}) },
         { id: `setup-${id}-reply`, role: 'assistant', text: reply, setup: true }];
 }
+
+// Words typed before the map opens (the home screen, or the entry page), handled as waitForPoints handles words typed on
+// the map: a length in them ("a 6 km loop") is where the loop's slider starts (km), and words that are only a length are
+// not a wish (ask stays empty) and get the length's own reply.
+function firstWords(text) {
+    const length = lengthIn(text);
+    if (length?.only) return { messages: setupPair(text, null, lengthReply(length.km, null)), ask: '', km: length.km };
+    return { messages: setupPair(text), ask: text, km: length?.km ?? null };
+}
 const panelWidth = () => Math.min(420, Math.max(340, window.innerWidth * 0.28));   // matches --panel-w in the CSS
 const PANEL_GAP = 20;                                                                 // the panel floats this far from the sidebar (--panel-gap)
 
@@ -94,7 +103,6 @@ export default function Home() {
     const SCHEME_KEY = 'cycleur-cell-colours' + ':' + user.uid;
     const MAP_COLOURS_KEY = 'cycleur-map-colours' + ':' + user.uid;
     const SOURCE_KEY = 'cycleur-score-source' + ':' + user.uid;
-    const ROUTE_MODE_KEY = 'cycleur-route-mode' + ':' + user.uid;
     const LIMITS_KEY = 'cycleur-detour-limits' + ':' + user.uid;
     const TRAFFIC_KEY = 'cycleur-traffic-colours' + ':' + user.uid;
     const ROUTE_COLOURS_KEY = 'cycleur-route-colours' + ':' + user.uid;
@@ -140,7 +148,8 @@ export default function Home() {
 
     // Follow-up conversation. Once a route is chosen, questions go to the ride advisor, which is given that
     // route and the earlier turns of the ride.
-    const [messages, setMessages] = useState(() => (entry?.view === 'map' && entry.text ? setupPair(entry.text) : []));
+    const [entryWords] = useState(() => (entry?.view === 'map' && entry.text ? firstWords(entry.text) : null));
+    const [messages, setMessages] = useState(() => entryWords?.messages || []);
     const [advisorSteps, setAdvisorSteps] = useState([]);    // the "Thinking" lines of the answer being worked on
     const advisorJob = useRef(null);                         // AbortController of that answer
     useEffect(() => () => { job.current.abort?.abort(); advisorJob.current?.abort(); }, []);
@@ -169,13 +178,13 @@ export default function Home() {
     // until its start and destination are tapped, then it is planned.
     const [view, setView] = useState(entry?.view || 'home');
     const [homeText, setHomeText] = useState(entry?.view === 'home' ? entry.text : '');
-    const [pendingAsk, setPendingAsk] = useState(entry?.view === 'map' ? entry.text : '');
+    const [pendingAsk, setPendingAsk] = useState(entryWords ? entryWords.ask : '');
     const [pendingPhoto, setPendingPhoto] = useState(null);  // a photo sent with it, waiting the same way
     // A ride back to the start with no place to pass: its round of questions on Confirm (lib/conversation.mjs). null before
     // Confirm, 'asked' while the card waits, then what was picked: 'loop' (a length: its card holds the slider) or 'stop'
     // (a place to pass). And a length typed before (the length card starts at it).
     const [loopRound, setLoopRound] = useState(null);
-    const [typedKm, setTypedKm] = useState(null);
+    const [typedKm, setTypedKm] = useState(entryWords?.km ?? null);
     // A question that needs a route (the weather, the sunset, ...) asked while none is ticked: {text, topic}, asked once a
     // route is ticked
     const [kept, setKept] = useState(null);
@@ -247,7 +256,6 @@ export default function Home() {
         }, ask);
     }, [view]);  // eslint-disable-line react-hooks/exhaustive-deps
     const [scoreSource, setScoreSource] = useState('precomputed');   // precomputed (scores made in advance, fast) | live (by the model, now)
-    const [routeMode, setRouteMode] = useState('standard');   // standard (the best routes near the way, fast) | scenic (also out of the way, slower)
     const [liveScores, setLiveScores] = useState(true);       // false where the deployment offers precomputed scores only (GKE)
     // How much longer than the shortest route the options may be: {detour: share of it, km}, the smaller one wins; one of
     // the searches in SearchMenu (Close, Balanced, Wide)
@@ -315,7 +323,6 @@ export default function Home() {
             const width = Number(localStorage.getItem(WIDTH_KEY));
             if (width >= SIDE_MIN && width <= SIDE_MAX) setSideWidth(width);
             if (localStorage.getItem(SOURCE_KEY) === 'live') setScoreSource('live');
-            if (localStorage.getItem(ROUTE_MODE_KEY) === 'scenic') setRouteMode('scenic');
             if (localStorage.getItem(TRAFFIC_KEY) === 'off') setTrafficColours(false);
             if (localStorage.getItem(THEME_KEY) === 'dark') setTheme('dark');
             const savedLimits = JSON.parse(localStorage.getItem(LIMITS_KEY) || 'null');
@@ -342,7 +349,6 @@ export default function Home() {
     useKept(SCHEME_KEY, JSON.stringify(scheme), settingsLoaded);
     useKept(MAP_COLOURS_KEY, JSON.stringify(mapColours), settingsLoaded);
     useKept(SOURCE_KEY, scoreSource, settingsLoaded);
-    useKept(ROUTE_MODE_KEY, routeMode, settingsLoaded);
     useKept(ROUTE_COLOURS_KEY, routeColours ? JSON.stringify(routeColours) : null, settingsLoaded);
     useKept(LAYERS_KEY, JSON.stringify({ ...layers, labels }), settingsLoaded);
     useKept(LIMITS_KEY, JSON.stringify(limits), settingsLoaded);
@@ -548,8 +554,10 @@ export default function Home() {
     function startFromHome(description) {
         newRide();
         setHomeText('');
-        setPendingAsk(description);
-        setMessages(setupPair(description));
+        const words = firstWords(description);
+        setPendingAsk(words.ask);
+        setMessages(words.messages);
+        setTypedKm(words.km);
     }
 
     // The points are set and the shortest route is in: the words sent before (or on the home screen) are read now, as any
@@ -936,7 +944,7 @@ export default function Home() {
         try {
             await DataService.RouteStream({
                 ...rideFields(from),
-                text: description, region_id: kept.region_id, route_mode: routeMode, ...settings, ride_id: rideRef.current,
+                text: description, region_id: kept.region_id, ...settings, ride_id: rideRef.current,
                 ...(picture && !how.wish ? { image: picture.image } : {}),
                 ...(how.triage ? { triage: true, ...earlier } : {}),
                 ...(how.wish ? { wish: how.wish } : {}),
@@ -1592,7 +1600,7 @@ export default function Home() {
                         secret={secret && { ...secret, placeholder: `Password to warm up ${gpu.gpus} GPUs · about $8.50 an hour` }}
                         onSecret={sendSecret} onSecretCancel={() => setSecret(null)}
                         onAttach={attachPhoto} onDetach={detachPhoto} attachment={photo} />
-                    <SearchMenu limits={limits} onLimits={setLimits} routeMode={routeMode} onRouteMode={setRouteMode}
+                    <SearchMenu limits={limits} onLimits={setLimits}
                         source={scoreSource} onSource={chooseSource} gpu={gpu}
                         effort={effort} onEffort={chooseEffort} liveScores={liveScores} />
                 </div>

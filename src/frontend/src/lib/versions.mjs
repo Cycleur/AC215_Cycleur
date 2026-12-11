@@ -8,8 +8,15 @@
 // the others
 export const REFINE_LABELS = { shortest: 'Original', efficient: 'Small change', balanced: 'Changed', preferred: 'Bigger change' };
 
-// The names of a result's routes: a changed ride's own, else the planner's (palette ROUTE_LABELS)
-export const labelsFor = (result, base) => (result?.refine ? REFINE_LABELS : base);
+// A loop's routes: its first option is the loop planned without the wish (kind "shortest"), not the shortest ride: another
+// option may well be shorter
+export const isLoopResult = result => !!result?.planned_with?.loop_m;
+export const PLAIN_LOOP = 'Plain loop';
+
+// The names of a result's routes: a changed ride's own, else the planner's (palette ROUTE_LABELS), with a loop's first
+// option called the Plain loop
+export const labelsFor = (result, base) => (result?.refine ? REFINE_LABELS
+    : isLoopResult(result) ? { ...base, shortest: PLAIN_LOOP } : base);
 
 const VERSION_RESULT = /-result$/;
 

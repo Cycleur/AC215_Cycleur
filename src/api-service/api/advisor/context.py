@@ -9,6 +9,9 @@ from api.advisor.schemas import ChatRequest
 
 # The page's names for the route kinds (components/palette.js), so the rider and the advisor mean the same thing
 LABELS = {"shortest": "Shortest", "efficient": "Efficient", "balanced": "Balanced", "preferred": "Best match"}
+# A loop starts and ends at one place: its "shortest" option is the loop planned without the wish, not the shortest ride
+# (another option may well be shorter), and the app calls it the Plain loop
+LOOP_LABELS = {**LABELS, "shortest": "Plain loop"}
 
 SYSTEM = """You are Cycleur's ride advisor. The rider has already chosen a cycling route and asks you about it or about cycling.
 Before anything else, read the rider's message for a lasting trait (see below): if there is one, your first tool calls
@@ -120,10 +123,13 @@ def route_card(request: ChatRequest) -> str:
     route = request.route
     chosen = route.selected_summary
     when = local_time(request)
+    loop = route.origin == route.destination
+    labels = LOOP_LABELS if loop else LABELS
+    change = f"{abs(chosen.detour):.0%} {'shorter' if chosen.detour < 0 else 'longer'} than the {'plain loop' if loop else 'shortest'}"
     lines = [
         f"Area: {region(route.region_id).get('name') or route.region_id}. Local time there: {when:%A %Y-%m-%d %H:%M}.",
-        f"The rider {'locked' if route.state == 'locked' else 'chose'} the {LABELS[chosen.kind]} route: "
-        f"{chosen.distance_m / 1000:.1f} km, {chosen.detour:.0%} longer than the shortest ({route.shortest_m / 1000:.1f} km), "
+        f"The rider {'locked' if route.state == 'locked' else 'chose'} the {labels[chosen.kind]} route: "
+        f"{chosen.distance_m / 1000:.1f} km, {change} ({route.shortest_m / 1000:.1f} km), "
         f"{chosen.match:.0%} match to what they asked for.",
     ]
     if route.wish.text:
@@ -137,8 +143,8 @@ def route_card(request: ChatRequest) -> str:
     if streets:
         lines.append("Street data for the chosen route, from OpenStreetMap:\n" + "\n".join(f"- {k}: {v}" for k, v in streets))
     lines.append("All options: " + "; ".join(
-        f"{LABELS[r.kind]} {r.distance_m / 1000:.1f} km, {r.match:.0%} match{_short(r.conditions)}" for r in route.routes)
-        + f". The planner recommended {LABELS[route.recommended]}.")
+        f"{labels[r.kind]} {r.distance_m / 1000:.1f} km, {r.match:.0%} match{_short(r.conditions)}" for r in route.routes)
+        + f". The planner recommended {labels[route.recommended]}.")
     return "\n".join(lines)
 
 
