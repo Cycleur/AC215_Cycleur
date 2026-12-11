@@ -1,35 +1,46 @@
 """Find places by name inside one region or several, so the start and the destination can be typed. A point near which
 the rider is looking (a point already set, or the middle of the map) ranks the places near it first.
 
-The search is TomTom's Search API (fuzzy search with typeahead) when TOMTOM_API_KEY is set: places, streets and house
-numbers, typically in a fifth of a second. Its key goes only in the query string, so the URL must never be logged
-(advisor/tools/tomtom.py hides it in httpx's log). Without a key, or when TomTom fails, the search is Photon
-(https://photon.komoot.io, OpenStreetMap data, no key; "please be fair", no availability promise: it answers 503 at
-times); GEOCODER_URL points at another Photon server. Answers are cached and requests to Photon are spaced out."""
+The search is Google's Places API (New): Autocomplete for the names, then Place Details for the location of each
+(field mask "location" only, the Essentials price). It is called with the API's own Google credentials (Workload
+Identity on GKE, application default credentials elsewhere) on the GCP_PROJECT quota project, so there is no key to keep.
+Places are shown with "Google Maps" under the list (the attribution its policies ask for off a Google map).
+
+When Google fails (an error status, a timeout, no credentials) the search is TomTom's Search API, when TOMTOM_API_KEY is
+set; its key goes only in the query string, so the URL must never be logged (advisor/tools/tomtom.py hides it in httpx's
+log). Its free plan is small (2,500 searches a month) and the traffic tool uses the same key.
+
+There is no keyless service any more: Photon (photon.komoot.io) refused the cluster's one outgoing address after a few
+requests at once (December 2026), so every rider's search failed. Every failure is logged (place_search_failed), never
+with what the rider typed. Answers are cached in each process."""
 import os
 import re
 import threading
-import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from urllib.parse import quote
 
+import google.auth
+import google.auth.transport.requests
 import httpx
 
 from api import network, regions, road_graph
 from api.advisor.tools import tomtom
+from api.logging import log_event
 
+AUTOCOMPLETE_URL = "https://places.googleapis.com/v1/places:autocomplete"
+DETAILS_URL = "https://places.googleapis.com/v1/places/{}"
 TOMTOM_URL = "https://api.tomtom.com/search/2/search/{}.json"
-PHOTON_URL = "https://photon.komoot.io/api/"
-TIMEOUT_S = 6
-TOMTOM_TIMEOUT_S = 4     # then Photon still has its own TIMEOUT_S
-MIN_GAP_S = 0.5          # between two requests to Photon from this process
-ASKED = 15               # results asked for: some fall outside the region or repeat a place
+GOOGLE_TIMEOUT_S = 4     # each request; then TomTom has its own
+TOMTOM_TIMEOUT_S = 4
+BIAS_RADIUS_M = 50000.0  # the largest circle Autocomplete takes as a bias, around the point the rider looks at
+ASKED = 15               # TomTom results asked for: some fall outside the region or repeat a place
 LIMIT = 5
-USER_AGENT = "Cycleur-course-project"
 ZIP = re.compile(r"\s+\d{5}(-\d{4})?$")
+COUNTRY = re.compile(r",\s*(USA|United States)$")
 
 _lock = threading.Lock()
-_last = [0.0]
+_credentials = [None]
 
 
 class PlaceSearchError(RuntimeError):
@@ -94,35 +105,60 @@ def _tomtom(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
     return [place for result in response.json()["results"] if (place := _tomtom_place(result, boxes))]
 
 
-def _photon_place(feature: dict, boxes: tuple) -> dict | None:
-    properties = feature.get("properties") or {}
-    try:
-        lon, lat = (float(v) for v in feature["geometry"]["coordinates"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    if not _inside(lon, lat, boxes):
-        return None
-    street = " ".join(str(properties[k]) for k in ("housenumber", "street") if properties.get(k))
-    name = str(properties.get("name") or street).strip()
-    if not name:
-        return None
-    detail = ", ".join(part for part in (street if street != name else "", str(properties.get("city") or "")) if part)
-    return _place(name, detail, lat, lon)
-
-
-def _photon(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
+def _google_headers(fields: str) -> dict:
+    """The API's own Google credentials, refreshed when they expire, on the project's quota."""
+    project = os.environ.get("GCP_PROJECT")
+    if not project:
+        raise RuntimeError("GCP_PROJECT is not set")
     with _lock:
-        wait = _last[0] + MIN_GAP_S - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        _last[0] = time.monotonic()
-    params = {"q": query, "limit": ASKED, "lang": "en", "bbox": ",".join(f"{v:.5f}" for v in _around(boxes))}
-    if near:
-        params |= {"lat": near[0], "lon": near[1]}       # ranks the places near it first
-    response = httpx.get(os.getenv("GEOCODER_URL", PHOTON_URL), timeout=TIMEOUT_S, headers={"User-Agent": USER_AGENT},
-                         params=params)
+        if _credentials[0] is None:
+            _credentials[0], _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        if not _credentials[0].valid:
+            _credentials[0].refresh(google.auth.transport.requests.Request())
+        token = _credentials[0].token
+    return {"Authorization": f"Bearer {token}", "X-Goog-User-Project": project, "X-Goog-FieldMask": fields}
+
+
+def _google(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
+    west, south, east, north = _around(boxes)
+    body = {"input": query, "languageCode": "en"}
+    if near:     # the places near it first (a bias: Autocomplete takes a bias or a restriction, not both); the box is checked below
+        body["locationBias"] = {"circle": {"center": {"latitude": near[0], "longitude": near[1]}, "radius": BIAS_RADIUS_M}}
+    else:
+        body["locationRestriction"] = {"rectangle": {"low": {"latitude": south, "longitude": west},
+                                                     "high": {"latitude": north, "longitude": east}}}
+    response = httpx.post(AUTOCOMPLETE_URL, json=body, timeout=GOOGLE_TIMEOUT_S,
+                          headers=_google_headers("suggestions.placePrediction.placeId,suggestions.placePrediction.structuredFormat"))
     response.raise_for_status()
-    return [place for feature in response.json()["features"] if (place := _photon_place(feature, boxes))]
+    predictions = [s["placePrediction"] for s in response.json().get("suggestions", []) if s.get("placePrediction")]
+    if not predictions:
+        return []
+    headers = _google_headers("location")
+
+    def located(prediction: dict) -> dict | None:
+        response = httpx.get(DETAILS_URL.format(quote(prediction["placeId"], safe="")), timeout=GOOGLE_TIMEOUT_S, headers=headers)
+        response.raise_for_status()
+        location = response.json().get("location") or {}
+        lat, lon = location.get("latitude"), location.get("longitude")
+        if lat is None or lon is None or not _inside(lon, lat, boxes):
+            return None
+        text = prediction.get("structuredFormat") or {}
+        name = str((text.get("mainText") or {}).get("text") or "").strip()
+        detail = COUNTRY.sub("", str((text.get("secondaryText") or {}).get("text") or "").strip())
+        return _place(name, ZIP.sub("", detail), lat, lon) if name else None
+
+    def attempt(prediction: dict):
+        try:
+            return located(prediction)
+        except Exception as error:      # one place without its location is left out; all of them is a failure
+            return error
+
+    with ThreadPoolExecutor(max_workers=len(predictions[:LIMIT])) as pool:
+        answers = list(pool.map(attempt, predictions[:LIMIT]))
+    errors = [a for a in answers if isinstance(a, Exception)]
+    if errors and len(errors) == len(answers):
+        raise errors[0]
+    return [a for a in answers if a and not isinstance(a, Exception)]
 
 
 def near_point(lat: float, lon: float) -> tuple[float, float]:
@@ -130,23 +166,31 @@ def near_point(lat: float, lon: float) -> tuple[float, float]:
     return round(lat, 3), round(lon, 3)
 
 
+def _failed(service: str, error: Exception) -> None:
+    status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+    log_event("place_search_failed", "A place search service failed", severity="WARNING", service=service,
+              error_type=type(error).__name__, status_code=status)
+
+
 @lru_cache(maxsize=256)      # a failed search raises, so it is not cached
 def search(region_ids: tuple[str, ...], query: str, near: tuple[float, float] | None = None) -> tuple[str, tuple]:
     """Places inside any of the regions, those near `near` (lat, lon) first when given: (the service that answered,
-    "tomtom" or "photon", up to LIMIT places without repeats)."""
+    "google" or "tomtom", up to LIMIT places without repeats)."""
     boxes = tuple(area(region_id) for region_id in region_ids)
-    found, source = None, "tomtom"
-    if tomtom.api_key():
+    found, source = None, "google"
+    if os.getenv("GOOGLE_PLACES", "on") != "off":
+        try:
+            found = _google(query, boxes, near)
+        except Exception as error:      # credentials, network, HTTP status (quota, API not enabled) or an unexpected body
+            _failed("google", error)
+    if found is None and tomtom.api_key():
+        source = "tomtom"
         try:
             found = _tomtom(query, boxes, near)
-        except Exception:           # network, HTTP status (quota, key) or an unexpected body: Photon instead
-            found = None
-    if found is None:
-        source = "photon"
-        try:
-            found = _photon(query, boxes, near)
         except Exception as error:
-            raise PlaceSearchError("Place search is unavailable. Tap the map instead.") from error
+            _failed("tomtom", error)
+    if found is None:
+        raise PlaceSearchError("Place search is unavailable. Tap the map instead.")
     places, seen = [], set()
     for place in found:
         if (key := (place["name"].lower(), place["detail"].lower())) not in seen:

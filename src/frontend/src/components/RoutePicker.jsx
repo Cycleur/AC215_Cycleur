@@ -368,7 +368,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
                         </li>
                     ))}
                     {note && <li className="rp-note" role="status">{note}</li>}
-                    {places.length > 0 && <li className="rp-note">{placeSource === 'tomtom' ? 'Search by TomTom' : 'Search by Photon · © OpenStreetMap contributors'}</li>}
+                    {places.length > 0 && <li className="rp-note">{placeSource === 'tomtom' ? 'Search by TomTom' : 'Search by Google Maps'}</li>}
                 </ul>
             )}
             {(canConfirm || canCancel || busy) && (

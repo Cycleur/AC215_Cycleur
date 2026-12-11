@@ -29,7 +29,7 @@ class Place(BaseModel):
 
 class Places(BaseModel):
     places: list[Place]
-    source: Literal["tomtom", "photon"]     # the service that answered, for the credit under the list
+    source: Literal["google", "tomtom"]     # the service that answered, for the credit under the list
 
 
 @router.post("/geocode", response_model=Places)
