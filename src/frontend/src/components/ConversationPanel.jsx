@@ -176,7 +176,7 @@ function Lineage({ trail, current, viewing, onView, prompt, note }) {
 // one sentence on why it is offered; a click shows it on the map and opens its details under it (a second click closes
 // them). With the pointer over a row (and on the selected one) the row lifts into a card and its tick flows out of the
 // card's right end as a drop, as on the map's route card (the same "goo" filter): it makes the conversation about that route.
-function Result({ result, selected, chosen, onSelect, onChoose, onQuote, onRetry, latest, points, lineage: trail }) {
+function Result({ result, selected, chosen, onSelect, onChoose, mobile = false, onQuote, onRetry, latest, points, lineage: trail }) {
     const labels = labelsFor(result, ROUTE_LABELS);
     const refine = result.refine;
     const shortest = result.routes.find(r => r.kind === 'shortest');
@@ -209,6 +209,15 @@ function Result({ result, selected, chosen, onSelect, onChoose, onQuote, onRetry
             {nothingBetter && <p className="rise" style={rise()}>{nothingBetter}</p>}
             <ul className="route-list rise" style={rise()}>
                 {result.routes.map(r => {
+                    if (mobile) return <li key={r.kind} data-kind={r.kind} data-selected={r.kind === selected || undefined}>
+                        <button type="button" aria-pressed={r.kind === selected} onClick={() => onSelect(r.kind)}>
+                            <span className={r.kind === 'shortest' ? 'route-name dashed' : 'route-name'} style={{ '--c': colours[r.kind] }}>{labels[r.kind]}</span>
+                            <span>{km(r.distance_m)} / {rideTime(r.distance_m)}</span>
+                            <span className="mobile-route-why">{why(r)}</span>
+                        </button>
+                        {onChoose && <button type="button" className="mobile-route-choose" aria-pressed={chosen === r.kind}
+                            onClick={() => onChoose(r.kind)}>{chosen === r.kind ? 'Unchoose route' : 'Choose this route'}</button>}
+                    </li>;
                     const name = labels[r.kind], isOpen = open === r.kind, ticked = chosen === r.kind;
                     return (
                         <li key={r.kind} className="route-row" data-kind={r.kind} data-selected={r.kind === selected || undefined} data-open={isOpen || undefined}
@@ -242,7 +251,7 @@ function Result({ result, selected, chosen, onSelect, onChoose, onQuote, onRetry
             {trail && <div className="rise" style={rise()}><Lineage {...trail} /></div>}
             <p className="note rise" style={rise()}>
                 {chosen
-                    ? `You ticked the ${labels[chosen].toLowerCase()}${refine ? '' : ' route'}: the conversation is about it now.`
+                    ? `${mobile ? 'You chose' : 'You ticked'} the ${labels[chosen].toLowerCase()}${refine ? '' : ' route'}: the conversation is about it now.`
                     : refine
                         ? 'The original is the dashed line; the stretches that changed are lit up.'
                         : 'The selected route is coloured from its weakest stretch to its best.'}
@@ -383,8 +392,9 @@ function LoopLength({ message, loop }) {
 
 // What to do now, under the newest reply (lib/conversation.mjs nextStep): one line, or several, beside a compass whose
 // needle swings round each time the step changes (the box is keyed by its words)
-function NextStep({ next, action = null }) {
+function NextStep({ next, action = null, compact = false }) {
     const lines = Array.isArray(next) ? next : [next];
+    if (compact) return <p className="mobile-setup-guide">{lines.join(' ')}</p>;
     return (
         <div className="next rise">
             <span className="next-ico" aria-hidden="true">
@@ -512,6 +522,7 @@ export default function ConversationPanel({
     rideId = null, messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose, memories, onRemember, glow = 'off', pulse = 0,
     versions = [], viewing = null, onView,
     loop = null, guide = null, next = null, nextAction = null, choice = null, onChoose = null, onPlanChange, onTickChange,
+    mobile = false, mobileVersion = null,
 }) {
     const versionOf = id => versions.find(v => v.id === id);
     const nameOf = id => versionOf(id)?.name;
@@ -550,16 +561,17 @@ export default function ConversationPanel({
     // the newest version is an earlier one used again: said so, instead of its old question and thinking
     const restoredFrom = result && current?.origin?.kind === 'restore' ? versionOf(current.origin.from)?.n : null;
     const scroll = useRef(null);
+    const followBottom = useRef(true);
     // Light inside the panel's edges while the app works, as on a phone with Siri (global.css .convo-glow): glow 'on'
     // rises from the bottom and runs round the edges, 'settle' swells once and fades; each new pulse (a route
     // chosen) sends the wash and the band once more
     const [flash, setFlash] = useState(0);
     useEffect(() => {
-        if (!pulse) return undefined;
+        if (mobile || !pulse) return undefined;
         setFlash(pulse);
         const t = setTimeout(() => setFlash(0), 1600);
         return () => clearTimeout(t);
-    }, [pulse]);
+    }, [pulse, mobile]);
     const running = phase === 'running';
     const described = !!(asked || askedImage);     // words, a photo, or both
     const currentTag = described && current && versions.length > 1;   // the newest version's line starts its turn
@@ -585,8 +597,11 @@ export default function ConversationPanel({
         if (was.viewedId !== viewedId && was.turns === history.length) return;
         const el = scroll.current;
         if (!el) return;
+        if (mobile && !followBottom.current && was.turns === history.length) return;
+        // the phone's sheet is placing the conversation itself for a moment (MobileRideSheet: settling)
+        if (mobile && el.closest('[data-settling]')) return;
         el.scrollTo({ top: el.scrollHeight, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    }, [messages.length, pending, !!result, steps.length, advisorSteps.length, open, said, viewedId, history.length]);
+    }, [messages.length, pending, !!result, steps.length, advisorSteps.length, open, said, viewedId, history.length, mobile]);
     // A ride opened from the list starts at its newest line, put there before it is drawn (not scrolled down to)
     const shownRide = useRef(rideId);
     useLayoutEffect(() => {
@@ -614,9 +629,10 @@ export default function ConversationPanel({
             <button type="button" className="convo-close" onClick={onClose} aria-label="Hide the conversation" title="Hide">
                 <Icon name="close" size={16} />
             </button>
-            <span className="convo-glow" data-glow={glow} aria-hidden="true"><GlowLayers /></span>
+            {!mobile && <span className="convo-glow" data-glow={glow} aria-hidden="true"><GlowLayers /></span>}
             {flash ? <span key={flash} className="convo-flash" aria-hidden="true"><GlowLayers /></span> : null}
-            <div className="convo-scroll" ref={scroll} onClickCapture={holdPlace}>
+            <div className="convo-scroll" ref={scroll} onClickCapture={holdPlace}
+                onScroll={mobile ? e => { const el = e.currentTarget; followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; } : undefined}>
                 <div className="convo-text" role="log" aria-live="polite" aria-relevant="additions">
                     {history.map(m => [tagFor(m), <Message key={m.id} message={restoredText(m)} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember} />,
                         noteAfter === m.id ? note : null])}
@@ -630,7 +646,16 @@ export default function ConversationPanel({
                         {described && <Thinking running={running} steps={steps} seconds={seconds} />}
                     </>}
                     {failure && <p className="answer error rise" role="alert">{failure}</p>}
-                    {result && <Result result={result} selected={selected} chosen={chosen} onSelect={onSelect} onChoose={onChoose} points={points}
+                    {mobileVersion && <section className="mobile-version-routes" aria-label="Routes in the viewed version">
+                        <p>Preview this version, then choose a route to use it again.</p>
+                        <ul className="route-list">{mobileVersion.result.routes.map(r => <li key={r.kind}>
+                            <button type="button" aria-pressed={mobileVersion.selected === r.kind} onClick={() => mobileVersion.onSelect(r.kind)}>
+                                <span>{labelsFor(mobileVersion.result, ROUTE_LABELS)[r.kind]}</span><span>{km(r.distance_m)} · {pct(r.match)} match</span>
+                            </button>
+                            <button type="button" onClick={() => mobileVersion.onChoose(r.kind)}>Use this version and route</button>
+                        </li>)}</ul>
+                    </section>}
+                    {result && <Result result={result} selected={selected} chosen={chosen} onSelect={onSelect} points={points} mobile={mobile} onChoose={onChoose}
                         onQuote={onQuote} onRetry={running ? null : onRetryRoutes} latest={!messages.length && !pending} lineage={trail} />}
                     {messages.map((m, i) => (
                         <Message key={m.id} message={m} onRetry={onRetry} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember}
@@ -640,7 +665,7 @@ export default function ConversationPanel({
                     {pending && (advisorSteps.length > 0
                         ? <Thinking running steps={advisorSteps} seconds={0} />
                         : <p className="answer working rise" role="status"><Spinner /><span className="shimmer">Finding guidance…</span></p>)}
-                    {next && <NextStep key={[next].flat().join(' ')} next={next} action={nextAction} />}
+                    {next && <NextStep key={[next].flat().join(' ')} next={next} action={nextAction} compact={mobile && phase === 'idle'} />}
                 </div>
             </div>
         </aside>

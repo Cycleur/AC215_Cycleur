@@ -154,7 +154,7 @@ function PhotoTray({ onDrop }) {
         setLifted(true);
         e.currentTarget.setPointerCapture(e.pointerId);
         const over = (x, y) => {
-            const box = document.querySelector('.dock .composer-shell')?.getBoundingClientRect();
+            const box = document.querySelector('.mobile-sheet .composer-shell, .dock .composer-shell')?.getBoundingClientRect();
             return !!box && x >= box.left - 12 && x <= box.right + 12 && y >= box.top - 12 && y <= box.bottom + 12;
         };
         const target = e.currentTarget;

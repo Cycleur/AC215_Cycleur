@@ -84,10 +84,13 @@ function ConfirmDelete({ ride, onCancel, onConfirm }) {
 export default function Sidebar({
     open, onToggle, rides, currentId, onRestore, onPrefetch, onNewRide, basemap, setBasemap, labels, setLabels, theme, setTheme, scheme, setScheme, gradient,
     mapColours, setMapColours, routeColours, setRouteColours, onClearRides, onDeleteRide, onForkRide, onHome, memories = [], memoryError, onForget, onForgetAll,
-    trafficColours = true, setTrafficColours,
+    trafficColours = true, setTrafficColours, mobile = false, mapDisplay = null, settingsRequest = 0,
 }) {
     const { user, openAccount, logout } = useAuth();
-    const [settings, setSettings] = useState(false);
+    const [settings, setSettings] = useState(false);     // false, or the section it opens at
+    // The map's layers button on a phone opens Settings at Map display (each press a new number)
+    const [seenRequest, setSeenRequest] = useState(settingsRequest);
+    if (seenRequest !== settingsRequest) { setSeenRequest(settingsRequest); setSettings('map'); }
     const [account, setAccount] = useState(false);
     const [legal, setLegal] = useState(null);
     const [menu, setMenu] = useState(null);              // {ride, anchor}: the ride whose "⋯" menu is open
@@ -102,6 +105,23 @@ export default function Sidebar({
 
     // The menu belongs to a place in the list: scrolling the list closes it
     const list = useRef(null);
+    const drawer = useRef(null);
+    useEffect(() => {
+        if (!mobile || !open) return undefined;
+        const previous = document.activeElement;
+        const items = () => [...drawer.current.querySelectorAll('button:not(:disabled)')];
+        items()[0]?.focus({ preventScroll: true });
+        const key = e => {
+            if (document.querySelector('.dialog-backdrop, .account-card, .ride-menu')) return;
+            if (e.key === 'Escape') { e.preventDefault(); onToggle(); }
+            if (e.key !== 'Tab') return;
+            const buttons = items(), first = buttons[0], last = buttons[buttons.length - 1];
+            if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+            else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+        };
+        document.addEventListener('keydown', key);
+        return () => { document.removeEventListener('keydown', key); previous?.focus?.({ preventScroll: true }); };
+    }, [mobile, open]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => {
         const el = list.current;
         if (!menu || !el) return undefined;
@@ -110,7 +130,7 @@ export default function Sidebar({
     }, [menu, closeMenu]);
 
     return (
-        <nav id="sidebar" className="sidebar" aria-label="Rides">
+        <nav ref={drawer} id="sidebar" className="sidebar" aria-label="Rides" inert={mobile && !open || undefined}>
             <div className="side-top">
                 <button type="button" className="side-brand" onClick={onHome} aria-label="Cycleur home" title="Home">
                     <Wordmark height={21} />
@@ -153,7 +173,7 @@ export default function Sidebar({
                     onClick={() => setAccount(a => !a)} title={user?.isAnonymous ? 'Guest account' : user?.email || 'Account'} aria-label="Account">
                     <Avatar user={user} size={24} /><span>{displayName(user)}</span><Icon name="chevronUpDown" size={16} />
                 </button>
-                <button type="button" className="side-item" aria-haspopup="dialog" aria-expanded={settings} onClick={() => setSettings(true)} title="Settings">
+                <button type="button" className="side-item" aria-haspopup="dialog" aria-expanded={!!settings} onClick={() => setSettings(true)} title="Settings">
                     <Icon name="gear" /><span>Settings</span>
                 </button>
             </div>
@@ -178,7 +198,7 @@ export default function Sidebar({
                     onLegal={which => { setAccount(false); setLegal(which); }} />
             )}
             {settings && (
-                <SettingsDialog onClose={closeSettings} user={user}
+                <SettingsDialog onClose={closeSettings} user={user} mapDisplay={mapDisplay} initialSection={typeof settings === 'string' ? settings : 'account'}
                     onManage={() => { setSettings(false); openAccount(user?.isAnonymous ? undefined : 'manage'); }}
                     onSignOut={async () => { setSettings(false); await logout(); }} onLegal={setLegal}
                     memory={{ memories, loadError: memoryError, onForget, onForgetAll }}

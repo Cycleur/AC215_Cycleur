@@ -1,6 +1,7 @@
 // About and Contact: a plain page with the wordmark (back to the app) and the two links at the top, and the text below.
 import Link from 'next/link';
 import Wordmark from './Wordmark';
+import { Icon } from './icons';
 
 export default function InfoPage({ current, title, lead, children }) {
     return (
@@ -10,6 +11,8 @@ export default function InfoPage({ current, title, lead, children }) {
                 <nav aria-label="About Cycleur">
                     <Link href="/about" aria-current={current === 'about' ? 'page' : undefined}>About</Link>
                     <Link href="/contact" aria-current={current === 'contact' ? 'page' : undefined}>Contact</Link>
+                    {/* phones: a plain way back to the app */}
+                    <Link href="/" className="info-close" aria-label="Close" title="Close"><Icon name="close" size={20} /></Link>
                 </nav>
             </header>
             <main className="info-main">

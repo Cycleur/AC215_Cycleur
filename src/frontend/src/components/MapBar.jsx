@@ -129,7 +129,7 @@ function Heatmaps({ heat, scheme, setScheme }) {
 // heat: {on, available, onChange}: the heatmap can be switched once a ride is planned and its places are scored.
 // areas: the areas we cover ({region_id, name, bbox}); onArea(area): one was picked; whereNow(): the region_id of the area
 // the middle of the map is in, or null.
-export default function MapBar({ basemap, setBasemap, layers, onLayer, heat, scheme, setScheme, routeColours, areas = [], onArea, whereNow }) {
+export default function MapBar({ basemap, setBasemap, layers, onLayer, heat, scheme, setScheme, routeColours, areas = [], onArea, whereNow, mobile = false }) {
     const [open, setOpen] = useState(null);         // {id, width, right, notch, here}: the open menu, where it sits and where its notch points
     const bar = useRef(null);
     const close = () => setOpen(null);
@@ -169,7 +169,7 @@ export default function MapBar({ basemap, setBasemap, layers, onLayer, heat, sch
     ];
     return (
         <div className="map-bar" ref={bar}>
-            {menus.map(([id, icon, label, name]) => (
+            {menus.filter(([id]) => !mobile || id === 'areas').map(([id, icon, label, name]) => (
                 <button key={id} type="button" className={`ctl-button mb-button mb-${id}-button${open?.id === id ? ' on' : ''}`}
                     aria-expanded={open?.id === id} aria-controls={`mb-${id}`} aria-haspopup="dialog" aria-label={id === 'style' ? `Map style: ${label}` : name}
                     onClick={e => toggle(id, e)}>

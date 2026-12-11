@@ -115,6 +115,7 @@ export function nextStep(s) {
         return null;
     }
     const kept = s.kept ? `“${s.kept}”` : '';
+    // s.phone: routes are chosen on their cards in the conversation ("Choose this route"), not ticked on the map
     if (s.stage === 'shortest') {
         // a description is waiting (sent before the points, or the one the earlier routes were planned for): nothing costly
         // starts until "Plan my ride" is pressed, so the points can still be moved
@@ -122,17 +123,25 @@ export function nextStep(s) {
             return [`Points look right? Press Plan my ride and I'll plan routes for ${s.go}.`,
                 s.goKind === 'reuse' ? 'You can still move the points, or describe a different ride.'
                     : 'You can still move the points, or add to what you asked for.',
-                ...(kept ? [`Then tick one, and I'll answer ${kept} for it.`] : [])];
+                ...(kept ? [s.phone ? `Then choose one, and I'll answer ${kept} for it.` : `Then tick one, and I'll answer ${kept} for it.`] : [])];
         }
         return ['Tell me what you\'d like to ride past, or add a photo, and I\'ll plan a few routes.',
-            ...(kept ? [`Then tick one, and I'll answer ${kept} for it.`] : [])];
+            ...(kept ? [s.phone ? `Then choose one, and I'll answer ${kept} for it.` : `Then tick one, and I'll answer ${kept} for it.`] : [])];
     }
     if (s.stage === 'routes') {
+        if (s.phone) {
+            return [kept ? `Choose one of the routes above, and I'll answer ${kept} for it.`
+                : 'Like one? Tap Choose this route on its card to ask about it or fine-tune it.',
+            'Not quite? Describe the ride again, or change the stops, for a new set.'];
+        }
         return [kept ? `Click a route on the map and tick ✓, and I'll answer ${kept} for it.`
             : 'Like one? Click the route and tick ✓ to ask about it or fine-tune it.',
         'Not quite? Describe the ride again, or change the stops, for a new set.'];
     }
-    if (s.stage === 'ticked') return 'Ask about this route, or tell me how to change it. Untick it to plan a new set.';
+    if (s.stage === 'ticked') {
+        return s.phone ? 'Ask about this route, or tell me how to change it. Tap Unchoose route to plan a new set.'
+            : 'Ask about this route, or tell me how to change it. Untick it to plan a new set.';
+    }
     return null;
 }
 

@@ -139,3 +139,15 @@ test('the routes found are told in plain words: lengths in km, the match in perc
     assert.match(routeLine({ route: best, base: shortest, name: 'Bigger change', baseName: 'original route', refine: true }), /^The bigger change is 0\.3 km longer/);
     for (const text of [line, ...differences(shortest, best, weights)]) assert.doesNotMatch(text, /0\.\d\d|→/);
 });
+
+test('on a phone the next step talks about choosing a route on its card, not ticking it on the map', async () => {
+    const { nextStep } = await import('../src/lib/conversation.mjs');
+    const routes = nextStep({ stage: 'routes', phone: true }).join(' ');
+    assert.match(routes, /Choose this route/);
+    assert.doesNotMatch(routes, /tick/i);
+    assert.match(nextStep({ stage: 'ticked', phone: true }), /Unchoose route/);
+    assert.match(nextStep({ stage: 'routes' }).join(' '), /tick ✓/);
+    const pendingWish = nextStep({ stage: 'shortest', phone: true, go: 'a quiet ride', kept: 'weather' }).join(' ');
+    assert.match(pendingWish, /Plan my ride/);
+    assert.match(pendingWish, /Then choose one/);
+});

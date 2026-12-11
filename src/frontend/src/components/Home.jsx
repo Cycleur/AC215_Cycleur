@@ -18,6 +18,7 @@ import AuthCallout from './AuthCallout';
 import HomeLandscape from './HomeLandscape';
 import { Icon } from './icons';
 import Wordmark from './Wordmark';
+import usePhone from '@/hooks/usePhone';
 
 const IDEAS = ['Quiet streets under big trees', 'Along the water, away from traffic', 'Wide, calm roads through parks'];
 
@@ -33,6 +34,7 @@ function CatchLayer({ kind }) {
 }
 
 export default function Home({ open, value, onChange, onStart, onExplore }) {
+    const phone = usePhone();
     const { user, openAccount, logout } = useAuth();
     const [account, setAccount] = useState(false);
     const [legal, setLegal] = useState(null);
@@ -69,7 +71,7 @@ export default function Home({ open, value, onChange, onStart, onExplore }) {
     // the ideas are open, nor with reduced motion). Checked once per video frame where the browser can tell us.
     useEffect(() => {
         const v = video.current, box = search.current;
-        if (!open || !v || !box) return undefined;
+        if (phone || !open || !v || !box) return undefined;
         const reduce = matchMedia('(prefers-reduced-motion: reduce)');
         const perFrame = typeof v.requestVideoFrameCallback === 'function';
         let prev = v.currentTime, handle = 0, stopped = false, running = [];
@@ -89,7 +91,7 @@ export default function Home({ open, value, onChange, onStart, onExplore }) {
             if (perFrame) v.cancelVideoFrameCallback(handle); else cancelAnimationFrame(handle);
             running.forEach(a => a.cancel());
         };
-    }, [open]);
+    }, [open, phone]);
 
     function submit(event) {
         event.preventDefault();
@@ -158,7 +160,7 @@ export default function Home({ open, value, onChange, onStart, onExplore }) {
                     onKeyDownCapture={keys}>
                     <CatchLayer kind="halo far" />
                     <CatchLayer kind="halo near" />
-                    <Composer inputRef={input} value={value} onChange={text => { setDismissed(false); onChange(text); }}
+                    <Composer simplified={phone} inputRef={input} value={value} onChange={text => { setDismissed(false); onChange(text); }}
                         onSubmit={submit} placeholder="Describe the scenery you'd like to see…"
                         disabled={false} canSend={!!value.trim()} running={false} glow="off" failed={false} />
                     <CatchLayer kind="rim thick" />

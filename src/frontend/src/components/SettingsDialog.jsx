@@ -92,11 +92,12 @@ function Memory({ memories, loadError, onForget, onForgetAll }) {
 
 export default function SettingsDialog({
     onClose, user, onManage, onSignOut, onLegal, theme, setTheme, basemap, setBasemap, labels, setLabels, trafficColours, setTrafficColours,
-    mapColours, setMapColours, scheme, setScheme, gradient, routeColours, setRouteColours, memory, rideCount, onClear,
+    mapColours, setMapColours, scheme, setScheme, gradient, routeColours, setRouteColours, memory, rideCount, onClear, mapDisplay = null, initialSection = 'account',
 }) {
-    const [section, setSection] = useState('account');
+    const [section, setSection] = useState(initialSection);
     const [query, setQuery] = useState('');
     const [confirmClear, setConfirmClear] = useState(false);
+    const sections = SECTIONS.map(s => s.id === 'map' && mapDisplay ? { ...s, name: 'Map display' } : s);
     const box = useRef(null);
     const picture = useAvatarPicker(user);
 
@@ -125,6 +126,13 @@ export default function SettingsDialog({
 
     // Every setting, as a row of a section; `words` are what a search also matches
     const rows = [
+        ...(mapDisplay ? Object.entries({ routes: 'Routes', points: 'Ride points', areas: 'Coverage areas', photos: 'Street photos' }).map(([key, label]) => ({
+            section: 'map', label, words: 'layers map display',
+            render: () => <Toggle checked={mapDisplay.layers[key]} onChange={on => mapDisplay.onLayer(key, on)} label={label} />,
+        })).concat([{
+            section: 'map', label: 'Heatmap', words: 'cells scores map display', hint: 'Colours the places along your ride by how well they fit it. Off: only the routes show',
+            render: () => <Toggle checked={mapDisplay.heat.on} disabled={!mapDisplay.heat.available} onChange={mapDisplay.heat.onChange} label="Heatmap" />,
+        }]) : []),
         { section: 'account', label: 'Profile', words: 'name email picture photo avatar image', block: false,
             render: () => (
                 <div className="set-profile">
@@ -211,8 +219,8 @@ export default function SettingsDialog({
 
     const q = query.trim().toLowerCase();
     const shown = q
-        ? SECTIONS.map(s => ({ ...s, rows: rows.filter(r => r.section === s.id && `${r.label} ${r.words} ${s.name}`.toLowerCase().includes(q)) })).filter(s => s.rows.length)
-        : SECTIONS.filter(s => s.id === section).map(s => ({ ...s, rows: rows.filter(r => r.section === s.id) }));
+        ? sections.map(s => ({ ...s, rows: rows.filter(r => r.section === s.id && `${r.label} ${r.words} ${s.name}`.toLowerCase().includes(q)) })).filter(s => s.rows.length)
+        : sections.filter(s => s.id === section).map(s => ({ ...s, rows: rows.filter(r => r.section === s.id) }));
 
     return createPortal(
         <div className="dialog-backdrop" onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}>
@@ -228,7 +236,7 @@ export default function SettingsDialog({
                             <input type="search" placeholder="Search" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search settings" />
                         </label>
                         <ul>
-                            {SECTIONS.map(s => (
+                            {sections.map(s => (
                                 <li key={s.id}>
                                     <button type="button" className={!q && section === s.id ? 'on' : ''} aria-current={!q && section === s.id ? 'page' : undefined}
                                         onClick={() => { setSection(s.id); setQuery(''); }}>
