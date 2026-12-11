@@ -7,6 +7,8 @@ const BASE = { shortest: 'Shortest', preferred: 'Best match' };
 test('a changed ride names its routes after the change, any other keeps the planner names', () => {
     assert.equal(labelsFor({ refine: { reason: 'changed' } }, BASE), REFINE_LABELS);
     assert.equal(labelsFor({}, BASE), BASE);
+    assert.deepEqual(labelsFor({ planned_with: { loop_m: 6000 } }, BASE), { ...BASE, shortest: 'Plain loop' });   // a loop's first option
+    assert.equal(labelsFor({ planned_with: { max_detour: 1 } }, BASE), BASE);
     assert.equal(labelsFor(null, BASE), BASE);
 });
 

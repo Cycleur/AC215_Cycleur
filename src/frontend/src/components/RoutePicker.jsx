@@ -60,18 +60,19 @@ function Badge({ which, point }) {
 
 // draft: {origin, destination, via: [...], loop: {km} or null} as shown, each point {lat, lng, name?} or null (ride-points.mjs).
 // armed: the id of the field the next map tap fills. wanted: the field the conversation asks for (its outline pulses).
-// within(point): inside an outline on the map. regionFor(id): the region id
-// to search the places typed in that field. onArm(id|null), onSet(id, point|null), onMove(from, to) (places in riding
+// within(point): inside an outline on the map. searchArea(id): where to search the places typed in that field,
+// {regionIds, near} (lib/areas.mjs). onArm(id|null), onSet(id, point|null), onMove(from, to) (places in riding
 // order), onCancel (canCancel: changes to a planned ride can still be given up), onAddStop(), onRemoveStop(i),
 // onBackToStart() ("Same as start"), onEndElsewhere() (back to a route with a destination), onHere(id) (the rider's
 // position in that field; locating: the field waiting for the first fix).
-export default function RoutePicker({ draft, armed, wanted, busy, canCancel, within, regionFor, onArm, onSet, onMove, onCancel,
+export default function RoutePicker({ draft, armed, wanted, busy, canCancel, within, searchArea, onArm, onSet, onMove, onCancel,
     onAddStop, onRemoveStop, onBackToStart, onEndElsewhere, onHere, locating = null }) {
     const loop = !!draft.loop;
     const ids = ['origin', ...draft.via.map((_, i) => viaId(i)), ...(loop ? [] : ['destination'])];
     const lengthShown = hasLength(draft) && !!draft.loop.km;       // a loop's length, once it is chosen
     const [typing, setTyping] = useState(null);     // {which, text} while a field is being typed in
     const [places, setPlaces] = useState([]);
+    const [placeSource, setPlaceSource] = useState('');
     const [active, setActive] = useState(0);
     const [note, setNote] = useState('');
     const [sorting, setSorting] = useState(null);   // the key of the chip being dragged
@@ -114,9 +115,11 @@ export default function RoutePicker({ draft, armed, wanted, busy, canCancel, wit
         const abort = new AbortController();
         const timer = setTimeout(async () => {
             try {
-                const found = (await DataService.Geocode(query, regionFor(typing.which), abort.signal)).filter(p => within({ lat: p.lat, lng: p.lon }));
+                const answer = await DataService.Geocode(query, searchArea(typing.which), abort.signal);
+                const found = answer.places.filter(p => within({ lat: p.lat, lng: p.lon }));
                 if (abort.signal.aborted) return;
                 setPlaces(found);
+                setPlaceSource(answer.source);
                 setActive(0);
                 if (!found.length) setNote('No match inside the area we cover.');
             } catch (error) {
@@ -376,7 +379,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canCancel, wit
                         </li>
                     ))}
                     {note && <li className="rp-note" role="status">{note}</li>}
-                    {places.length > 0 && <li className="rp-note">Search by Photon · © OpenStreetMap contributors</li>}
+                    {places.length > 0 && <li className="rp-note">{placeSource === 'tomtom' ? 'Search by TomTom' : 'Search by Google Maps'}</li>}
                 </ul>
             )}
             {canCancel && (

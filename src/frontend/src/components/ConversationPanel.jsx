@@ -11,12 +11,13 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Icon, Spinner } from './icons';
 import { ROUTE_LABELS } from './palette';
-import { askedOf, labelsFor, lineage, originLabel, promptOf, recap, restoreNote } from '@/lib/versions.mjs';
+import { askedOf, isLoopResult, labelsFor, lineage, originLabel, promptOf, recap, restoreNote } from '@/lib/versions.mjs';
 import { LOOP_ASK, LOOP_LENGTH_ASK, LOOP_PICKS, LOOP_PRESETS, TICK_TEXT, loopRange } from '@/lib/conversation.mjs';
-import { LOOP_DEFAULT_KM, LOOP_MAX_KM, LOOP_MIN_KM } from '@/lib/ride-points.mjs';
+import { LOOP_DEFAULT_KM, LOOP_MAX_KM, LOOP_MIN_KM, hasLength } from '@/lib/ride-points.mjs';
 import { rideTime, routeDetails, whyRoute } from '@/lib/route-words.mjs';
 import { useRouteColours } from './routeColours';
 import MemoryCard from '@/components/MemoryCard';
+import { plainText } from '@/lib/advisor.mjs';
 
 const pretty = name => name.replace(/_/g, ' ');
 const pct = value => `${Math.round(value * 100)}%`;
@@ -34,10 +35,11 @@ function wishes(weights) {
 }
 
 // The thinking steps so far, each with a stable key so a line keeps its place while its text updates
-function thinkingSteps({ plan, understood, progress, expand, result, running, photo }) {
+// loop: a loop of a length (no place to pass), whose first route is the plain loop rather than the shortest ride
+function thinkingSteps({ plan, understood, progress, expand, result, running, photo, loop = false }) {
     const steps = [];
     const refine = result?.refine;
-    if (plan && !refine) steps.push({ key: 'plan', text: `Found the shortest route: ${km(plan.shortest.distance_m)} on bike-friendly roads, with ${plan.cells.length} places around it to look at.` });
+    if (plan && !refine) steps.push({ key: 'plan', text: `Found ${loop ? 'a plain loop' : 'the shortest route'}: ${km(plan.shortest.distance_m)} on bike-friendly roads, with ${plan.cells.length} places around it to look at.` });
     if (understood) {
         const weights = [...(understood.weights || [])].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight));
         steps.push({
@@ -76,7 +78,7 @@ export function resultSummary(result) {
     const lead = result.refine
         ? `I changed your route into ${result.routes.length - 1} option${result.routes.length > 2 ? 's' : ''}.`
         : `I found ${result.routes.length} route${result.routes.length > 1 ? 's' : ''}.`;
-    const why = r => whyRoute(r, shortest, result.weights, { refine: !!result.refine });
+    const why = r => whyRoute(r, shortest, result.weights, { refine: !!result.refine, loop: isLoopResult(result) });
     return [
         `${lead} ${labels[best.kind]}: ${km(best.distance_m)}, about ${rideTime(best.distance_m)}. ${why(best)}`,
         ...result.routes.map(r => `- ${labels[r.kind]}: ${km(r.distance_m)} · ${rideTime(r.distance_m)}. ${why(r)}`),
@@ -178,20 +180,21 @@ function Result({ result, selected, chosen, onSelect, onChoose, onQuote, onRetry
     const labels = labelsFor(result, ROUTE_LABELS);
     const refine = result.refine;
     const shortest = result.routes.find(r => r.kind === 'shortest');
+    const loop = isLoopResult(result);           // its first route is the plain loop, not the shortest ride
     const noBetter = !refine && result.weights.length > 0 && !result.improved;
     const colours = useRouteColours().ui;
     const [open, setOpen] = useState(null);
     useEffect(() => { setOpen(null); }, [result]);
     let i = 0;
     const rise = () => ({ '--i': i++ });
-    const why = r => whyRoute(r, shortest, result.weights, { refine: !!refine });
+    const why = r => whyRoute(r, shortest, result.weights, { refine: !!refine, loop });
 
     const options = result.routes.length - 1;
     const lead = refine
         ? `I changed your route${options > 1 ? ' two ways: a small change and a bigger one' : ''}.`
         : `I found ${result.routes.length} route${result.routes.length > 1 ? 's' : ''}.`;
     const unsupported = refine?.unsupported?.length ? `I cannot change ${list(refine.unsupported)} yet, only the scenery and the length, so I left that out.` : '';
-    const nothingBetter = noBetter ? 'No route a little longer fits your ride better than the shortest one, so the others simply take different streets.' : '';
+    const nothingBetter = noBetter ? `No route a little longer fits your ride better than the ${loop ? 'plain loop' : 'shortest one'}, so the others simply take different streets.` : '';
     const recapped = recap(points, result);
     const plain = [
         recapped, lead, unsupported, nothingBetter,
@@ -221,7 +224,7 @@ function Result({ result, selected, chosen, onSelect, onChoose, onQuote, onRetry
                                 </span>
                                 <span className="route-why">{why(r)}</span>
                                 <span className="route-details" aria-hidden={!isOpen}>
-                                    <span>{routeDetails(r, shortest, result.weights, { refine: !!refine }).map(line => <span key={line}>{line}</span>)}</span>
+                                    <span>{routeDetails(r, shortest, result.weights, { refine: !!refine, loop }).map(line => <span key={line}>{line}</span>)}</span>
                                 </span>
                             </button>
                             {onChoose && (
@@ -263,7 +266,7 @@ function Recommendations({ items }) {
     return (
         <ul className="advice" aria-label="Ride advice">
             {items.map(item => (
-                <li key={item.topic} data-status={item.status}>
+                <li key={item.topic} data-status={item.status} tabIndex={item.facts ? 0 : undefined}>
                     <b>{TOPICS[item.topic] || item.topic}</b>
                     <p>{item.text}</p>
                     {item.facts && <small>{item.facts.map(([name, value]) => `${name}: ${value}`).join(' · ')}</small>}
@@ -420,7 +423,9 @@ function Message({ message, onRetry, onQuote, pending, latest, memories = [], on
             {message.steps?.length > 0 && <Thinking running={false} steps={message.steps} seconds={message.seconds} />}
             <div className="md">
                 <ReactMarkdown skipHtml components={{
-                    a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+                    a: ({ node, href, title, children, ...props }) => href === '#'
+                        ? (title && title !== String(children) ? <Note figures={title}>{children}</Note> : children)
+                        : <a href={href} title={title} {...props} target="_blank" rel="noopener noreferrer">{children}</a>,
                     img: () => null,
                 }}>{message.text}</ReactMarkdown>
             </div>
@@ -428,8 +433,19 @@ function Message({ message, onRetry, onQuote, pending, latest, memories = [], on
             {message.memory?.length > 0 && onRemember && <MemoryCard items={message.memory} onRemember={() => onRemember(message.turn_id)}
                 saved={memories.some(m => m.id.startsWith(`${message.turn_id}-`))} />}
             <Sources sources={message.sources} />
-            <Actions text={message.text} onQuote={onQuote} onRetry={!pending && message.question ? () => onRetry(message) : null} always={latest} />
+            <Actions text={plainText(message.text)} onQuote={onQuote} onRetry={!pending && message.question ? () => onRetry(message) : null} always={latest} />
         </div>
+    );
+}
+
+// Figures the advisor said in plain words ("in the early afternoon"): the words look like something to press, and the
+// exact figures ("14:00–14:37") show above them on hover, or on a tap, which focuses them.
+function Note({ figures, children }) {
+    return (
+        <span className="note" tabIndex={0}>
+            {children}
+            <span className="note-tip" role="tooltip">{figures}</span>
+        </span>
     );
 }
 
@@ -547,7 +563,8 @@ export default function ConversationPanel({
     const running = phase === 'running';
     const described = !!(asked || askedImage);     // words, a photo, or both
     const currentTag = described && current && versions.length > 1;   // the newest version's line starts its turn
-    const steps = thinkingSteps({ plan, understood, progress, expand, result, running, photo: askedImage ? (asked ? 'with words' : 'only') : null });
+    const steps = thinkingSteps({ plan, understood, progress, expand, result, running, photo: askedImage ? (asked ? 'with words' : 'only') : null,
+        loop: !!points && hasLength(points) });
     const seconds = thinking?.end ? Math.max(1, Math.round((thinking.end - thinking.start) / 1000)) : 0;
 
     // Trying the light outside the panel (as round the message box); ?glow=inside in the address brings back the light

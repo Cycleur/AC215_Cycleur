@@ -21,7 +21,7 @@ import h3
 import numpy as np
 from scipy.spatial import cKDTree
 
-from api import attractors, loops, road_graph, score_math
+from api import attractors, loops, place_loops, road_graph, score_math
 from api.road_graph import Graph, NoRouteError
 
 # Large values matter for sparse preferences (water, farmland): few places fit, so a detour only pays off at a high s.
@@ -45,6 +45,8 @@ PENALTIES = (1.1, 1.2, 1.35, 1.5, 2.0, 3.0, 5.0, 10.0)   # cost factor per route
 MISSING_MISMATCH = 0.5      # cells without a prediction count as neither good nor bad
 RIDE_SENSITIVITIES = SENSITIVITIES[::2]        # a ride through points tries every other s (the sweep's bisection needs one s -> t route)
 LOOP_SENSITIVITIES = (1.0, 8.0, 64.0)          # a loop from a length: per heading, besides s = 0
+USE_ATTRACTORS = True       # also offer routes through the stretches of road that fit the preference (api/attractors.py); False: the sweep alone
+PLACE_LOOPS = True          # a loop from a length also goes through the places that fit, tails cut (api/place_loops.py); False: polygons alone
 MAX_SNAP_M = road_graph.COVERAGE_MARGIN_M   # a point farther than this from every road gets no route (too_far_from_road)
 
 
@@ -114,6 +116,8 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
             max_extra_m: float | None = None) -> Prepared:
     """start, end: (lon, lat). max_detour, max_extra_m: the two caps of detour_limit (the smaller one wins)."""
     s, s_m, t, t_m = road_graph.snap_points(graph, start, end)          # too_far_from_road beyond MAX_SNAP_M
+    if s == t:
+        raise _need_loop_length()
     shared = graph
     graph = ride = road_graph.walking(graph, s, t)                       # a few metres against a one-way street at either end
     base, dist_s = road_graph.shortest_tree(graph, s, t)                 # the route and the distances from s: one Dijkstra
@@ -129,6 +133,11 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
     if ride is not shared:
         road_graph.release(ride)                                         # the matrices are only needed up to here
     return Prepared(s, t, (s_m, t_m), base[0], base[1], base_length, allowed, cells, max_detour, graph=graph)
+
+
+def _need_loop_length() -> NoRouteError:
+    return NoRouteError("The start and the end are the same place. Say how far you want to ride, or add a stop, to get a loop.",
+                        "need_loop_length")
 
 
 class _Plain:
@@ -173,6 +182,8 @@ def prepare_through(graph: Graph, points, max_detour: float | None = None, max_e
     else:
         raise NoRouteError("No road connects these points.", "not_connected")
     total = sum(plain)
+    if not total:                                                # every point snaps to the same node
+        raise _need_loop_length()
 
     def region(reach_of) -> np.ndarray:
         mask = np.zeros(graph.m, bool)
@@ -200,19 +211,71 @@ def prepare_through(graph: Graph, points, max_detour: float | None = None, max_e
                     anchors=tuple(nodes), base_legs=tuple(tuple(leg) for leg in legs), base_shape=base_shape)
 
 
-def loop_ok(c: Candidate, loop_m: float, strict: bool = True) -> bool:
+def loop_ok(c: Candidate, loop_m: float, strict: bool = True, min_roundness: float = loops.MIN_ROUNDNESS) -> bool:
     """A loop worth offering: about the length asked for and, when strict, not close to itself and round enough."""
     if abs(c.length_m / loop_m - 1) > loops.LOOP_TOLERANCE:
         return False
     if not strict:          # the second choice: not round, but never the way out again
         return (c.close or 0.0) <= 2.5 * loops.MAX_CLOSE
-    return (c.close or 0.0) <= loops.MAX_CLOSE and (c.roundness or 0.0) >= loops.MIN_ROUNDNESS
+    return (c.close or 0.0) <= loops.MAX_CLOSE and (c.roundness or 0.0) >= min_roundness
+
+
+def _place_loops(graph: Graph, s: int, allowed: np.ndarray, edge_mis: np.ndarray, loop_m: float) -> list[Candidate]:
+    """place_loops.through_places as Candidates."""
+    out = []
+    for nodes, edges, anchors, (close, roundness) in place_loops.through_places(graph, s, allowed, edge_mis, loop_m):
+        c = _candidate(graph, (nodes, edges), edge_mis, place_loops.LEG_S)
+        c.close, c.roundness, c.anchors = close, roundness, anchors
+        out.append(c)
+    return out
+
+
+def _cleaned(graph: Graph, roads: place_loops.Roads, c: Candidate, edge_mis: np.ndarray) -> Candidate:
+    """c without its spurs and tails (place_loops.trim and untail): a new Candidate, or c itself when nothing is cut. The share
+    close to itself is kept (loops.shape measures it between legs, which a cut no longer has); the roundness is measured again
+    when a tail is cut."""
+    edges, nodes, _ = place_loops.trim(c.edges, c.nodes, [0] * len(c.edges))
+    if not edges:
+        return c
+    roundness = c.roundness
+    cut_nodes, cut_edges = place_loops.untail(graph, roads, nodes, edges)
+    if cut_edges and cut_edges != edges:
+        nodes, edges = cut_nodes, cut_edges
+        roundness = None
+        if len(nodes) > 3 and nodes[0] == nodes[-1]:
+            x, y = graph.lon[nodes] * graph.kx, graph.lat[nodes] * graph.ky
+            area = 0.5 * abs(float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1])))
+            roundness = 4 * np.pi * area / float(graph.length[edges].sum()) ** 2
+    if edges == c.edges:
+        return c
+    out = _candidate(graph, (nodes, edges), edge_mis, c.sensitivity)
+    out.close, out.roundness, out.anchors = c.close, roundness, c.anchors
+    return out
+
+
+def _choose_loops(graph: Graph, base: Candidate, pool: list[Candidate], loop_m: float) -> list[Candidate]:
+    """Up to WANTED_OPTIONS loops, distinct as routes: first the ones about the right length that do not run close to or
+    beside themselves (place_loops.MAX_DOUBLED) and are round enough, then the ones that are merely not the way out again;
+    each time the best fitting first, less what its longest tail costs (place_loops.tail_cost)."""
+    fit = {id(c): c.match - place_loops.tail_cost(graph, c.nodes, c.edges) for c in pool}
+    chosen: list[Candidate] = []
+    for strict in (True, False):
+        ranked = sorted((c for c in pool if c is not base and loop_ok(c, loop_m, strict, place_loops.MIN_ROUNDNESS)),
+                        key=lambda c: (-round(fit[id(c)], 3), -(c.roundness or 0.0)))
+        if strict:
+            ranked = [c for c in ranked if place_loops.doubled(graph, c.nodes, c.edges) <= place_loops.MAX_DOUBLED]
+        for c in ranked:
+            if len(chosen) < WANTED_OPTIONS and all(c is not o for o in chosen) and _distinct(graph, c, [base, *chosen]):
+                chosen.append(c)
+    return chosen
 
 
 def prepare_loop(graph: Graph, start: tuple[float, float], loop_m: float) -> Prepared:
     """A loop of about loop_m metres from one point: loops.HEADINGS rides (see loops.py), each through the corners of a polygon
     that lies in another direction. The base route is the roundest of them at s = 0 that has about the right length and does not
-    run close to itself; the Network over all the headings is kept in the Prepared for search()."""
+    run close to itself; the Network over all the headings is kept in the Prepared for search(). When no polygon has the length
+    (water, a dead end or a barrier around the start) and PLACE_LOOPS is on, the base route is a loop through places spread
+    over the area (place_loops.py, without a preference)."""
     s, s_m, _, _ = road_graph.snap_points(graph, start, start)
     shared = graph
     graph = ride = road_graph.walking(graph, s, s)
@@ -238,6 +301,14 @@ def prepare_loop(graph: Graph, start: tuple[float, float], loop_m: float) -> Pre
         c = Candidate(path[0], path[1], float(graph.length[path[1]].sum()), 1.0, close=close, roundness=roundness)
         scored.append((c, anchors, legs))
     ok = [x for x in scored if loop_ok(x[0], loop_m)] or [x for x in scored if loop_ok(x[0], loop_m, strict=False)]
+    if not ok and PLACE_LOOPS:          # no polygon has the length: a loop through places spread over the area
+        flat = np.zeros(graph.m)
+        roads = place_loops.Roads(graph, allowed)
+        made = [_cleaned(graph, roads, c, flat) for c in _place_loops(graph, s, allowed, flat, loop_m)]
+        fits = ([c for c in made if loop_ok(c, loop_m, min_roundness=place_loops.MIN_ROUNDNESS)]
+                or [c for c in made if loop_ok(c, loop_m, strict=False)])
+        ok = [(c, c.anchors, (tuple(c.edges),)) for c in fits]
+        scored += [(c, c.anchors, (tuple(c.edges),)) for c in made]
     if not ok:              # water, a dead end or a barrier around the start: every direction gives a loop of another length
         nearest = min((x[0].length_m for x in scored), key=lambda m: abs(m / loop_m - 1))
         raise NoRouteError(f"No loop of about {loop_m / 1000:.0f} km starts here; the closest one is {nearest / 1000:.0f} km. "
@@ -525,15 +596,13 @@ def shortest_only(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarr
 
 
 def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, must_have: list[int] = (),
-           reference: np.ndarray | None = None, add_alternatives: bool = False, scenic: bool = False) -> SearchResult:
+           reference: np.ndarray | None = None, add_alternatives: bool = False) -> SearchResult:
     """X: raw predicted scores for prep.cells (NaN rows = no prediction); weights: one per dimension, in -1..1.
 
     reference: raw scores that cells are measured against (the app: the model's yardstick; default: the scored cells of X).
     add_alternatives: when fewer than WANTED_OPTIONS different routes fit the preference, add routes that merely differ
-    (see _alternatives).
-    scenic: a ride from one point to another also gets routes through the stretches of road that fit best (attractors.py),
-    which the sweep never takes when reaching them costs more plain road than they save. Several times slower, and the
-    best option is often much longer (route_mode "scenic" in the request)."""
+    (see _alternatives). A ride from one point to another also gets routes through the stretches of road that fit best
+    (attractors.py, USE_ATTRACTORS), which the sweep never takes when reaching them costs more plain road than they save."""
     intensity, mismatch, edge_mis, shortest = _measure(graph, prep, X, weights, must_have, reference)
     if prep.rides:
         return _search_loops(graph, prep, edge_mis, shortest, mismatch, intensity)
@@ -575,7 +644,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
         for s, path in zip(SENSITIVITIES, _sweep(graph, network, prep, edge_mis, [shortest.edges])):
             if path is not None and tuple(path[1]) not in found:
                 found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
-        if scenic:
+        if USE_ATTRACTORS:
             # The sweep minimises the metres that do not fit, so it never goes out of its way to a few roads that do: routes
             # through those roads are made apart (see attractors.py)
             for nodes, edges, s in attractors.routes(graph, prep.s, prep.t, prep.allowed, edge_mis, limit):
@@ -794,6 +863,21 @@ def _search_loops(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: 
                 c.anchors = anchors
                 found[tuple(made[0][1])] = c
     chosen: list[Candidate] = []
+    if PLACE_LOOPS:
+        # Loops through the places that fit as well; every loop without its spurs and tails, then picked (_choose_loops)
+        made = _place_loops(graph, prep.s, prep.allowed, edge_mis, prep.loop_m) if intensity > 0 else []
+        roads = place_loops.Roads(graph, prep.allowed)
+        trimmed = {}
+        for c in [*found.values(), *made]:
+            if c is not shortest:
+                edges, nodes, _ = place_loops.trim(c.edges, c.nodes, [0] * len(c.edges))
+                trimmed.setdefault(tuple(edges), c)
+        pool = [_cleaned(graph, roads, c, edge_mis) for c in trimmed.values()]
+        chosen = _choose_loops(graph, shortest, pool, prep.loop_m)
+        candidates = list({tuple(c.edges): c for c in [*found.values(), *made, *pool]}.values())
+        options = _name(chosen)
+        improved = any(c.match > shortest.match + MIN_GAIN for c in chosen)
+        return SearchResult(shortest, options, recommend(intensity, list(options)), intensity, mismatch, candidates, improved)
     for strict in (True, False):
         pool = sorted((c for c in found.values() if c is not shortest and loop_ok(c, prep.loop_m, strict)),
                       key=lambda c: (-round(c.match, 3), -(c.roundness or 0.0)))

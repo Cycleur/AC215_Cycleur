@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CHOICE_TEXT, LOOP_PICKS, earlierOf, holdsWish, isQuestion, keptReply, lengthIn, lengthReply, loopAfter, loopRange, nextStep, quoteWish, setupReply,
-    shortestGuide, wishOf, withLimits } from '../src/lib/conversation.mjs';
+import { CHOICE_TEXT, LOOP_PICKS, changeWord, differences, earlierOf, holdsWish, isQuestion, keptReply, lengthIn, lengthReply, lengthWords,
+    loopAfter, loopRange, nextStep, quoteWish, routeLine, setupReply, shortestGuide, wishOf, withLimits } from '../src/lib/conversation.mjs';
 import { originLabel } from '../src/lib/versions.mjs';
 
 test('a length in words is found in kilometres, miles or 公里, and kept between the loop limits', () => {
@@ -9,6 +9,8 @@ test('a length in words is found in kilometres, miles or 公里, and kept betwee
     assert.deepEqual(lengthIn('about 20km please'), { km: 20, only: true });
     assert.deepEqual(lengthIn('a 10 mile loop'), { km: 16, only: true });
     assert.deepEqual(lengthIn('骑20公里左右'), { km: 20, only: true });
+    assert.deepEqual(lengthIn('a 10k loop'), { km: 10, only: true });
+    assert.deepEqual(lengthIn('A 6 km loop under trees'), { km: 6, only: false });
     assert.deepEqual(lengthIn('12.5 kilometres along the river'), { km: 13, only: false });
     assert.deepEqual(lengthIn('a 200 km ride'), { km: 60, only: true });
     assert.deepEqual(lengthIn('1 km'), { km: 3, only: true });
@@ -115,4 +117,25 @@ test('a description sent before the points waits for Plan my ride when it holds 
     assert.equal(quoteWish('  quiet\nstreets  ', null), '“quiet streets”');
     assert.equal(quoteWish('a'.repeat(80), null).length, 60);      // 57 letters, an ellipsis and the quotes
     assert.equal(quoteWish('trees', { thumb: 'x' }), '“trees” and your photo');
+});
+
+test('the routes found are told in plain words: lengths in km, the match in percent, and no raw scores', () => {
+    const shortest = { kind: 'shortest', distance_m: 6400, match: 0.23, profile: { tree_canopy: 0.33, forest_environment: 0.01, scenic_appeal: 0.39 } };
+    const best = { kind: 'preferred', distance_m: 6660, match: 0.49, profile: { tree_canopy: 0.57, forest_environment: 0.12, scenic_appeal: 0.42 } };
+    const quick = { kind: 'efficient', distance_m: 5890, match: 0.48, profile: {} };
+    assert.equal(lengthWords(best, shortest), 'is 0.3 km longer (+4%)');
+    assert.equal(lengthWords(quick, shortest), 'is 0.5 km shorter (−8%)');
+    assert.equal(lengthWords({ distance_m: 6420 }, shortest), 'is about as long');
+    assert.deepEqual([changeWord(0.33, 0.57), changeWord(0.01, 0.12), changeWord(0.39, 0.42), changeWord(0.5, 0.51), changeWord(0.5, 0.3)],
+        ['much more', 'more', 'a little more', null, 'much less']);
+    const weights = [{ dimension: 'tree_canopy', weight: 1 }, { dimension: 'forest_environment', weight: 0.3 }, { dimension: 'scenic_appeal', weight: 0.3 }];
+    assert.deepEqual(differences(shortest, best, weights), ['much more tree canopy', 'more forest environment', 'a little more scenic appeal']);
+    const line = routeLine({ route: best, base: shortest, name: 'Best match', baseName: 'shortest route' });
+    assert.equal(line, 'The Best match route is 0.3 km longer (+4%) and fits your ride better: 49% match instead of 23%.');
+    assert.equal(routeLine({ route: shortest, base: shortest, name: 'Plain loop', baseName: 'plain loop' }), 'The plain loop matches your ride 23%.');
+    assert.equal(routeLine({ route: { ...shortest, match: 0.2, distance_m: 7000 }, base: shortest, name: 'Balanced', baseName: 'shortest route' }),
+        'The Balanced route is 0.6 km longer (+9%) and matches your ride 20% (the shortest route: 23%).');
+    assert.match(routeLine({ route: { ...best, alternative: true }, base: shortest, name: 'Balanced', baseName: 'shortest route' }), /^The Balanced route takes different streets: it is 0\.3 km longer/);
+    assert.match(routeLine({ route: best, base: shortest, name: 'Bigger change', baseName: 'original route', refine: true }), /^The bigger change is 0\.3 km longer/);
+    for (const text of [line, ...differences(shortest, best, weights)]) assert.doesNotMatch(text, /0\.\d\d|→/);
 });

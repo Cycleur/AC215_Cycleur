@@ -31,7 +31,7 @@ import { DEFAULT_CUSTOM, ROUTE_LABELS, ROUTE_LINES, isRouteColours, makeScale, r
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
 import { readPhoto } from '@/lib/photo.mjs';
-import { areaOf, areasOf, holds } from '@/lib/areas.mjs';
+import { areaOf, areasOf, holds, searchArea } from '@/lib/areas.mjs';
 import { CITY_BOX_M, FAILURE_TEXT, boxAround } from '@/lib/location.mjs';
 import { askPlacesOf, pickShots, routeId } from '@/lib/street-photos.mjs';
 import { changedStretches, labelsFor, refineNote, restoreNote, versionList, wishChain } from '@/lib/versions.mjs';
@@ -71,6 +71,15 @@ function setupPair(sent, picture = null, reply = setupReply(sent, !!picture)) {
     const id = uid();
     return [{ id: `setup-${id}-user`, role: 'user', text: sent, setup: true, ...(picture ? { image: picture.thumb } : {}) },
         { id: `setup-${id}-reply`, role: 'assistant', text: reply, setup: true }];
+}
+
+// Words typed before the map opens (the home screen, or the entry page), handled as waitForPoints handles words typed on
+// the map: a length in them ("a 6 km loop") is where the loop's slider starts (km), and words that are only a length are
+// not a wish (ask stays empty) and get the length's own reply.
+function firstWords(text) {
+    const length = lengthIn(text);
+    if (length?.only) return { messages: setupPair(text, null, lengthReply(length.km, null)), ask: '', km: length.km };
+    return { messages: setupPair(text), ask: text, km: length?.km ?? null };
 }
 const panelWidth = () => Math.min(420, Math.max(340, window.innerWidth * 0.28));   // matches --panel-w in the CSS
 const PANEL_GAP = 20;                                                                 // the panel floats this far from the sidebar (--panel-gap)
@@ -114,7 +123,6 @@ export default function Home() {
     const SCHEME_KEY = 'cycleur-cell-colours' + ':' + user.uid;
     const MAP_COLOURS_KEY = 'cycleur-map-colours' + ':' + user.uid;
     const SOURCE_KEY = 'cycleur-score-source' + ':' + user.uid;
-    const ROUTE_MODE_KEY = 'cycleur-route-mode' + ':' + user.uid;
     const LIMITS_KEY = 'cycleur-detour-limits' + ':' + user.uid;
     const TRAFFIC_KEY = 'cycleur-traffic-colours' + ':' + user.uid;
     const ROUTE_COLOURS_KEY = 'cycleur-route-colours' + ':' + user.uid;
@@ -160,7 +168,8 @@ export default function Home() {
 
     // Follow-up conversation. Once a route is chosen, questions go to the ride advisor, which is given that
     // route and the earlier turns of the ride.
-    const [messages, setMessages] = useState(() => (entry?.view === 'map' && entry.text ? setupPair(entry.text) : []));
+    const [entryWords] = useState(() => (entry?.view === 'map' && entry.text ? firstWords(entry.text) : null));
+    const [messages, setMessages] = useState(() => entryWords?.messages || []);
     const [advisorSteps, setAdvisorSteps] = useState([]);    // the "Thinking" lines of the answer being worked on
     const advisorJob = useRef(null);                         // AbortController of that answer
     useEffect(() => () => { job.current.abort?.abort(); advisorJob.current?.abort(); }, []);
@@ -187,7 +196,7 @@ export default function Home() {
     // until its start and destination are tapped, then it is planned.
     const [view, setView] = useState(entry?.view || 'home');
     const [homeText, setHomeText] = useState(entry?.view === 'home' ? entry.text : '');
-    const [pendingAsk, setPendingAsk] = useState(entry?.view === 'map' ? entry.text : '');
+    const [pendingAsk, setPendingAsk] = useState(entryWords ? entryWords.ask : '');
     const [pendingPhoto, setPendingPhoto] = useState(null);  // a photo sent with it, waiting the same way
     // The description the routes on screen were planned for, kept when the points move after them: {text, photo, wish}. With
     // the new shortest route in, "Plan my ride" plans it again for the new points (the wish as understood, not read again).
@@ -200,7 +209,7 @@ export default function Home() {
     // (a place to pass). And a length typed before (the length card starts at it).
     const [loopRound, setLoopRound] = useState(null);
     const planTried = useRef(null);                          // the draft planned last: one that failed is not tried again as it is
-    const [typedKm, setTypedKm] = useState(null);
+    const [typedKm, setTypedKm] = useState(entryWords?.km ?? null);
     // A question that needs a route (the weather, the sunset, ...) asked while none is ticked: {text, topic}, asked once a
     // route is ticked
     const [kept, setKept] = useState(null);
@@ -274,7 +283,6 @@ export default function Home() {
         }, ask);
     }, [view]);  // eslint-disable-line react-hooks/exhaustive-deps
     const [scoreSource, setScoreSource] = useState('precomputed');   // precomputed (scores made in advance, fast) | live (by the model, now)
-    const [routeMode, setRouteMode] = useState('standard');   // standard (the best routes near the way, fast) | scenic (also out of the way, slower)
     const [liveScores, setLiveScores] = useState(true);       // false where the deployment offers precomputed scores only (GKE)
     // How much longer than the shortest route the options may be: {detour: share of it, km}, the smaller one wins; one of
     // the searches in SearchMenu (Close, Balanced, Wide)
@@ -346,7 +354,6 @@ export default function Home() {
             const width = Number(localStorage.getItem(WIDTH_KEY));
             if (width >= SIDE_MIN && width <= SIDE_MAX) setSideWidth(width);
             if (localStorage.getItem(SOURCE_KEY) === 'live') setScoreSource('live');
-            if (localStorage.getItem(ROUTE_MODE_KEY) === 'scenic') setRouteMode('scenic');
             if (localStorage.getItem(TRAFFIC_KEY) === 'off') setTrafficColours(false);
             if (localStorage.getItem(THEME_KEY) === 'dark') setTheme('dark');
             const savedLimits = JSON.parse(localStorage.getItem(LIMITS_KEY) || 'null');
@@ -374,7 +381,6 @@ export default function Home() {
     useKept(MAP_COLOURS_KEY, JSON.stringify(mapColours), settingsLoaded);
     // (while the tour runs it plans with its own settings: the rider's are put back after it, and never overwritten meanwhile)
     useKept(SOURCE_KEY, scoreSource, settingsLoaded && !tour);
-    useKept(ROUTE_MODE_KEY, routeMode, settingsLoaded && !tour);
     useKept(ROUTE_COLOURS_KEY, routeColours ? JSON.stringify(routeColours) : null, settingsLoaded);
     useKept(LAYERS_KEY, JSON.stringify({ ...layers, labels }), settingsLoaded);
     useKept(LIMITS_KEY, JSON.stringify(limits), settingsLoaded && !tour);
@@ -584,8 +590,10 @@ export default function Home() {
     function startFromHome(description) {
         newRide();
         setHomeText('');
-        setPendingAsk(description);
-        setMessages(setupPair(description));
+        const words = firstWords(description);
+        setPendingAsk(words.ask);
+        setMessages(words.messages);
+        setTypedKm(words.km);
     }
 
     // The points are set and the shortest route is in. Words sent before (or on the home screen) that are only questions are
@@ -743,12 +751,12 @@ export default function Home() {
         greeted.current = true;
     }, [location.me, rideId, phase, view, regions, draft.origin, adjusting, !!tour]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Typed places are searched in one region: that of a point already set (the others first), else the largest one
-    // under the middle of the map, else the first
-    function searchRegion(which) {
+    // Typed places are searched in the area of a point already set (the others first), else of the middle of the map,
+    // the places near that point first; with neither inside an area, in every area (searchArea)
+    function searchPlaces(which) {
         const near = placesOf({ ...draft, loop: null }).find(p => p !== getPoint(draft, which))
             || getPoint(draft, which) || mapCentre.current;
-        return ((near && areaOf(regions, near)) || regions[0])?.region_id;
+        return searchArea(regions, near);
     }
 
     // The Areas menu (MapBar): fly to the whole of an area; and which area the middle of the map is in
@@ -1023,7 +1031,7 @@ export default function Home() {
         try {
             await DataService.RouteStream({
                 ...rideFields(from),
-                text: description, region_id: kept.region_id, route_mode: routeMode, ...settings, ride_id: rideRef.current,
+                text: description, region_id: kept.region_id, ...settings, ride_id: rideRef.current,
                 ...(picture && !how.wish ? { image: picture.image } : {}),
                 ...(how.triage ? { triage: true, ...earlier } : {}),
                 ...(how.wish ? { wish: how.wish } : {}),
@@ -1685,10 +1693,9 @@ export default function Home() {
         if (blank && shouldOffer({ seen, loaded: ridesLoaded, rides: rides.length })) setTour({ i: 0 });
     }, [ridesLoaded, settingsLoaded]);  // eslint-disable-line react-hooks/exhaustive-deps
     function beginTour() {
-        tourKept.current = { scoreSource, routeMode, limits };
+        tourKept.current = { scoreSource, limits };
         newRide();
         setScoreSource(DEMO.settings.score_source);
-        setRouteMode(DEMO.routeMode);
         setLimits({ detour: DEMO.settings.max_detour, km: DEMO.settings.max_extra_m / 1000 });
         if (!narrow) setSidebarOpen(true);
         setFocus({ key: `tour-${Date.now()}`, points: DEMO.view });
@@ -1697,7 +1704,7 @@ export default function Home() {
         try { localStorage.setItem(TOUR_KEY(user.uid), 'seen'); } catch { /* offered again next time */ }
         const kept = tourKept.current;
         tourKept.current = null;
-        if (kept) { setScoreSource(kept.scoreSource); setRouteMode(kept.routeMode); setLimits(kept.limits); }
+        if (kept) { setScoreSource(kept.scoreSource); setLimits(kept.limits); }
         closeViewer();
         setTour(null);
         if (planOwn) newRide();
@@ -1908,7 +1915,7 @@ export default function Home() {
                         otherwise the change is planned by itself a moment later */}
                     {view === 'map' && (
                         <RoutePicker draft={draft} armed={adjusting} wanted={wanted} busy={pointsLocked}
-                            canCancel={editing && !pointsLocked && (!bothDrafted || roundWaiting || holding)} within={covered} regionFor={searchRegion}
+                            canCancel={editing && !pointsLocked && (!bothDrafted || roundWaiting || holding)} within={covered} searchArea={searchPlaces}
                             onArm={which => setAdjusting(which)} onSet={setDraftPoint} onMove={moveDraftPoint} onCancel={cancelPoints}
                             onAddStop={addDraftStop} onRemoveStop={removeDraftStop} onBackToStart={startLoopDraft} onEndElsewhere={endElsewhere}
                             onHere={pickHere} locating={location.status === 'asking' ? hereFor : null} />
@@ -1918,7 +1925,7 @@ export default function Home() {
                         secret={secret && { ...secret, placeholder: `Password to warm up ${gpu.gpus} GPUs · about $8.50 an hour` }}
                         onSecret={sendSecret} onSecretCancel={() => setSecret(null)}
                         onAttach={attachPhoto} onDetach={detachPhoto} attachment={photo} />
-                    <SearchMenu limits={limits} onLimits={setLimits} routeMode={routeMode} onRouteMode={setRouteMode}
+                    <SearchMenu limits={limits} onLimits={setLimits}
                         source={scoreSource} onSource={chooseSource} gpu={gpu}
                         effort={effort} onEffort={chooseEffort} liveScores={liveScores} />
                 </div>

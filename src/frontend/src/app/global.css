@@ -1087,11 +1087,24 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .md li { margin: 3px 0; }
 .md a, .sources a { color: var(--ink); text-decoration: underline; text-decoration-color: rgba(0, 0, 0, 0.25); text-underline-offset: 2px; }
 .md code { font-size: 12.5px; }
+/* A figure said in plain words: semi-bold with a dotted underline, the exact figures in a small dark tip above it on
+   hover or focus (a tap focuses it) */
+.note { position: relative; font-weight: 600; color: var(--ink); cursor: help; outline: none;
+    text-decoration: underline dotted; text-decoration-color: var(--ink-5); text-underline-offset: 3px; }
+.note:hover, .note:focus-visible { text-decoration-color: var(--ink-3); }
+.note-tip { position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translate(-50%, 2px); z-index: 5;
+    width: max-content; max-width: 240px; padding: 5px 8px; border-radius: var(--r-xs); background: var(--solid);
+    color: var(--on-solid); font-size: 12px; font-weight: 500; line-height: 1.35; white-space: normal; text-align: center;
+    opacity: 0; pointer-events: none; transition: opacity 120ms ease, transform 120ms ease; }
+.note:hover .note-tip, .note:focus .note-tip { opacity: 1; transform: translate(-50%, 0); }
 .advice { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
 .advice li { border-left: 2px solid var(--line); padding-left: 10px; }
 .advice b { display: block; font-size: 12px; color: var(--ink-3); }
 .advice p { margin: 2px 0; }
-.advice small { display: block; font-size: 11.5px; color: var(--ink-4); }
+/* The figures under each recommendation stay folded away until it is hovered or tapped (focused) */
+.advice li[tabindex] { cursor: help; outline: none; }
+.advice small { display: none; font-size: 11.5px; color: var(--ink-4); }
+.advice li:hover small, .advice li:focus small { display: block; animation: fade-in 150ms ease; }
 .advice li[data-status="unavailable"] p { color: var(--ink-3); }
 .memory-card { margin-top: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-ctl); font-size: 13px; }
 .memory-card b { display: block; font-size: 12px; color: var(--ink-3); }

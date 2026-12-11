@@ -1,9 +1,11 @@
 """Forecast for the hours of the ride, from Open-Meteo (free for non-commercial use, CC BY 4.0, no key)."""
+import math
 from datetime import datetime, timedelta
 
 import httpx
 from google.genai import types
 
+from api.advisor.context import note
 from api.advisor.tools import Tool, ToolContext, ToolResult, ride
 from api.logging import log_event
 
@@ -21,6 +23,30 @@ SKY = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fo
 def _range(values, unit):
     low, high = round(min(values)), round(max(values))
     return f"{low} {unit}" if low == high else f"{low} to {high} {unit}"
+
+
+# Plain words for the figures, so that answers can say "a cold, breezy early afternoon" and keep the numbers for hover.
+# Each list is (upper bound, word); the first bound above the value wins.
+PART_OF_DAY = [(5, "at night"), (8, "early in the morning"), (11, "in the morning"), (13, "around midday"),
+               (15, "in the early afternoon"), (17, "in the late afternoon"), (19, "in the early evening"),
+               (22, "in the evening"), (24, "at night")]
+FEELS = [(0, "freezing"), (7, "cold"), (13, "chilly"), (20, "mild"), (26, "warm"), (math.inf, "hot")]      # feels like, °C
+WIND = [(6, "calm"), (20, "a light breeze"), (30, "breezy"), (40, "windy"), (math.inf, "very windy")]      # km/h
+RAIN = [(15, "rain unlikely"), (40, "a small chance of rain"), (70, "rain likely"), (math.inf, "rain very likely")]  # %
+STRONG_GUSTS_KMH = 50
+
+
+def _word(scale, value) -> str:
+    return next(word for bound, word in scale if value < bound)
+
+
+def in_words(start: datetime, values: dict) -> dict:
+    feels = sum(values["apparent_temperature"]) / len(values["apparent_temperature"])
+    wind = _word(WIND, max(values["wind_speed_10m"]))
+    if max(values["wind_gusts_10m"]) >= STRONG_GUSTS_KMH:
+        wind += ", with strong gusts"
+    return {"When": _word(PART_OF_DAY, start.hour + start.minute / 60), "Feels": _word(FEELS, feels), "Wind": wind,
+            "Rain": _word(RAIN, max(values["precipitation_probability"]))}
 
 
 def _run(args: dict, ctx: ToolContext) -> ToolResult:
@@ -56,7 +82,17 @@ def _run(args: dict, ctx: ToolContext) -> ToolResult:
         facts.append(["Rain or snow", f"{sum(values['precipitation']):.1f} mm"])
     summary = (f"Weather {start:%H:%M}–{end:%H:%M}: {facts[1][1]}, feels like {facts[2][1]}, "
                f"{facts[5][1]}, rain chance {facts[4][1]}.")
-    return ToolResult(data={"forecast": dict(facts), "assumed_speed_kmh": ride.speed(ctx)}, summary=summary, scores=facts,
+    # The model gets the figures already worded, so that it says them in words; the page lists them as they are
+    words, shown = in_words(start, values), dict(facts)
+    rain = shown["Chance of rain"] + (f", {shown['Rain or snow']}" if "Rain or snow" in shown else "")
+    worded = {"When": note(words["When"], shown["Ride time"]),
+              "Temperature": note(words["Feels"], f"{shown['Temperature']}, feels like {shown['Feels like']}"),
+              "Wind": note(words["Wind"], shown["Wind"]), "Sky and rain": note(f"{shown['Sky']}, {words['Rain']}", rain)}
+    plain = {"When": words["When"], "Temperature": words["Feels"], "Wind": words["Wind"],
+             "Sky and rain": f"{shown['Sky']}, {words['Rain']}"}
+    return ToolResult(data={"forecast": worded, "assumed_speed_kmh": ride.speed(ctx)}, summary=summary, scores=facts,
+                      words=plain, said=f"It will be {words['Feels']} {words['When']}, with {words['Wind']}; "
+                                         f"{shown['Sky']}, {words['Rain']}.",
                       sources=[ride.source("open-meteo", "Weather forecast by Open-Meteo.com", "https://open-meteo.com/")])
 
 

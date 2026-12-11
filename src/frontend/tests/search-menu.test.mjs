@@ -31,26 +31,20 @@ function loadMenu({ open = false } = {}) {
 const props = { limits: { detour: 1, km: 10 }, onLimits() {}, source: 'precomputed', onSource() {}, gpu: { configured: false },
     effort: 'medium', onEffort() {} };
 
-test('the route mode is Standard unless Scenic is chosen, and the pill says when it is', () => {
-    const { default: SearchMenu, ROUTE_MODES } = loadMenu();
-    assert.deepEqual(ROUTE_MODES.map(([id]) => id), ['standard', 'scenic']);
-    const plain = renderToStaticMarkup(React.createElement(SearchMenu, props));
-    assert.match(plain, /aria-label="Search: Wide, Precomputed"/);
-    const scenic = renderToStaticMarkup(React.createElement(SearchMenu, { ...props, routeMode: 'scenic' }));
-    assert.match(scenic, /aria-label="Search: Wide, Precomputed · Scenic"/);
-});
-
-test('the open menu has a Routes row that shows the mode, with or without live scores', () => {
+test('the menu has no route mode (one search for every ride): no Routes row, and the pill names the range and the scores', () => {
     for (const liveScores of [true, false]) {
-        const { default: SearchMenu } = loadMenu({ open: true });
-        const html = renderToStaticMarkup(React.createElement(SearchMenu, { ...props, liveScores, routeMode: 'scenic' }));
-        assert.match(html, /<span>Routes<\/span><small>Scenic<\/small>/);
+        const { default: SearchMenu, ROUTE_MODES } = loadMenu({ open: true });
+        assert.equal(ROUTE_MODES, undefined);
+        const html = renderToStaticMarkup(React.createElement(SearchMenu, { ...props, liveScores }));
+        assert.doesNotMatch(html, /<span>Routes<\/span>|Scenic/);
+        assert.match(html, /<span>Range<\/span>/);
     }
+    const { default: SearchMenu } = loadMenu();
+    assert.match(renderToStaticMarkup(React.createElement(SearchMenu, props)), /aria-label="Search: Wide, Precomputed"/);
 });
 
-test('the app starts on Standard, remembers the choice and sends it with the route search', () => {
+test('the route search sends no route mode', () => {
     const page = readFileSync(new URL('../src/app/page.jsx', import.meta.url), 'utf8');
-    assert.match(page, /useState\('standard'\);\s+\/\/ standard/);
-    assert.match(page, /localStorage\.getItem\(ROUTE_MODE_KEY\) === 'scenic'/);
-    assert.match(page, /DataService\.RouteStream\(\{[^}]*route_mode: routeMode/);
+    assert.doesNotMatch(page, /route_mode|routeMode|ROUTE_MODE_KEY/);
+    assert.match(page, /DataService\.RouteStream\(\{[^}]*region_id: kept\.region_id, \.\.\.settings/);
 });

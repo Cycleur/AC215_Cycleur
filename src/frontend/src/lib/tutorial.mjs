@@ -35,7 +35,6 @@ export const DEMO = {
         length: 'same',
     },
     settings: { score_source: 'precomputed', max_detour: 1, max_extra_m: 10000 },
-    routeMode: 'standard',
     questions: ['What will the weather be like on this ride?', 'How much climbing is there?'],
     refine: 'Take me through more woods and parks',
 };

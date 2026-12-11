@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from api import model_client, network, preference_parser, route_search, routing, score_cache, yardstick
+from api import attractors, model_client, network, preference_parser, route_search, routing, score_cache, yardstick
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore
 from api.service import app
 from tests.graphs import ToyNetwork
@@ -418,17 +418,15 @@ def test_stream_preserves_request_id_across_workers(toy, monkeypatch, capsys):
     assert BODY["text"] not in output and "weights" not in output
 
 
-def test_route_mode_is_standard_unless_scenic_is_asked_for_and_the_log_says_which(toy, monkeypatch, capsys):
-    seen = []
-    real = route_search.search
-    monkeypatch.setattr(route_search, "search", lambda *a, **k: seen.append(k.get("scenic")) or real(*a, **k))
-    for mode, scenic in ((None, False), ("standard", False), ("scenic", True)):
-        capsys.readouterr()
-        body = BODY if mode is None else {**BODY, "route_mode": mode}
-        assert client.post("/route/stream", json=body).status_code == 200
-        assert seen.pop() is scenic
-        assert json.loads(capsys.readouterr().out)["route_mode"] == (mode or "standard")
-    assert client.post("/route/stream", json={**BODY, "route_mode": "expert"}).status_code == 422
+def test_every_search_rides_through_the_stretches_that_fit_and_an_old_route_mode_is_ignored(toy, monkeypatch):
+    """There is one way to search: attractors always (route_search.USE_ATTRACTORS). An app that still sends route_mode
+    (standard or scenic, as before) gets the same search."""
+    calls = []
+    real = attractors.routes
+    monkeypatch.setattr(attractors, "routes", lambda *a, **k: calls.append(1) or real(*a, **k))
+    for extra in ({}, {"route_mode": "standard"}, {"route_mode": "scenic"}):
+        assert client.post("/route/stream", json={**BODY, **extra}).status_code == 200
+        assert calls.pop() == 1 and not calls
 
 
 def test_live_scores_always_ask_the_model_and_never_use_the_cache(toy):

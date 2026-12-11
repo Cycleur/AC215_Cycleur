@@ -218,3 +218,28 @@ def test_the_real_boston_graph_plans_loops_and_rides_through_points(monkeypatch)
         assert all(r["detour"] <= data["max_detour"] + 1e-6 for r in routes)
         plan = client.post("/route/plan", json=body | {"region_id": common["region_id"]})
         assert plan.status_code == 200 and plan.json()["shortest"]["distance_m"] == routes[0]["distance_m"]
+
+
+# ---------- a destination where the origin is ----------
+
+START = {"lat": 42.3736, "lon": -71.1097}
+
+
+def _ride(**extra):
+    return {"origin": START, "region_id": "city_ma_boston_big", **extra}
+
+
+def test_a_destination_at_the_origin_with_a_length_or_stops_is_a_loop():
+    near = {"lat": START["lat"] + 0.0002, "lon": START["lon"]}             # 22 m away
+    assert RoutePlanRequest(**_ride(destination=near, loop_m=8000)).destination is None
+    through = RoutePlanRequest(**_ride(destination=START, via=[{"lat": 42.38, "lon": -71.10}]))
+    assert through.destination is None and through.points()[0] == through.points()[-1]
+    with pytest.raises(ValidationError):                                    # a real destination and a length stay at odds
+        RoutePlanRequest(**_ride(destination={"lat": 42.38, "lon": -71.10}, loop_m=8000))
+
+
+@pytest.mark.parametrize("path", ["/route", "/route/plan", "/route/stream", "/route/prescore"])
+@pytest.mark.parametrize("extra", [{"destination": START}, {"via": [START]}])
+def test_a_ride_that_goes_nowhere_asks_for_a_length(path, extra):
+    response = client.post(path, json=_ride(**extra))
+    assert response.status_code == 422 and response.json()["code"] == "need_loop_length"

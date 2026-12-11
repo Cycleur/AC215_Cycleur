@@ -8,10 +8,10 @@
 // The replies here, the cards and the Next line under the newest reply are fixed text: no model writes them. A question that
 // needs a route (the weather, the sunset, ...) is kept until a route is ticked, then asked.
 
-// ---------- A length typed in words: "20 km", "10 miles", "20公里" ----------
+// ---------- A length typed in words: "20 km", "a 10k loop", "10 miles", "20公里" ----------
 
 const MILE_KM = 1.609344;
-const LENGTH = /(\d+(?:[.,]\d+)?)\s*(?:(km|kms|kilometers?|kilometres?)(?![a-z])|(miles?|mi)(?![a-z])|(公里|千米|英里))/i;
+const LENGTH = /(\d+(?:[.,]\d+)?)\s*(?:(km|kms|k|kilometers?|kilometres?)(?![a-z])|(miles?|mi)(?![a-z])|(公里|千米|英里))/i;
 // What else may be said with a length and still be only the length ("about 20 km", "a 10 mile loop", "骑20公里左右")
 const FILLER = /\b(?:a|an|about|around|roughly|approx(?:imately)?|maybe|loop|ride|route|trip|long|of|please|make|it|i|want|like|would)\b|[约大概左右一圈环线骑的想要我吧]/gi;
 
@@ -170,4 +170,46 @@ export function loopAfter(points, plannedWith) {
     if (!m || !points?.loop || points.via?.length) return points;
     const km = Math.round(m / 1000);
     return km === points.loop.km ? points : { ...points, loop: { km } };
+}
+
+// ---------- The routes found, in words (③④): plain words, never the raw scores ----------
+
+const percent = value => `${Math.round(value * 100)}%`;
+const SAME_M = 50;                  // closer than this in length: "about as long"
+
+// "is 0.3 km longer (+4%)", "is 0.6 km shorter (−8%)" or "is about as long": a route against the one it is compared with
+export function lengthWords(route, base) {
+    const d = route.distance_m - base.distance_m;
+    if (Math.abs(d) < SAME_M) return 'is about as long';
+    const share = percent(Math.abs(route.distance_m / base.distance_m - 1));
+    return `is ${(Math.abs(d) / 1000).toFixed(1)} km ${d > 0 ? `longer (+${share})` : `shorter (−${share})`}`;
+}
+
+// How much more (or less) of something a route has, from two scores between 0 and 1; null when about the same
+export function changeWord(before, after) {
+    const d = after - before, size = Math.abs(d);
+    if (size < 0.02) return null;
+    const way = d > 0 ? 'more' : 'less';
+    return size >= 0.15 ? `much ${way}` : size >= 0.06 ? way : `a little ${way}`;
+}
+
+// The ways a route differs from the one it is compared with, for the (at most three) things the rider cared most about:
+// ["much more tree canopy", "a little more scenic appeal"]
+export function differences(base, route, weights, name = d => d.replace(/_/g, ' ')) {
+    return [...weights].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, 3)
+        .filter(w => base.profile?.[w.dimension] !== undefined && route.profile?.[w.dimension] !== undefined)
+        .map(w => { const word = changeWord(base.profile[w.dimension], route.profile[w.dimension]); return word && `${word} ${name(w.dimension)}`; })
+        .filter(Boolean);
+}
+
+// The line about the route selected, against the one the others are compared with (base: the shortest route, a loop's
+// plain loop, or a changed ride's original). name is the route's label, baseName how the base is called in a sentence.
+export function routeLine({ route, base, name, baseName, refine = false }) {
+    if (route === base) return refine ? `Your original route matches the new wish ${percent(route.match)}.` : `The ${baseName} matches your ride ${percent(route.match)}.`;
+    const subject = refine ? `The ${name.toLowerCase()}` : `The ${name} route`;
+    if (route.alternative && !refine) return `${subject} takes different streets: it ${lengthWords(route, base)} and matches your ride ${percent(route.match)}.`;
+    const fit = route.match > base.match + 0.005
+        ? `fits your ride better: ${percent(route.match)} match instead of ${percent(base.match)}`
+        : `matches your ride ${percent(route.match)} (the ${baseName}: ${percent(base.match)})`;
+    return `${subject} ${lengthWords(route, base)} and ${fit}.`;
 }

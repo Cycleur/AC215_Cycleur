@@ -56,9 +56,10 @@ function lengthWords(route, base) {
     return `${km(Math.abs(d))} ${d > 0 ? 'more' : 'less'}`;
 }
 
-// Why this route is offered, in one sentence. base: the shortest route (the original, when an earlier route is changed).
-export function whyRoute(route, base, weights = [], { refine = false } = {}) {
-    if (route.kind === 'shortest' || !base) return refine ? 'Your route as it was.' : 'The most direct way.';
+// Why this route is offered, in one sentence. base: the shortest route (the original, when an earlier route is changed;
+// for a loop, the plain loop: the loop planned without the wish, versions.mjs isLoopResult).
+export function whyRoute(route, base, weights = [], { refine = false, loop = false } = {}) {
+    if (route.kind === 'shortest' || !base) return refine ? 'Your route as it was.' : loop ? 'The loop as it would be without your wish.' : 'The most direct way.';
     const better = gains(route, base, weights).slice(0, 2).map(g => phrase(g.dimension, g.more));
     const length = lengthWords(route, base);
     if (!better.length) return length ? `Different streets, ${length} riding.` : 'Different streets, about as long.';
@@ -67,9 +68,9 @@ export function whyRoute(route, base, weights = [], { refine = false } = {}) {
 
 // The details under a route opened in the list: its length and time against the base, and how the qualities asked for
 // change along it, in words
-export function routeDetails(route, base, weights = [], { refine = false } = {}) {
+export function routeDetails(route, base, weights = [], { refine = false, loop = false } = {}) {
     const lines = [];
-    const baseName = refine ? 'your route' : 'the shortest';
+    const baseName = refine ? 'your route' : loop ? 'the plain loop' : 'the shortest';
     if (route.kind !== 'shortest' && base) {
         const d = route.distance_m - base.distance_m;
         const minutes = Math.round((Math.abs(d) / 1000 / SPEED_KMH) * 60);
@@ -83,7 +84,7 @@ export function routeDetails(route, base, weights = [], { refine = false } = {})
             });
         if (changes.length) lines.push(`Compared with ${baseName}: ${both(changes)}.`);
     } else {
-        lines.push(refine ? 'The route you had before this change.' : 'The least riding between your points.');
+        lines.push(refine ? 'The route you had before this change.' : loop ? 'The loop planned without your wish.' : 'The least riding between your points.');
     }
     return lines;
 }

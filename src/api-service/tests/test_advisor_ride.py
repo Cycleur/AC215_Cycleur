@@ -1,7 +1,7 @@
 """Weather, sunset, elevation and the three recommendations: external services and the model are faked."""
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -216,6 +216,28 @@ def test_elevation_measures_a_hill():
     assert 4 <= result["steepest_pct"] <= 6 and 0.3 <= result["steepest_at_km"] <= 0.9
 
 
+def test_elevation_in_words():
+    # the Best match route of the demo ride: 28 m of climb over 9.2 km, steepest 6% about 8 km after the start
+    flat_ride = {"climb_m": 28, "steepest_pct": 6.2, "steepest_at_km": 8.0, "length_km": 9.2}
+    assert elevation.in_words(flat_ride) == {"Overall": "almost flat", "Steepest": "a short steep bit later on"}
+    level = {"climb_m": 3, "steepest_pct": 1.0, "steepest_at_km": 0.0, "length_km": 5.0}
+    assert elevation.in_words(level) == {"Overall": "almost flat"}
+    hills = {"climb_m": 150, "steepest_pct": 11, "steepest_at_km": 0.2, "length_km": 6.0}
+    assert elevation.in_words(hills) == {"Overall": "very hilly", "Steepest": "a steep climb right at the start"}
+
+
+def test_weather_in_words():
+    afternoon = datetime(2026, 12, 10, 14, 0)
+    values = {"apparent_temperature": [3, 4], "wind_speed_10m": [8, 9], "wind_gusts_10m": [14, 12],
+              "precipitation_probability": [3, 2]}
+    assert weather.in_words(afternoon, values) == {"When": "in the early afternoon", "Feels": "cold",
+                                                   "Wind": "a light breeze", "Rain": "rain unlikely"}
+    stormy = {**values, "apparent_temperature": [22, 24], "wind_speed_10m": [35], "wind_gusts_10m": [60],
+              "precipitation_probability": [80]}
+    assert weather.in_words(afternoon.replace(hour=18), stormy) == {
+        "When": "in the early evening", "Feels": "warm", "Wind": "windy, with strong gusts", "Rain": "rain very likely"}
+
+
 @pytest.mark.parametrize("seconds, calls", [(0.4, 2), (10.0, 1)])
 def test_elevation_retries_a_server_error_only_when_it_came_back_quickly(monkeypatch, seconds, calls):
     sent, clock = [], [0.0]
@@ -283,6 +305,28 @@ def test_three_recommendations_in_order_with_their_facts():
     summary, items, _ = compose(Scripted(advice(summary="Yes, all 8.2 km of it.")), results())
     assert summary.startswith("Yes") and [i["topic"] for i in items] == ["weather", "sunset", "elevation"]
     assert all(i["status"] == "ok" and i["facts"] for i in items)
+
+
+def test_advice_is_given_the_figures_in_words_where_a_tool_has_them():
+    res = results()
+    res["weather"].words = {"Temperature": "cold", "Wind": "a light breeze"}
+    model = Scripted(advice(weather="It is cold, wear gloves."))
+    _, items, _ = compose(model, res)
+    asked = model.seen[0]["contents"][-1].parts[-1].text
+    assert '"weather": {"status": "ok", "facts": {"Temperature": "cold"' in asked and "6 °C" not in asked
+    assert '"Sunset": "16:14"' in asked                                  # times stay numbers
+    assert items[0]["facts"] == [["Temperature", "6 °C"], ["Wind", "18 km/h"]]   # the figures are still listed under it
+
+
+def test_a_topic_given_in_words_may_not_quote_its_figures():
+    res = results()
+    res["weather"].words = {"Temperature": "cold", "Wind": "a light breeze"}
+    res["weather"].said = "It will be cold, with a light breeze."
+    model = Scripted(advice(), advice())                    # "It is 6 °C, wear gloves." twice
+    summary, items, _ = compose(model, res)
+    assert "rejected" in model.seen[1]["contents"][-1].parts[-1].text
+    assert items[0]["text"] == "It will be cold, with a light breeze."               # falls back to the words
+    assert items[1]["text"] == "Sunset is 16:14." and summary == "Yes."
 
 
 def test_an_invented_number_is_sent_back_once():

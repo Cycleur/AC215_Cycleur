@@ -23,7 +23,7 @@ def error_status(exc: Exception) -> int:
 
 def _error(exc: Exception) -> JSONResponse:
     """{"detail": a sentence the app can show}; a 422 also says why: code ("too_far_from_road", "not_connected",
-    "outside_coverage" or "no_loop") and its details (which point, distance_m). See road_graph.NoRouteError."""
+    "outside_coverage", "no_loop" or "need_loop_length") and its details (which point, distance_m). See road_graph.NoRouteError."""
     body = {"detail": str(exc)}
     record_fields(error_type=type(exc).__name__)
     if isinstance(exc, road_graph.NoRouteError):
@@ -33,7 +33,7 @@ def _error(exc: Exception) -> JSONResponse:
 
 
 def _start(request: RoutePlanRequest) -> None:
-    record_fields(region=request.region_id, score_source=request.score_source, route_mode=request.route_mode)
+    record_fields(region=request.region_id, score_source=request.score_source)
     gpu_warm.touch()                # someone is using the app: warm GPUs stay on
 
 

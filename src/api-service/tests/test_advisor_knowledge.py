@@ -77,6 +77,17 @@ def test_route_card_describes_the_chosen_route_without_coordinates():
     assert "-71.0" not in card and "42.3" not in card
 
 
+def test_route_card_calls_a_loops_first_option_the_plain_loop():
+    # A loop starts and ends at one place; its first option is the loop planned without the wish, and another may be shorter
+    route = body()["route"]
+    route["destination"] = route["origin"]
+    route["routes"][1] |= {"distance_m": 6730, "detour": -0.08}
+    route["selected"] = "efficient"
+    card = context.route_card(request(route=route))
+    assert "locked the Efficient route: 6.7 km, 8% shorter than the plain loop (7.3 km), 63% match" in card
+    assert "All options: Plain loop 7.3 km" in card and "Shortest" not in card
+
+
 CONDITIONS = dict(speed_limit_mapped=0.88, speed_limit_max_mph=30, over_25mph=0.14, lit=0.67, unlit=0, bike_path=0.1,
                   bike_lane=0.19, shared_lane=0.07, unpaved=0, surface_mapped=1, traffic_lights=14, against_one_way_m=2193,
                   restricted_turns=0)
@@ -94,7 +105,11 @@ def test_route_card_reports_the_streets_and_what_is_unknown():
     assert "posted limits up to 30 mph, 14% of the route is above 25 mph; mapped for 88%" in card
     assert "67% mapped as lit, 33% not mapped (unknown)" in card and "14 junctions with traffic lights" in card
     assert "2193 m of the route goes against one-way streets" in card and "signed as not allowed" not in card
-    assert "14 traffic lights, 29% on bike paths or lanes, 2193 m against one-way streets" in card
+    assert ('[quite a few traffic lights](# "14 traffic lights"), [some on bike paths or lanes](# "29% on bike paths or '
+            'lanes"), 2193 m against one-way streets') in card
+    # shares and counts come worded, with the figures behind them for hover
+    assert '[most of it is lit, but much of it is not mapped](# "67% mapped as lit, 33% not mapped (unknown)")' in card
+    assert '[a little of it on paths away from cars, a little with a bike lane](# "10% on paths' in card
 
 
 def test_a_route_without_road_data_says_nothing_about_streets():

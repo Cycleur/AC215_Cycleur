@@ -87,8 +87,15 @@ const DataService = {
         if (!answer) throw new Error('No answer came back. Please try again.');
         return answer;
     },
-    // Places matching what has been typed, inside the region
-    Geocode: async (q, regionId, signal) => (await (await post('/geocode', { q, region_id: regionId }, signal)).json()).places,
+    // Places matching what has been typed, in the regions of `area` ({regionIds, near}: searchArea in lib/areas.mjs), those
+    // near `near` first: {places, source}, source the service that answered ('google' or 'tomtom'), for the credit under
+    // the list
+    Geocode: async (q, { regionIds, near }, signal) => {
+        const body = { q, region_id: regionIds[0], ...(regionIds.length > 1 && { region_ids: regionIds }),
+            ...(near && { near: { lat: near.lat, lon: near.lng } }) };
+        const { places, source } = await (await post('/geocode', body, signal)).json();
+        return { places, source };
+    },
     // The street photo nearest to each place ({lat, lon}), in order; null where there is none. Rejects with status 503 where
     // photos are not set up or Mapillary is down.
     StreetPhotos: async (places, signal) => (await (await post('/street-photos', { places }, signal)).json()).photos,
