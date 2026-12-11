@@ -34,3 +34,11 @@ export function areasOf(regions) {
 
 // The largest area that holds all the given points (undefined if none does)
 export const areaOf = (areas, ...points) => areas.find(a => points.every(p => holds(a, p)));
+
+// Where to search a typed place: {regionIds, near}. The area of `point` (a point already set, or the middle of the map),
+// with the places near that point first; when no area holds it (the map shows a whole country), every area, unranked.
+export function searchArea(areas, point) {
+    const area = point && areaOf(areas, point);
+    if (area) return { regionIds: [area.region_id], near: { lat: point.lat, lng: point.lng } };
+    return { regionIds: areas.map(a => a.region_id), near: null };
+}

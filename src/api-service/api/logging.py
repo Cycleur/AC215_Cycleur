@@ -64,7 +64,7 @@ class RequestLoggingMiddleware:
                                                  "model_batch_count", "route_count", "used_fallback", "timings_ms",
                                                  "error_type", "error_code", "stream_status_code", "prepare_reused",
                                                  "scored_share", "too_few_scores", "graph_tiles_read", "graph_read_ms",
-                                                 "cell_tiles_read", "cell_read_ms", "score_tiles_read", "score_read_ms") if k in context}
+                                                 "cell_tiles_read", "cell_read_ms", "score_tiles_read", "score_read_ms", "place_source") if k in context}
                 log_event(event, "Route request completed" if route and not failed else "Request failed" if failed else "Request completed",
                           severity="ERROR" if failed else "INFO", http_method=scope["method"],
                           http_path=scope["path"], status_code=status,

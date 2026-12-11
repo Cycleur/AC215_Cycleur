@@ -31,7 +31,7 @@ import { DEFAULT_CUSTOM, ROUTE_LABELS, isRouteColours, makeScale, routePalette }
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
 import { readPhoto } from '@/lib/photo.mjs';
-import { areaOf, areasOf, holds } from '@/lib/areas.mjs';
+import { areaOf, areasOf, holds, searchArea } from '@/lib/areas.mjs';
 import { CITY_BOX_M, FAILURE_TEXT, boxAround } from '@/lib/location.mjs';
 import { askPlacesOf, pickShots, routeId } from '@/lib/street-photos.mjs';
 import { changedStretches, labelsFor, refineNote, restoreNote, versionList, wishChain } from '@/lib/versions.mjs';
@@ -674,12 +674,12 @@ export default function Home() {
         greeted.current = true;
     }, [location.me, rideId, phase, view, regions, draft.origin, adjusting]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Typed places are searched in one region: that of a point already set (the others first), else the largest one
-    // under the middle of the map, else the first
-    function searchRegion(which) {
+    // Typed places are searched in the area of a point already set (the others first), else of the middle of the map,
+    // the places near that point first; with neither inside an area, in every area (searchArea)
+    function searchPlaces(which) {
         const near = placesOf({ ...draft, loop: null }).find(p => p !== getPoint(draft, which))
             || getPoint(draft, which) || mapCentre.current;
-        return ((near && areaOf(regions, near)) || regions[0])?.region_id;
+        return searchArea(regions, near);
     }
 
     // The Areas menu (MapBar): fly to the whole of an area; and which area the middle of the map is in
@@ -1583,7 +1583,7 @@ export default function Home() {
                 <div className="dock" ref={dock}>
                     {view === 'map' && (
                         <RoutePicker draft={draft} armed={adjusting} wanted={wanted} busy={planningBusy} canConfirm={unconfirmed && bothDrafted && !planningBusy && !roundWaiting}
-                            canCancel={editing && !planningBusy} within={covered} regionFor={searchRegion} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
+                            canCancel={editing && !planningBusy} within={covered} searchArea={searchPlaces} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
                             onMove={moveDraftPoint} onConfirm={confirmOrAsk} onCancel={cancelPoints}
                             onAddStop={addDraftStop} onRemoveStop={removeDraftStop} onBackToStart={startLoopDraft} onEndElsewhere={endElsewhere} />
                     )}

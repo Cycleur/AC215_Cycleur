@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { areaOf, areasOf, holds, rings } from '../src/lib/areas.mjs';
+import { areaOf, areasOf, holds, rings, searchArea } from '../src/lib/areas.mjs';
 
 // An L-shaped "state" (lon, lat): its box also covers the empty corner in the north-east
 const STATE = {
@@ -29,4 +29,11 @@ test('a region inside a larger outline is left out; one in the empty corner of i
     assert.equal(areaOf(areas, { lat: 41.2, lng: -72.8 }, { lat: 41.4, lng: -72.6 }).region_id, 'state_x');
     assert.equal(areaOf(areas, { lat: 42.5, lng: -71 }).region_id, 'city_y');
     assert.equal(areaOf(areas, { lat: 41.5, lng: -71 }, { lat: 42.5, lng: -71 }), undefined);     // not both in one area
+});
+
+test('a typed place is searched in the area of the point the rider looks at, near it; elsewhere in every area', () => {
+    const areas = areasOf([CITY, NEIGHBOUR, STATE]);
+    assert.deepEqual(searchArea(areas, { lat: 41.5, lng: -71, name: 'x' }), { regionIds: ['state_x'], near: { lat: 41.5, lng: -71 } });
+    assert.deepEqual(searchArea(areas, { lat: 39, lng: -100 }), { regionIds: ['state_x', 'city_y'], near: null });
+    assert.deepEqual(searchArea(areas, null), { regionIds: ['state_x', 'city_y'], near: null });
 });
