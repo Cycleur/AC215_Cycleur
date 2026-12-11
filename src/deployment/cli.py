@@ -36,8 +36,8 @@ BUCKET = os.getenv("GREENPATH_BUCKET", "ac215-notebook")
 PARENT = f"projects/{GCP_PROJECT}/locations/{GCP_REGION}"
 
 # Which trained model goes into model-service: gs://<bucket>/results/<TRAINING_ID>/final/<RUN_ID>/
-TRAINING_ID = "full_v2"
-RUN_ID = "dinov2_s-linear-seed42-ebcc811f"     # "latest" = the run recorded in latest.json
+TRAINING_ID = "full_v4"
+RUN_ID = "dinov2_s-mlp-unfreeze2-multitask-seed42-4d1f72ab-wc1208"     # "latest" = the run recorded in latest.json
 # Areas the model can score: the datasets the collector downloaded tiles for. To add a city, add its dataset and redeploy the model
 DATASETS = ["1026_Full_data"]
 IMAGE_FORMAT = "webp"     # the region tiles the Model Service downloads: their WebP copies (region-builder webp), a quarter of the PNG bytes
@@ -100,7 +100,12 @@ def prepare(fs):
 
     cfg = json.load(open(f"{ARTIFACTS}/config.json"))
     print(f"model: gs://{src}/")
-    print(f"val MAE {cfg['val_mae']:.4f} · acc ±0.10 {cfg['val_acc10']:.3f} · {len(cfg['targets'])} scores · best epoch {cfg['best_epoch']}")
+    if "val_mae" in cfg:
+        print(f"val MAE {cfg['val_mae']:.4f} · acc ±0.10 {cfg['val_acc10']:.3f} · {len(cfg['targets'])} scores · best epoch {cfg['best_epoch']}")
+    else:       # a two-head (multitask) model: street-view head and aerial head, fused into the 15 scores (model-service/fusion.py)
+        print(f"val MAE street {cfg['val_sv_mae']:.4f} · aerial {cfg['val_sat_mae']:.4f} · acc ±0.10 street "
+              f"{cfg['val_sv_acc10']:.3f} · aerial {cfg['val_sat_acc10']:.3f} · {len(cfg['targets'])} head outputs · "
+              f"best epoch {cfg['best_epoch']}")
     print("next: in model-service/, sh docker-shell.sh to try it locally, or sh docker-build-push.sh to push it")
 
 
@@ -263,7 +268,9 @@ def check_yardstick(run_id, training_id, fs=None):
     if not fs.exists(f"{src}/predictions.parquet"):
         raise RuntimeError(f"Model {run_id} has no predictions.parquet in gs://{src}/, the yardstick the API measures rides "
                            "against. Deployment is not valid.")
-    targets = json.loads(fs.cat(f"{src}/config.json"))["targets"]
+    cfg = json.loads(fs.cat(f"{src}/config.json"))
+    # the scores the Model Service returns: a two-head model's fused 15 (config fusion outputs), else its targets
+    targets = cfg["fusion"]["outputs"] if cfg.get("fusion") else cfg["targets"]
     frame = pd.read_parquet(io.BytesIO(fs.cat(f"{src}/predictions.parquet")))
     if missing := [t for t in targets if t not in frame.columns]:
         raise RuntimeError(f"gs://{src}/predictions.parquet has no column {missing[0]}: the yardstick needs the scores the "

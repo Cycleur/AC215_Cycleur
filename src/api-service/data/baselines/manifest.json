@@ -1,4 +1,4 @@
 {
-  "model_run_id": "dinov2_s-linear-seed42-ebcc811f",
-  "training_id": "full_v2"
+  "model_run_id": "dinov2_s-mlp-unfreeze2-multitask-seed42-4d1f72ab-wc1208",
+  "training_id": "full_v4"
 }

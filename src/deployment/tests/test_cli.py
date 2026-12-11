@@ -1,5 +1,6 @@
 import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -231,6 +232,40 @@ def test_the_model_needs_its_yardstick_in_the_bucket(monkeypatch, capsys):
     predictions(1000)
     cli.check_yardstick("run-1", "set-1", fs)
     assert "PASS: model run-1 has its yardstick (1,000 validation cells with its 2 scores)" in capsys.readouterr().out
+
+
+def test_a_two_head_model_is_measured_on_its_fused_scores(capsys):
+    # the yardstick holds the scores the Model Service returns: the fused ones, not the street and aerial head outputs
+    src = f"{cli.BUCKET}/results/set-1/final/run-1"
+    config = {"targets": ["street__tree_canopy", "aerial__tree_canopy"],
+              "fusion": {"outputs": ["tree_canopy"], "w": {"tree_canopy": 0.3}, "c": {"tree_canopy": 0.0}}}
+    out = io.BytesIO()
+    pd.DataFrame({"street__tree_canopy": [0.5] * 600, "aerial__tree_canopy": [0.5] * 600}).to_parquet(out)
+    files = {f"{src}/config.json": json.dumps(config).encode(), f"{src}/predictions.parquet": out.getvalue()}
+    fs = Mock()
+    fs.exists.side_effect = lambda path: path in files
+    fs.cat.side_effect = lambda path: files[path]
+    with pytest.raises(RuntimeError, match="no column tree_canopy"):
+        cli.check_yardstick("run-1", "set-1", fs)
+    out = io.BytesIO()
+    pd.DataFrame({"street__tree_canopy": [0.5] * 600, "tree_canopy": [0.5] * 600}).to_parquet(out)
+    files[f"{src}/predictions.parquet"] = out.getvalue()
+    cli.check_yardstick("run-1", "set-1", fs)
+    assert "600 validation cells with its 1 scores" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("metrics,shown", [({"val_mae": 0.05, "val_acc10": 0.8, "targets": ["a"] * 15}, "val MAE 0.0500"),
+    ({"val_sv_mae": 0.058, "val_sat_mae": 0.048, "val_sv_acc10": 0.79, "val_sat_acc10": 0.82, "targets": ["a"] * 29},
+     "val MAE street 0.0580 · aerial 0.0480")])
+def test_prepare_shows_a_one_or_two_head_model(monkeypatch, tmp_path, capsys, metrics, shown):
+    network = tmp_path / "network.py"
+    network.write_text("# model code\n")
+    monkeypatch.setattr(cli, "ARTIFACTS", str(tmp_path / "artifacts"))
+    monkeypatch.setattr(cli, "NETWORK_PY", str(network))
+    fs = Mock()
+    fs.get.side_effect = lambda src, dst: Path(dst).write_text(json.dumps({**metrics, "best_epoch": 3}))
+    cli.prepare(fs)
+    assert shown in capsys.readouterr().out
 
 
 def test_the_yardstick_check_runs_for_cloud_deploys_only(monkeypatch, tmp_path):

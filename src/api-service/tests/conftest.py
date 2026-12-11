@@ -10,8 +10,12 @@ os.environ.setdefault("YARDSTICK_FILE", str(Path(__file__).parent / "data" / "ya
 
 import pytest  # noqa: E402
 
-from api import routing, score_cache  # noqa: E402
+from api import regions, routing, score_cache  # noqa: E402
 from test_rides import database  # noqa: E402, F401  (the Firestore fake, for every test file that saves rides or memories)
+
+# The test regions and networks hold the scores of the model they were made with; data/baselines/manifest.json names the
+# model the app serves, which changes with every new model
+regions.MODEL_RUN_ID = "dinov2_s-linear-seed42-ebcc811f"
 
 
 @pytest.fixture(autouse=True)
