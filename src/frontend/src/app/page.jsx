@@ -14,11 +14,13 @@ import useGpuWarm from '@/hooks/useGpuWarm';
 import useLocation from '@/hooks/useLocation';
 import TrafficLegend from '@/components/TrafficLegend';
 import Composer from '@/components/Composer';
+import MobileRideSheet from '@/components/MobileRideSheet';
+import { latestBatch } from '@/lib/mobile-layout.mjs';
 import ConversationPanel, { resultSummary } from '@/components/ConversationPanel';
 import PointMenu from '@/components/PointMenu';
 import RouteInfo from '@/components/RouteInfo';
 import HomeScreen from '@/components/Home';
-import RoutePicker from '@/components/RoutePicker';
+import RoutePicker, { pointLabel } from '@/components/RoutePicker';
 import Sidebar from '@/components/Sidebar';
 import MapCorner from '@/components/MapCorner';
 import MapBar from '@/components/MapBar';
@@ -35,7 +37,7 @@ import { areaOf, areasOf, holds, searchArea } from '@/lib/areas.mjs';
 import { CITY_BOX_M, FAILURE_TEXT, boxAround } from '@/lib/location.mjs';
 import { askPlacesOf, pickShots, routeId } from '@/lib/street-photos.mjs';
 import { changedStretches, labelsFor, refineNote, restoreNote, versionList, wishChain } from '@/lib/versions.mjs';
-import { NEW_RIDE_POINTS, NO_POINTS, addStop, backToStart, effective, getPoint, hasLength, isComplete, kindOf, movePoint, needsLength, placesOf,
+import { MAX_VIA, NEW_RIDE_POINTS, NO_POINTS, addStop, backToStart, effective, getPoint, hasLength, isComplete, kindOf, movePoint, needsLength, placesOf,
     reachOf, removeStop, rideFields, sameRide, setLoop, setPoint, viaId, withDefaults } from '@/lib/ride-points.mjs';
 import { CHOICE_TEXT, LOOP_PICKS, earlierOf, keptReply, lengthIn, lengthReply, loopAfter, LOOP_STOP_REPLY, nextStep, setupReply, shortestGuide,
     wishOf, withLimits } from '@/lib/conversation.mjs';
@@ -122,6 +124,8 @@ export default function Home() {
     const savedActivity = useRef(null);
     const [plan, setPlan] = useState(null);                  // {shortest, cells}
     const [values, setValues] = useState({});                // H3 cell -> match (0 poor .. 1 good, null = no score)
+    const valueUpdates = useMemo(() => latestBatch(setValues), []);
+    useEffect(() => () => valueUpdates.cancel(), [valueUpdates]);
     const collected = useRef({});                            // the same values, readable from inside the stream callback
     const [progress, setProgress] = useState({ done: 0, total: 0 });
     const [understood, setUnderstood] = useState(null);      // the preference event: what Gemini understood
@@ -201,6 +205,7 @@ export default function Home() {
     const [basemap, setBasemap] = useState('satellite');
     const [labels, setLabels] = useState(true);
     const [layers, setLayers] = useState(DEFAULT_LAYERS);   // which of the map's layers are drawn (Layers menu)
+    const [heatWanted, setHeatWanted] = useState(false);     // phone: the Heatmap setting, off unless turned on (see mapHeat)
     const [regions, setRegions] = useState([]);              // the areas we cover (lib/areas.mjs), each outlined on the map
     const mapCentre = useRef(null);                          // the middle of the map, for searching typed places
     // The rider's own position, as in Google Maps: the first press asks for it, flies there and makes it the start (while
@@ -287,6 +292,40 @@ export default function Home() {
     const [narrow, setNarrow] = useState(false);
     const [panelW, setPanelW] = useState(380);
     const sideOpen = sidebarOpen ?? !narrow;
+    const [sheetLayout, setSheetLayout] = useState({ height: 200, expanded: false });
+    const [restoreSheet, setRestoreSheet] = useState(0);
+    const [settingsRequest, setSettingsRequest] = useState(0);   // the phone map's layers button: Settings › Map display
+    const [mobileField, setMobileField] = useState(null);
+    const pointsExpanded = mobileField !== null;
+    const onSheetLayout = useCallback(layout => setSheetLayout(layout), []);
+    const drawerSwipe = useRef(null);
+    useEffect(() => {
+        if (!narrow) return;
+        const el = appRef.current;
+        const start = e => {
+            if (e.touches.length !== 1 || e.target.closest('.mobile-sheet, .rp, .route-list, .dialog-backdrop')) return;
+            const t = e.touches[0];
+            if (!sideOpen && t.clientX > 22) return;
+            if (sideOpen && !e.target.closest('.sidebar, .side-scrim')) return;
+            drawerSwipe.current = { x: t.clientX, y: t.clientY };
+        };
+        const move = e => {
+            const g = drawerSwipe.current;
+            if (!g || e.touches.length !== 1) return;
+            const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+            if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) { drawerSwipe.current = null; return; }
+            if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                e.preventDefault();
+                if ((!sideOpen && dx > 55) || (sideOpen && dx < -55)) { setSidebarOpen(!sideOpen); drawerSwipe.current = null; }
+            }
+        };
+        const end = () => { drawerSwipe.current = null; };
+        el.addEventListener('touchstart', start, { passive: true });
+        el.addEventListener('touchmove', move, { passive: false });
+        el.addEventListener('touchend', end);
+        el.addEventListener('touchcancel', end);
+        return () => { el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move); el.removeEventListener('touchend', end); el.removeEventListener('touchcancel', end); };
+    }, [narrow, sideOpen]);
 
     const [settingsLoaded, setSettingsLoaded] = useState(false);
 
@@ -338,6 +377,7 @@ export default function Home() {
             if (shown && typeof shown === 'object') {
                 setLayers(Object.fromEntries(Object.keys(DEFAULT_LAYERS).map(key => [key, shown[key] !== false])));
                 if (shown.labels === false) setLabels(false);
+                if (shown.heat === true) setHeatWanted(true);
             }
         } catch { /* Device settings are unavailable. */ }
         setSettingsLoaded(true);
@@ -350,7 +390,7 @@ export default function Home() {
     useKept(MAP_COLOURS_KEY, JSON.stringify(mapColours), settingsLoaded);
     useKept(SOURCE_KEY, scoreSource, settingsLoaded);
     useKept(ROUTE_COLOURS_KEY, routeColours ? JSON.stringify(routeColours) : null, settingsLoaded);
-    useKept(LAYERS_KEY, JSON.stringify({ ...layers, labels }), settingsLoaded);
+    useKept(LAYERS_KEY, JSON.stringify({ ...layers, labels, heat: heatWanted }), settingsLoaded);
     useKept(LIMITS_KEY, JSON.stringify(limits), settingsLoaded);
     useKept(TRAFFIC_KEY, trafficColours ? 'on' : 'off', settingsLoaded);
 
@@ -482,6 +522,7 @@ export default function Home() {
     }, [adjusting, draft, points, phase]);      // eslint-disable-line react-hooks/exhaustive-deps
 
     function nextJob() {
+        valueUpdates.cancel();
         job.current.abort?.abort();
         job.current = { id: job.current.id + 1, abort: new AbortController() };
         return job.current;
@@ -501,9 +542,10 @@ export default function Home() {
         nextJob();
         stopAdvisor();
         setVersionId(null);
+        setMobileField(null);
         setAdvisorSteps([]);
         collected.current = {};
-        setPoints(NO_POINTS); setDraft(NEW_RIDE_POINTS); setPhase('idle'); setPlan(null); setValues({});
+        setPoints(NO_POINTS); setDraft(NEW_RIDE_POINTS); setPhase('idle'); setPlan(null); valueUpdates.flush({});
         setProgress({ done: 0, total: 0 }); setUnderstood(null); setExpand(null); setResult(null); setAsked(''); setAskedPhoto(null); setScoring(null);
         setThinking(null); setFailure(''); setMessage(''); setSelected(null); setPin(null);
         setChosen(null); setMessages([]); setPending(false); setHeat('off'); setScanKey(null);
@@ -624,13 +666,13 @@ export default function Home() {
             setPhase('ready');
             setFocus({ key: `ride-${restoredJob.id}`, points: toLatLng([ride.plan.shortest]), settle: peeked });
         }
-        if (narrow) setSidebarOpen(false);
+        if (narrow) { setSidebarOpen(false); setRestoreSheet(n => n + 1); }
     }
 
     // Put a saved version on screen: its points, routes and scores, what it was asked for, and the route chosen in it
     function loadVersion(v) {
         collected.current = v.values || {};
-        setValues(collected.current);
+        valueUpdates.flush(collected.current);
         setPoints(withDefaults(v.points)); setDraft(withDefaults(v.points)); setPlan(v.plan || null);
         setUnderstood(v.understood || null); setExpand(v.expand || null); setResult(v.result || null);
         setAsked(v.result ? (v.asked ?? v.text) : '');
@@ -697,12 +739,13 @@ export default function Home() {
     const areaHere = () => (mapCentre.current ? areaOf(regions, mapCentre.current)?.region_id ?? null : null);
 
     // The fields in the order they are filled: start, stops, destination (a round trip has no destination)
-    const fieldIds = d => ['origin', ...d.via.map((_, i) => `via${i}`), ...(d.loop ? [] : ['destination'])];
+    const fieldIds = d => ['origin', ...d.via.flatMap((p, i) => !narrow || p || mobileField === viaId(i) ? [viaId(i)] : []), ...(d.loop ? [] : ['destination'])];
 
     // The fields (RoutePicker) and map taps only fill a draft; Confirm turns it into the ride's points and plans.
     function setDraftPoint(which, point) {
         if (point && !covered(point)) { setMessage('Choose a spot inside a dashed outline: those are the areas we cover.'); return; }
         setMessage('');
+        if (narrow && point) setMobileField(null);
         // A destination on the start itself is a round trip (as "Same as start" is)
         if (which === 'destination' && point && draft.origin && metresApart(point, draft.origin) < SAME_PLACE_M) {
             startLoopDraft();
@@ -857,7 +900,7 @@ export default function Home() {
         setVersionId(null);
         setConvoHidden(false);                      // the conversation says it is finding the shortest route
         setPoints(next); setDraft(next); setPhase('planning');
-        setResult(null); setValues({}); setUnderstood(null); setExpand(null); setAsked(''); setAskedPhoto(null); setThinking(null); setFailure('');
+        setResult(null); valueUpdates.flush({}); setUnderstood(null); setExpand(null); setAsked(''); setAskedPhoto(null); setThinking(null); setFailure('');
         setSelected(null); setPin(null); setChosen(null); setHeat('off'); setScanKey(null); setScoring(null);
         try {
             const planned = await DataService.RoutePlan({
@@ -922,7 +965,7 @@ export default function Home() {
             setAskedPhoto(picture);
             setFailure('');
             setThinking({ start: Date.now(), end: null });
-            setValues({}); setUnderstood(null); setExpand(null); setResult(null);
+            valueUpdates.flush({}); setUnderstood(null); setExpand(null); setResult(null);
             setPhase('running');
             setHeat('scan');
             setScanKey(`scan-${current.id}`);
@@ -965,10 +1008,12 @@ export default function Home() {
                     // Live colours: each event colours every cell scored so far again, or none while too few are back
                     if (e.values.length) {
                         collected.current = { ...collected.current, ...Object.fromEntries(e.values) };
-                        setValues(collected.current);
+                        if (narrow) valueUpdates.push(collected.current);
+                        else valueUpdates.flush(collected.current);
                     }
                     setProgress(p => ({ ...p, done: e.done ?? p.done + e.values.length }));
                 } else if (e.type === 'result') {
+                    valueUpdates.flush(collected.current);
                     const recommended = e.routes.find(r => r.kind === e.recommended) || e.routes[0];
                     setVersionId(uid());
                     // the scores and limits it was planned with (a shorter or longer set: the API's), so a change to it later
@@ -1169,7 +1214,7 @@ export default function Home() {
             archiveTurn();
             collected.current = values;
             if (viewing) { setPoints(withDefaults(from.points)); setDraft(withDefaults(from.points)); setPlan(from.plan); }
-            setValues(values);
+            valueUpdates.flush(values);
             setAsked(sent); setAskedPhoto(picture); setUnderstood(out.understood); setExpand(null); setFailure('');
             setProgress({ done: out.cells?.length || 0, total: out.cells?.length || 0 });
             setThinking({ start: started, end: Date.now() });
@@ -1420,10 +1465,10 @@ export default function Home() {
     const liveChoice = phase === 'done' && !viewing && !pending && !editing && messages.at(-1)?.choice ? messages.at(-1) : null;
     const next = pending || liveChoice || viewing || setupBusy ? null
         : phase === 'idle' ? nextStep({ stage: 'setup', origin: !!draft.origin, destination: !!draft.destination, loop: !!draft.loop,
-            emptyStop: draft.via.findIndex(v => !v) + 1, stops: draft.via.filter(Boolean).length, round: loopRound })
+            emptyStop: narrow && !mobileField ? 0 : draft.via.findIndex(v => !v) + 1, stops: draft.via.filter(Boolean).length, round: loopRound })
             : editing ? null
-                : phase === 'ready' && plan && !asked && !askedPhoto && !failure ? nextStep({ stage: 'shortest', kept: kept?.text })
-                    : phase === 'done' && result ? nextStep({ stage: talking ? 'ticked' : 'routes', kept: kept?.text }) : null;
+                : phase === 'ready' && plan && !asked && !askedPhoto && !failure ? nextStep({ stage: 'shortest', kept: kept?.text, phone: narrow })
+                    : phase === 'done' && result ? nextStep({ stage: talking ? 'ticked' : 'routes', kept: kept?.text, phone: narrow }) : null;
     const hasConvo = !!asked || !!askedPhoto || messages.length > 0 || !!failure || !!pendingAsk || !!pendingPhoto || history.length > 0
         || !!guide || phase === 'planning';
     const convoOpen = hasConvo && !convoHidden;
@@ -1490,7 +1535,11 @@ export default function Home() {
     // The selected route is drawn in the heatmap's colours once the routes are in, from its weakest stretch to its best; the
     // legend card explains them (the places' scores while the heatmap is on, the route's own range once it is off)
     const routeHeat = shown ? Object.keys(shown.values || {}).length > 0 && layers.routes : !!result && hasValues && !editing && layers.routes;
-    const heatOnMap = !shown && (heat === 'scan' || heat === 'settle' || heat === 'shown');
+    // On a phone the heatmap is a setting that holds for every ride: off, only the routes show (no colours while they are
+    // found either); on, the places' colours show while the routes are found and stay once they are in
+    const mapHeat = !narrow ? heat : !heatWanted ? (heat === 'off' ? 'off' : 'hidden')
+        : (heat === 'settle' || heat === 'hidden') && hasValues && phase === 'done' ? 'shown' : heat;
+    const heatOnMap = !shown && (mapHeat === 'scan' || mapHeat === 'settle' || mapHeat === 'shown');
     const legendOn = shown ? routeHeat : hasValues && (heatOnMap || routeHeat);
     const legendEnds = heatOnMap || !routeHeat ? ['Poor match', 'Good match'] : ['Weakest stretch', 'Best stretch'];
     // Colours only for the route the traffic was checked on, while that route is still the one on screen
@@ -1499,7 +1548,7 @@ export default function Home() {
     const heatToggle = phase === 'done' && hasValues && (heat === 'hidden' || heat === 'shown');
     // Pixels the panels cover, so the map frames the routes in the open part
     const inset = narrow
-        ? { top: phase === 'idle' ? 130 : 250, right: 16, bottom: convoOpen ? window.innerHeight * 0.48 : 40, left: 16 }
+        ? { top: pointsExpanded ? 190 : 90, right: 16, bottom: sheetLayout.height + 16, left: 16 }
         : { top: phase === 'idle' ? 72 : 190, right: 16, bottom: 120, left: (sideOpen ? sideWidth : SIDE_RAIL) + (convoOpen ? PANEL_GAP + panelW : 0) + 16 };
 
     // The cards over the route lines: the pinned one. An earlier version on show has the card of the route clicked on it,
@@ -1524,13 +1573,67 @@ export default function Home() {
         );
     }));
 
+    const editMobilePoint = which => {
+        setMobileField(current => current === which ? null : which);
+        setAdjusting(which);
+    };
+    // The point bar's X (as in a maps app): every point off at once, and the start field open for the new one. With routes
+    // on screen it is an edit like any other: Cancel puts the old points back, Confirm plans from the new ones.
+    const clearMobilePoints = () => {
+        setMessage('');
+        setDraft(NEW_RIDE_POINTS);
+        if (phase === 'idle') setLoopRound(null);
+        setMobileField('origin');
+        setAdjusting('origin');
+    };
+    const showPointActions = narrow && view === 'map' && !planningBusy && (unconfirmed && bothDrafted && !roundWaiting || editing);
+    const pointActions = showPointActions && (
+        <div className="mobile-point-actions">
+            {editing && <button type="button" className="mobile-point-cancel" onClick={() => { setMobileField(null); cancelPoints(); }}>Cancel</button>}
+            {unconfirmed && bothDrafted && !roundWaiting &&
+                <button type="button" className="mobile-point-confirm" onClick={() => { setMobileField(null); confirmOrAsk(); }}>Confirm points</button>}
+        </div>
+    );
+    const addMobileStop = () => {
+        const empty = draft.via.findIndex(p => !p);
+        if (empty >= 0) editMobilePoint(viaId(empty));
+        else if (draft.via.length < MAX_VIA) { addDraftStop(); setMobileField(viaId(draft.via.length)); }
+    };
+    const searchMenu = <SearchMenu mobile={narrow} limits={limits} onLimits={setLimits}
+        source={scoreSource} onSource={chooseSource} gpu={gpu}
+        effort={effort} onEffort={chooseEffort} liveScores={liveScores} />;
+    const composer = (<>
+        <Composer simplified={narrow} tools={narrow ? searchMenu : null} inputRef={composerInput} pulse={pulse} value={text} onChange={setText} onSubmit={submit}
+            placeholder={narrow && phase === 'idle' ? 'Ride past... or add a photo' : placeholder} disabled={false}
+            canSend={canSend} running={busy} glow={glow} failed={!narrow && !!message}
+            secret={secret && { ...secret, placeholder: `Password to warm up ${gpu.gpus} GPUs \u00b7 about $8.50 an hour` }}
+            onSecret={sendSecret} onSecretCancel={() => setSecret(null)}
+            onAttach={attachPhoto} onDetach={detachPhoto} attachment={photo} />
+        {!narrow && searchMenu}
+    </>);
+    const conversation = (
+        <ConversationPanel open={narrow ? view === 'map' : convoOpen} mobile={narrow} onChoose={kind => { if (viewing) backToLatest(); selectRoute(kind); setChosen(c => c === kind ? null : kind); }} history={history} asked={asked}
+                askedImage={askedPhoto?.thumb} phase={phase} plan={plan} points={points} understood={understood} progress={progress}
+                expand={expand} result={result} selected={selected} chosen={chosen} thinking={thinking} failure={failure}
+                messages={messages} pending={pending} advisorSteps={advisorSteps} onSelect={kind => { if (narrow && viewing) backToLatest(); selectRoute(kind); }} onRetry={m => ask(m.question, m.id)}
+                onRetryRoutes={phase === 'done' && plan ? retryRoutes : null} onQuote={quote} onClose={() => setConvoHidden(true)}
+                memories={memories} onRemember={turnId => remember(turnId, rideRef.current)} glow={glow} pulse={pulse}
+                versions={versions} viewing={viewing} onView={viewVersion}
+                loop={loopCards} guide={guide} next={next}
+                mobileVersion={narrow && viewing?.ride?.result ? { result: viewing.ride.result, selected: shownKind, onSelect: kind => pickViewed(kind, middleOf(viewing.ride.result.routes.find(r => r.kind === kind))), onChoose: reuseVersion } : null}
+                choice={liveChoice && { id: liveChoice.id, ticking: ticking === liveChoice.id }} onPlanChange={planChange} onTickChange={tickChange} />
+    );
+    const mapDisplay = narrow ? { layers, onLayer: (key, on) => setLayers(current => ({ ...current, [key]: on })),
+        heat: { on: heatWanted, available: true, onChange: setHeatWanted } } : null;
+
     return (
         <RouteColours.Provider value={routeLook}>
         <main ref={appRef} className="app" data-view={view} data-side={sidebarOpen === null ? 'auto' : sideOpen ? 'open' : 'closed'} data-convo={convoOpen ? 'open' : 'closed'}
-            data-tone={basemap === 'satellite' || theme === 'dark' ? 'dark' : 'light'} data-base={basemap} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px` }}>
-            <div className="map-area" data-hide={[!layers.routes && 'routes', !layers.points && phase !== 'idle' && !adjusting && 'points', !layers.areas && 'areas']
+            data-map-tight={narrow && sheetLayout.tight || undefined} data-sheet-expanded={narrow && sheetLayout.expanded || undefined} data-mobile={narrow || undefined} data-points-expanded={pointsExpanded || undefined}
+            data-tone={basemap === 'satellite' || theme === 'dark' ? 'dark' : 'light'} data-base={basemap} data-resizing={resizing || undefined} data-adjusting={(adjusting && phase !== 'idle') || undefined} style={{ '--side-w': `${sideWidth}px`, '--sheet-h': `${sheetLayout.height}px` }}>
+            <div className="map-area" inert={narrow && sideOpen || undefined} data-hide={[!layers.routes && 'routes', !layers.points && phase !== 'idle' && !adjusting && 'points', !layers.areas && 'areas']
                 .filter(Boolean).join(' ') || undefined}>
-                <HexMap traffic={shown ? null : trafficShown} scan={shown ? null : scan} values={shown ? shown.values || {} : values} heat={shown ? 'hidden' : heat}
+                <HexMap simplified={narrow} paused={narrow && (view !== 'map' || sheetLayout.expanded)} traffic={shown ? null : trafficShown} scan={shown ? null : scan} values={shown ? shown.values || {} : values} heat={shown ? 'hidden' : mapHeat}
                     colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
                     points={shownPoints || mapPoints} reach={shown ? null : reach} me={location.me} onMeCentred={c => { meCentred.current = c; }} onPick={pickPoint}
                     shots={shown ? [] : shownShots} onShot={shot => setViewerShot(shot)} viewer={viewerShot && viewerAt} routeHeat={routeHeat}
@@ -1541,7 +1644,7 @@ export default function Home() {
                     basemap={basemap} labels={labels} mapColours={mapColours} areas={areas} onCentre={c => { mapCentre.current = c; }}
                     routeColours={routeLook} zoomRef={zoom} focus={focus} inset={inset} overlay={project => (
                         <>
-                            {routeCards(project)}
+                            {!narrow && routeCards(project)}
                             {pointHover && !adjusting && (
                                 <PointMenu which={pointHover.which} point={project(pointHover.latlng)}
                                     onEnter={() => clearTimeout(pointTimer.current)} onLeave={() => hoverPoint(null)}
@@ -1557,7 +1660,7 @@ export default function Home() {
                 )}
 
                 <div className="map-controls">
-                    <MapBar basemap={basemap} setBasemap={setBasemap} scheme={scheme} setScheme={setScheme} routeColours={routeLook}
+                    <MapBar mobile={narrow} basemap={basemap} setBasemap={setBasemap} scheme={scheme} setScheme={setScheme} routeColours={routeLook}
                         areas={regions} onArea={showArea} whereNow={areaHere}
                         layers={{ ...layers, labels, traffic: trafficColours }}
                         onLayer={(key, on) => {
@@ -1579,7 +1682,8 @@ export default function Home() {
                 <MapCorner basemap={basemap} labels={labels} mapColours={mapColours} routeColours={routeLook} gradient={scale.gradient}
                     onZoomIn={() => zoom.current?.zoomIn()} onZoomOut={() => zoom.current?.zoomOut()}
                     locate={{ status: location.status, onPress: pressLocate }}
-                    photos={shots.length ? { on: layers.photos, onToggle: () => setLayers(current => ({ ...current, photos: !current.photos })) } : null} />
+                    photos={shots.length || narrow ? { on: layers.photos, onToggle: () => setLayers(current => ({ ...current, photos: !current.photos })) } : null}
+                    mobile={narrow} onLayers={() => setSettingsRequest(n => n + 1)} />
 
                 {hasConvo && convoHidden && (
                     <button type="button" className="ctl-button convo-tab pop" onClick={() => setConvoHidden(false)} aria-controls="conversation">
@@ -1589,35 +1693,51 @@ export default function Home() {
 
                 {/* Bottom up: how to search, the message box, and the two ends of the ride just above it */}
                 <div className="dock" ref={dock}>
+                    {narrow && <>
+                        <div className="mobile-pointbar" role="group" aria-label="Ride points">
+                            <button type="button" aria-label="Edit start" aria-expanded={mobileField === 'origin'} aria-controls="mobile-points"
+                                disabled={planningBusy} onClick={() => editMobilePoint('origin')} title={pointLabel(draft.origin) || 'Start'}>
+                                {draft.origin?.here && <Icon name="locate" size={18} />}<span>{draft.origin?.here ? 'Your location' : pointLabel(draft.origin) || 'Start'}</span>
+                            </button>
+                            <span className="mobile-point-arrow" aria-hidden="true"><Icon name="chevron" size={16} /></span>
+                            <button type="button" aria-label="Edit destination" aria-expanded={mobileField === 'destination'} aria-controls="mobile-points"
+                                disabled={planningBusy} onClick={() => editMobilePoint('destination')} title={pointLabel(draft.destination) || 'Destination'}>
+                                <span>{draft.loop ? 'Loop ride' : pointLabel(draft.destination) || 'Destination'}</span>
+                            </button>
+                            <button type="button" className="mobile-add-stop" aria-label="Add a place to pass" onClick={addMobileStop}
+                                disabled={planningBusy || draft.via.filter(Boolean).length >= MAX_VIA}><Icon name="plus" size={20} /></button>
+                            {(draft.origin || draft.destination || draft.via.some(Boolean) || draft.loop) && (
+                                <button type="button" className="mobile-clear-points" aria-label="Clear start, stops and destination" title="Clear the points"
+                                    onClick={clearMobilePoints} disabled={planningBusy}><Icon name="close" size={18} /></button>
+                            )}
+                        </div>
+                        {draft.via.some(Boolean) && <div className="mobile-stop-chips" aria-label="Places to pass">{draft.via.map((p, i) => p &&
+                            <button type="button" key={i} onClick={() => editMobilePoint(viaId(i))} disabled={planningBusy} aria-label={`Edit stop ${i + 1}`}>{i + 1}. {pointLabel(p)}</button>)}</div>}
+                    </>}
+                    <div id={narrow ? 'mobile-points' : undefined} className={narrow ? 'mobile-points-editor' : 'desktop-points-editor'}>
+                    {narrow && pointsExpanded && <div className="mobile-point-editor-head"><span>{mobileField === 'origin' ? 'Start' : mobileField === 'destination' ? 'Destination' : 'Place to pass'}</span><button type="button" className="mobile-point-close" onClick={() => setMobileField(null)} aria-label="Close point editor"><Icon name="close" size={18} /></button></div>}
                     {view === 'map' && (
-                        <RoutePicker draft={draft} armed={adjusting} wanted={wanted} busy={planningBusy} canConfirm={unconfirmed && bothDrafted && !planningBusy && !roundWaiting}
-                            canCancel={editing && !planningBusy} within={covered} searchArea={searchPlaces} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
+                        <RoutePicker mobile={narrow} mobileField={mobileField} onFieldDone={() => setMobileField(null)} draft={draft} armed={adjusting} wanted={wanted} busy={planningBusy} canConfirm={!narrow && unconfirmed && bothDrafted && !planningBusy && !roundWaiting}
+                            canCancel={!narrow && editing && !planningBusy} within={covered} searchArea={searchPlaces} onArm={which => setAdjusting(which)} onSet={setDraftPoint}
                             onMove={moveDraftPoint} onConfirm={confirmOrAsk} onCancel={cancelPoints}
                             onAddStop={addDraftStop} onRemoveStop={removeDraftStop} onBackToStart={startLoopDraft} onEndElsewhere={endElsewhere} />
                     )}
-                    <Composer inputRef={composerInput} pulse={pulse} value={text} onChange={setText} onSubmit={submit} placeholder={placeholder} disabled={false}
-                        canSend={canSend} running={busy} glow={glow} failed={!!message}
-                        secret={secret && { ...secret, placeholder: `Password to warm up ${gpu.gpus} GPUs · about $8.50 an hour` }}
-                        onSecret={sendSecret} onSecretCancel={() => setSecret(null)}
-                        onAttach={attachPhoto} onDetach={detachPhoto} attachment={photo} />
-                    <SearchMenu limits={limits} onLimits={setLimits}
-                        source={scoreSource} onSource={chooseSource} gpu={gpu}
-                        effort={effort} onEffort={chooseEffort} liveScores={liveScores} />
+                    </div>
+                    {!narrow && composer}
                 </div>
             </div>
 
-            <HomeScreen open={view === 'home'} value={homeText} onChange={setHomeText} onStart={startFromHome} onExplore={() => setView('map')} />
+            {(!narrow || view === 'home') && <HomeScreen open={view === 'home'} value={homeText} onChange={setHomeText} onStart={startFromHome} onExplore={() => setView('map')} />}
 
-            <ConversationPanel open={convoOpen} history={history} asked={asked}
-                askedImage={askedPhoto?.thumb} phase={phase} plan={plan} points={points} understood={understood} progress={progress}
-                expand={expand} result={result} selected={selected} chosen={chosen} thinking={thinking} failure={failure}
-                messages={messages} pending={pending} advisorSteps={advisorSteps} onSelect={kind => selectRoute(kind)} onRetry={m => ask(m.question, m.id)}
-                onRetryRoutes={phase === 'done' && plan ? retryRoutes : null} onQuote={quote} onClose={() => setConvoHidden(true)}
-                memories={memories} onRemember={turnId => remember(turnId, rideRef.current)} glow={glow} pulse={pulse}
-                versions={versions} viewing={viewing} onView={viewVersion}
-                loop={loopCards} guide={guide} next={next}
-                choice={liveChoice && { id: liveChoice.id, ticking: ticking === liveChoice.id }} onPlanChange={planChange} onTickChange={tickChange} />
+            {narrow ? view === 'map' && (
+                <MobileRideSheet key={rideId + '-' + restoreSheet} restored={restoreSheet > 0 && restored.current === rideId}
+                    blocked={sideOpen} thinking={phase === 'running' || !!pending} shown={phase === 'ready' && !!plan} onLayout={onSheetLayout} footer={<>{pointActions}{composer}</>} away={pointsExpanded}
+                    reveal={phase === 'done' && result && !viewing ? versionId : null}>
+                    {conversation}
+                </MobileRideSheet>
+            ) : conversation}
 
+            {narrow && <div className="mobile-drawer-edge" aria-hidden="true" />}
             <div className="side-scrim" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
             <div className="side-resizer" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabIndex={0}
                 aria-valuemin={SIDE_RAIL} aria-valuemax={SIDE_MAX} aria-valuenow={sideOpen ? sideWidth : SIDE_RAIL}
@@ -1631,7 +1751,7 @@ export default function Home() {
                 routeColours={routeColours} setRouteColours={setRouteColours} onForkRide={forkRide}
                 onClearRides={async () => { clearRide(); setRideId(newId()); await clearSavedRides(); }} onHome={goHome}
                 memories={memories} memoryError={memoryError} onForget={forget} onForgetAll={forgetAll}
-                trafficColours={trafficColours} setTrafficColours={setTrafficColours} />
+                trafficColours={trafficColours} setTrafficColours={setTrafficColours} mobile={narrow} mapDisplay={mapDisplay} settingsRequest={settingsRequest} />
             <button type="button" className="menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open rides" aria-controls="sidebar">
                 <Icon name="sidebar" />
             </button>

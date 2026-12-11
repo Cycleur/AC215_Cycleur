@@ -146,8 +146,11 @@ function HelpMenu({ onClose }) {
 
 // locate: {status, onPress} for My location (status from hooks/useLocation.js: 'on' shows the rider, 'asking' waits for the
 // browser); without it the button is left out. photos: {on, onToggle} while a route has street photos: a quick switch for
-// them (the same as the Street photos layer), so they can be put away when they cover the route; null hides it.
-export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate, photos }) {
+// them (the same as the Street photos layer), so they can be put away when they cover the route; null hides it. On a phone
+// it is always there (the page passes it with or without photos): off means no photos, not no button.
+// mobile: a phone keeps the map clear: a layers button (it opens Settings › Map display, where the layers and the heatmap
+// are switched), the street-photo switch and My location. Pinching zooms; the legend and help are left out.
+export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate, photos, mobile = false, onLayers }) {
     const [open, setOpen] = useState(null);         // null | 'legend' | 'help'
     const corner = useRef(null);
     const toggle = which => setOpen(current => (current === which ? null : which));
@@ -162,11 +165,18 @@ export default function MapCorner({ basemap, labels, mapColours, routeColours, g
     }, [open]);
     return (
         <div className="map-corner" ref={corner}>
-            {open === 'legend' && <Legend basemap={basemap} labels={labels} mapColours={mapColours} routeColours={routeColours} gradient={gradient} onClose={() => setOpen(null)} />}
-            <button type="button" className={open === 'legend' ? 'ctl-button ctl-square on' : 'ctl-button ctl-square'} aria-pressed={open === 'legend'} aria-expanded={open === 'legend'}
-                onClick={() => toggle('legend')} aria-label="Map legend" title="Map legend">
-                <Icon name="legend" size={18} />
-            </button>
+            {mobile && (
+                <button type="button" data-map-layers className="ctl-button ctl-square" onClick={onLayers} aria-haspopup="dialog" aria-label="Map layers" title="Map layers">
+                    <Icon name="layers" size={18} />
+                </button>
+            )}
+            {!mobile && open === 'legend' && <Legend basemap={basemap} labels={labels} mapColours={mapColours} routeColours={routeColours} gradient={gradient} onClose={() => setOpen(null)} />}
+            {!mobile && (
+                <button type="button" className={open === 'legend' ? 'ctl-button ctl-square on' : 'ctl-button ctl-square'} aria-pressed={open === 'legend'} aria-expanded={open === 'legend'}
+                    onClick={() => toggle('legend')} aria-label="Map legend" title="Map legend">
+                    <Icon name="legend" size={18} />
+                </button>
+            )}
             {photos && (
                 <button type="button" className={photos.on ? 'ctl-button ctl-square pop on' : 'ctl-button ctl-square pop'} aria-pressed={photos.on}
                     onClick={photos.onToggle} aria-label={photos.on ? 'Hide street photos' : 'Show street photos'}
@@ -175,12 +185,13 @@ export default function MapCorner({ basemap, labels, mapColours, routeColours, g
                 </button>
             )}
             {locate && (
-                <button type="button" className={locate.status === 'on' ? 'ctl-button ctl-square on' : 'ctl-button ctl-square'} aria-pressed={locate.status === 'on'}
+                <button type="button" data-map-locate className={locate.status === 'on' ? 'ctl-button ctl-square on' : 'ctl-button ctl-square'} aria-pressed={locate.status === 'on'}
                     onClick={locate.onPress} disabled={locate.status === 'asking'} aria-label={locate.status === 'asking' ? 'Locating…' : 'My location'}
                     title={locate.status === 'on' ? 'Centre on me; press again while centred to hide my location' : 'Show where I am'}>
                     <Icon name="locate" size={18} />
                 </button>
             )}
+            {!mobile && <>
             <div className="zoom-pair" role="group" aria-label="Zoom">
                 <button type="button" onClick={onZoomIn} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={18} /></button>
                 <button type="button" onClick={onZoomOut} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={18} /></button>
@@ -192,6 +203,7 @@ export default function MapCorner({ basemap, labels, mapColours, routeColours, g
                     <Icon name="help" size={19} />
                 </button>
             </div>
+            </>}
         </div>
     );
 }

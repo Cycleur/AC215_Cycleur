@@ -1178,6 +1178,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
 }
 .info-brand { display: flex; color: var(--ink); }
+.info-close { display: none; }
 .info-top nav { display: flex; gap: 4px; }
 .info-top nav a { padding: 7px 10px; border-radius: var(--r-ctl); color: var(--ink-3); font-size: 14px; font-weight: 550; text-decoration: none; }
 .info-top nav a[aria-current="page"] { color: var(--ink); background: var(--fill); }
@@ -1399,6 +1400,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     box-shadow: var(--bevel), var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 .dock > .composer-shell { z-index: 1; }
+.desktop-points-editor { display: contents; }
 .rp-strip { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 /* A chip shares the row with the others (flex 1 each); the one being filled takes more, an empty destination a little
    more (room for "Same as start"). Narrower than 76px it shows only its mark (the container query below). */
@@ -2028,4 +2030,300 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 :root[data-theme="dark"] .auth-error, :root[data-theme="dark"] .home-auth p.auth-error { color: #ff8aa8; }
 @media (hover: hover) {
     :root[data-theme="dark"] .route-list button:hover:not([aria-pressed="true"]) { background: rgba(255, 255, 255, 0.05); }
+}
+
+/* ---- Phone: the map under one ride sheet ------------------------------------------------------------------------
+   One card holds the conversation and the message box. It glides between heights (--ease-sheet, the curve of a native
+   sheet), follows a finger exactly while dragged, and slides away while the ends of the ride are picked. The bar of
+   ride points sits at the top; the map's two buttons ride on the sheet's top edge (--sheet-live, set by the sheet). */
+.mobile-drawer-edge { display: none; }
+.desktop-points-editor { display: contents; }
+@keyframes m-drop { from { opacity: 0; transform: translateY(-10px) scale(0.98); } }
+@keyframes m-rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes m-fade { from { opacity: 0; } }
+@keyframes m-card { from { opacity: 0; transform: translateX(18px); } }
+@media (max-width: 600px) {
+    .app[data-mobile] {
+        --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1); --sheet-dur: 420ms;
+        --m-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.10);
+        --m-accent: #2f6bff;
+    }
+    /* Not position: fixed here: Safari 26 fills the strip behind the status bar with the colour of a fixed box touching
+       the top of the screen; an ordinary one (absolute, on a page that cannot scroll) lets the map show through it */
+    :is(html, body):has(.mobile-sheet) { height: 100%; overflow: hidden; overscroll-behavior: none; }
+    .app[data-mobile][data-view="map"] { position: absolute; left: 0; right: 0; top: var(--mobile-top, 0px); height: var(--mobile-layout-h, 100dvh); overflow: hidden; }
+    .app[data-mobile] .icon { display: block; flex-shrink: 0; }
+
+    /* The sheet */
+    .mobile-sheet {
+        position: fixed; z-index: 8; left: 0; right: 0;
+        display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+        background: var(--surface); color: var(--ink); border-radius: 22px 22px 0 0;
+        box-shadow: 0 -1px 0 rgba(0, 0, 0, 0.04), 0 -8px 30px rgba(0, 0, 0, 0.12); isolation: isolate;
+        will-change: height, top, transform;
+        transition: height var(--sheet-dur) var(--ease-sheet), top var(--sheet-dur) var(--ease-sheet),
+            padding-bottom var(--sheet-dur) var(--ease-sheet), transform var(--sheet-dur) var(--ease-sheet), opacity 240ms ease;
+    }
+    .mobile-sheet[data-dragging] { transition: none; }
+    .mobile-sheet[data-away] { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+    .sheet-head { flex: none; height: 28px; position: relative; user-select: none; -webkit-user-select: none; cursor: grab; touch-action: none; }
+    .mobile-sheet[data-dragging] .sheet-head { cursor: grabbing; }
+    .sheet-grip { position: absolute; top: 0; left: calc(50% - 44px); width: 88px; height: 28px; padding: 0; border: 0; background: transparent; cursor: inherit; display: grid; place-items: center; }
+    .sheet-grip i { display: block; width: 38px; height: 5px; border-radius: 3px; background: var(--ink-4); opacity: 0.45; transition: opacity 200ms ease, width 200ms ease; }
+    .mobile-sheet[data-dragging] .sheet-grip i { opacity: 0.8; width: 46px; }
+
+    .mobile-sheet .convo, .app[data-tone] .mobile-sheet .convo {
+        position: relative; flex: 1; width: 100%; min-height: 0; height: auto; inset: auto; border-radius: 0;
+        transform: none; opacity: 1; visibility: visible; box-shadow: none; background: var(--surface);
+        backdrop-filter: none; -webkit-backdrop-filter: none; overflow: hidden; transition: none;
+    }
+    .mobile-sheet .convo-close, .mobile-sheet :is(.convo-glow, .convo-flash, .ripple, .glow) { display: none; }
+    .mobile-sheet .convo-scroll {
+        padding: 6px 20px 12px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+        mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+    }
+    .mobile-sheet .convo-text { font-size: 15.5px; line-height: 1.5; }
+    .mobile-sheet .convo-text > * { animation: m-rise 360ms var(--ease-sheet) both; }
+    .mobile-setup-guide { font-size: 15.5px; line-height: 1.5; margin: 6px 0; color: var(--ink); animation: m-fade 260ms ease both; }
+
+    /* The message box: one rounded row, "+" · words · preferences · send (as in the mockup) */
+    .sheet-footer { flex: none; padding: 6px 14px max(10px, env(safe-area-inset-bottom)); background: var(--surface); }
+    .sheet-footer .composer-shell { animation: none; }
+    .sheet-footer .composer, .sheet-footer .composer.has-tools {
+        display: flex; align-items: flex-end; gap: 2px; min-height: 50px; padding: 5px 5px 5px 4px;
+        border-radius: 25px; background: var(--fill); box-shadow: none; transition: background 200ms ease, box-shadow 200ms ease;
+    }
+    .sheet-footer .composer:focus-within { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line), 0 2px 10px rgba(0, 0, 0, 0.06); }
+    .sheet-footer .composer-field { flex: 1; min-width: 0; align-self: center; padding: 0 4px; }
+    .sheet-footer .composer-field { position: relative; }
+    /* a hidden copy of the placeholder, set like the text, to size an empty box (Composer) */
+    .composer-hint-measure {
+        position: absolute; left: 4px; right: 4px; top: 0; visibility: hidden; pointer-events: none;
+        font-size: 16px; line-height: 22px; padding: 9px 0; white-space: pre-wrap; overflow-wrap: break-word;
+    }
+    .sheet-footer .composer textarea { transition: height 200ms var(--ease-sheet); }
+    .sheet-footer .composer textarea {
+        display: block; width: 100%; font-size: 16px; line-height: 22px; min-height: 22px; padding: 9px 0; max-height: min(110px, 16dvh);
+        color: var(--ink); -webkit-text-fill-color: currentColor; caret-color: var(--m-accent);
+    }
+    .sheet-footer .composer textarea::placeholder { color: var(--ink-4); -webkit-text-fill-color: var(--ink-4); opacity: 1; }
+    .sheet-footer .attach, .sheet-footer .send, .sheet-footer .search-pill {
+        flex: none; width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+        transition: background 180ms ease, color 180ms ease, transform 160ms ease;
+    }
+    .sheet-footer :is(.attach, .send, .search-pill):active:not(:disabled) { transform: scale(0.9); }
+    .sheet-footer .attach, .sheet-footer .search-pill, .app[data-tone="light"] .sheet-footer .search-pill { background: transparent; color: var(--ink-3); border: 0; text-shadow: none; }
+    .sheet-footer .composer-tools { flex: none; order: 2; }
+    .sheet-footer .send { order: 3; background: var(--m-accent); color: #fff; }
+    .sheet-footer .send:disabled { background: var(--line); color: var(--ink-4); }
+    .sheet-footer .search-menu { margin: 0; }
+    .sheet-footer .attachment { margin: 4px 0 2px; }
+
+    /* The bar of ride points, and the editor that drops from it */
+    .app[data-mobile] .dock {
+        top: calc(env(safe-area-inset-top, 0px) + 12px); left: 64px; right: 12px; gap: 8px;
+        transition: opacity 260ms ease, transform var(--sheet-dur) var(--ease-sheet);
+    }
+    .app[data-mobile] .menu-button {
+        top: calc(env(safe-area-inset-top, 0px) + 12px); width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
+        border-radius: 14px; background: var(--surface); box-shadow: var(--m-shadow);
+        transition: opacity 240ms ease, transform 200ms ease;
+    }
+    .app[data-mobile] .menu-button:active { transform: scale(0.94); }
+    .mobile-pointbar {
+        display: flex; align-items: center; height: 44px; width: 100%; border-radius: 22px; padding: 0 4px 0 6px;
+        background: var(--surface); box-shadow: var(--m-shadow); color: var(--ink);
+    }
+    .mobile-pointbar button {
+        display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1; min-width: 0; height: 40px; padding: 0 6px;
+        border: 0; border-radius: 18px; background: transparent; color: inherit; font: inherit; font-size: 14px;
+        transition: background 180ms ease, color 180ms ease;
+    }
+    .mobile-pointbar button:active:not(:disabled) { background: var(--fill); }
+    .mobile-pointbar button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mobile-pointbar button .icon { color: var(--m-accent); }
+    .mobile-pointbar :is(.mobile-add-stop, .mobile-clear-points) { flex: 0 0 40px; border-radius: 50%; padding: 0; }
+    .mobile-pointbar .mobile-clear-points { color: var(--ink-3); animation: m-fade 200ms ease both; }
+    .mobile-pointbar .mobile-add-stop .icon { color: var(--ink-2); }
+    .mobile-point-arrow { flex: none; color: var(--ink-4); }
+    .mobile-pointbar button[aria-expanded="true"] { color: var(--m-accent); background: color-mix(in srgb, var(--m-accent) 9%, transparent); }
+    .mobile-stop-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; animation: m-drop 280ms var(--ease-sheet) both; }
+    .mobile-stop-chips button {
+        flex: none; border: 0; border-radius: 18px; background: var(--surface); color: var(--ink); padding: 8px 14px; min-height: 38px;
+        font: inherit; font-size: 13px; box-shadow: var(--m-shadow); transition: transform 160ms ease, opacity 200ms ease;
+    }
+    .mobile-stop-chips button:active { transform: scale(0.96); }
+    /* Confirm (and Cancel) sit in the sheet, over the message box: full width, where the thumb is */
+    .mobile-point-actions { display: flex; gap: 8px; padding: 2px 0 10px; animation: m-rise 320ms var(--ease-sheet) both; }
+    .mobile-point-actions button {
+        flex: 1; min-height: 48px; border: 0; border-radius: 24px; font: inherit; font-size: 15px; font-weight: 600;
+        transition: transform 160ms ease, background 180ms ease;
+    }
+    .mobile-point-actions button:active { transform: scale(0.97); }
+    .mobile-point-confirm { background: var(--m-accent); color: #fff; }
+    .mobile-point-cancel { background: var(--fill); color: var(--ink-2); }
+    .mobile-point-actions .mobile-point-cancel:only-child { flex: 0 1 auto; margin: 0 auto; padding: 0 28px; }
+    .mobile-points-editor { display: none; }
+    .app[data-points-expanded] .mobile-points-editor { display: block; animation: m-drop 300ms var(--ease-sheet) both; }
+    .app[data-mobile][data-points-expanded] .dock { z-index: 9; visibility: visible; pointer-events: auto; opacity: 1; }
+    .mobile-points-editor {
+        position: relative; width: calc(100% + 52px); margin-left: -52px;
+        max-height: calc(var(--mobile-visible-h, 100dvh) - env(safe-area-inset-top, 0px) - 84px); overflow-y: auto; overscroll-behavior: contain;
+        border-radius: 20px; background: var(--surface); padding: 6px 12px 12px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.16);
+    }
+    .mobile-points-editor .route-picker { display: block; padding: 0; box-shadow: none; background: transparent; }
+    .mobile-points-editor .rp-strip { width: 100%; flex-wrap: wrap; }
+    .mobile-points-editor .rp-chip { flex: 1 0 100%; width: 100%; min-height: 50px; touch-action: auto; border-radius: 14px; }
+    .mobile-points-editor .rp-chip input { font-size: 16px; cursor: text; }
+    .mobile-points-editor .rp-in { min-height: 50px; }
+    .mobile-points-editor .rp-x { width: 36px; height: 36px; }
+    .mobile-points-editor .rp-list { position: static; width: 100%; max-height: none; margin: 8px 0 0; box-shadow: none; animation: m-fade 200ms ease both; }
+    .mobile-points-editor .rp-same { min-height: 40px; }
+    .mobile-point-editor-head { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: 13px; font-weight: 600; padding-left: 4px; }
+    .mobile-point-close { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; padding: 0; background: transparent; color: var(--ink-3); }
+    .mobile-point-close:active { background: var(--fill); }
+    /* a darker map behind the editor, so it reads as one step of its own */
+    .app[data-mobile] .map-area::after {
+        content: ""; position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.18); opacity: 0; pointer-events: none;
+        transition: opacity 260ms ease;
+    }
+    .app[data-mobile][data-points-expanded] .map-area::after { opacity: 1; }
+
+    /* The map's buttons: icons only, riding on the sheet's top edge */
+    .app[data-mobile] .map-corner {
+        right: 12px; width: 44px; align-items: center; gap: 10px;
+        bottom: calc(var(--sheet-live, var(--sheet-h, 220px)) + 12px);
+        transition: bottom var(--sheet-dur) var(--ease-sheet), opacity 240ms ease, transform 240ms ease;
+    }
+    .app[data-mobile][data-sheet-moving] .map-corner { transition: opacity 240ms ease; }
+    .app[data-mobile] .map-corner .ctl-square {
+        width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; box-sizing: border-box;
+        border-radius: 14px; background: var(--surface); box-shadow: var(--m-shadow); color: var(--ink-2); transition: transform 160ms ease, background 180ms ease;
+    }
+    .app[data-mobile] .map-corner .ctl-square:active { transform: scale(0.92); }
+    .app[data-mobile] .map-corner .ctl-square.on { color: var(--m-accent); }
+    .app[data-mobile] .map-corner .ctl-square { transition: transform 160ms ease, background 180ms ease, opacity 200ms ease, scale 200ms ease; }
+    .app[data-mobile] .map-corner .ctl-square[data-tucked] { opacity: 0; scale: 0.85; pointer-events: none; }
+    .app[data-mobile] .map-controls { top: calc(env(safe-area-inset-top, 0px) + 68px); right: 12px; transition: opacity 240ms ease; }
+    .app[data-mobile] .map-controls > .legend, .app[data-mobile] .traffic-legend, .app[data-mobile] .convo-tab { display: none; }
+    .app[data-mobile] .mb-label, .app[data-mobile] .mb-chevron { display: none; }
+    .app[data-mobile] .mb-button { width: 44px; height: 44px; justify-content: center; padding: 0; border-radius: 14px; box-shadow: var(--m-shadow); }
+    .app[data-mobile] .status {
+        top: calc(env(safe-area-inset-top, 0px) + 66px); max-width: calc(100% - 80px); font-size: 12px; pointer-events: none;
+        transition: opacity 240ms ease;
+    }
+
+    /* Out of the way: everything over the map while the sheet is at the top, the map buttons while points are picked */
+    .app[data-sheet-expanded] :is(.map-corner, .map-controls, .dock, .status),
+    .app[data-points-expanded] :is(.map-corner, .map-controls, .status),
+    .app[data-map-tight] .map-controls {
+        opacity: 0; pointer-events: none;
+    }
+    .app[data-sheet-expanded] .dock { transform: translateY(-8px); }
+    .app[data-sheet-expanded] :is(.map-corner, .map-controls, .dock, .status) * { pointer-events: none; }
+    .app[data-points-expanded] .map-corner { transform: translateY(12px); }
+    /* little map left above the sheet: Layers goes (it is in Settings too); street photos and My location stay */
+    .app[data-map-tight] .map-corner > [data-map-layers] { display: none; }
+
+    /* Route cards: side by side, swiped */
+    .app[data-mobile] .route-list {
+        display: flex; gap: 10px; overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y;
+        padding: 4px 2px 12px; margin: 0 -20px; padding-inline: 20px; scroll-snap-type: x mandatory; scroll-padding-inline: 20px; scrollbar-width: none;
+    }
+    .app[data-mobile] .route-list::-webkit-scrollbar { display: none; }
+    .app[data-mobile] .route-list li {
+        flex: 0 0 min(72%, 260px); min-width: 0; display: flex; flex-direction: column; scroll-snap-align: start;
+        border: 1px solid var(--line); border-radius: 16px; padding: 12px; background: var(--surface);
+        transition: border-color 220ms ease, box-shadow 220ms ease, transform 180ms ease;
+        animation: m-card 380ms var(--ease-sheet) both;
+    }
+    .app[data-mobile] .route-list li:nth-child(2) { animation-delay: 60ms; }
+    .app[data-mobile] .route-list li:nth-child(3) { animation-delay: 120ms; }
+    .app[data-mobile] .route-list li:nth-child(n+4) { animation-delay: 180ms; }
+    .app[data-mobile] .route-list li:has(> button[aria-pressed="true"]) { border-color: color-mix(in srgb, var(--m-accent) 55%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--m-accent) 18%, transparent); }
+    .app[data-mobile] .route-list li:active { transform: scale(0.985); }
+    .app[data-mobile] .route-list li > button { min-height: 44px; white-space: normal; margin: 0; }
+    .app[data-mobile] .route-list li > button:first-child { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0; background: transparent; box-shadow: none; }
+    .app[data-mobile] .route-list li > button[aria-pressed="true"] { background: transparent; box-shadow: none; }
+    .app[data-mobile] .route-list li > button[aria-pressed="true"] .route-name { color: var(--m-accent); }
+    .app[data-mobile] .route-list .mobile-route-choose {
+        align-self: stretch; width: 100%; margin: 10px 0 0; padding: 0 12px; display: flex; align-items: center; justify-content: center;
+        text-align: center; font-weight: 600; border-radius: 12px; background: var(--fill); color: var(--ink-2);
+        transition: background 200ms ease, color 200ms ease;
+    }
+    .app[data-mobile] .route-list .mobile-route-choose[aria-pressed="true"] { background: var(--m-accent); color: #fff; }
+
+    /* The rides drawer */
+    .app[data-mobile] .mobile-drawer-edge { display: block; position: absolute; left: 0; top: 0; bottom: var(--sheet-live, var(--sheet-h)); width: 22px; z-index: 7; touch-action: pan-y; }
+    .app[data-side="open"] .mobile-drawer-edge, .app[data-mobile][data-view="home"] .mobile-drawer-edge { display: none; }
+    .app[data-mobile] .sidebar { transition: transform var(--sheet-dur) var(--ease-sheet), box-shadow 300ms ease; }
+    .sidebar { touch-action: pan-y; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+    /* the "⋯" of a ride: a small square centred in its row, with a finger-sized touch area around it that is not drawn */
+    .sidebar .side-more { width: 32px; height: 32px; margin-top: -16px; right: 6px; border-radius: 9px; }
+    .sidebar .side-more::before { content: ""; position: absolute; inset: -6px; }
+    .side-scrim { touch-action: pan-y; }
+    .app[data-mobile] .side-scrim { background: rgba(0, 0, 0, 0.28); transition: opacity 320ms ease; }
+
+    /* Ride preferences: a sheet of its own from the bottom */
+    .mobile-search-backdrop {
+        position: fixed; left: 0; right: 0; z-index: 100; display: flex; align-items: flex-end; justify-content: center;
+        background: rgba(0, 0, 0, 0.28); box-sizing: border-box; animation: m-fade 220ms ease both;
+    }
+    .mobile-search-dialog {
+        width: 100%; max-height: 88%; overflow-y: auto; overscroll-behavior: contain; padding: 10px 18px max(18px, env(safe-area-inset-bottom));
+        border-radius: 22px 22px 0 0; background: var(--surface); color: var(--ink); box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.14);
+        animation: m-sheet-in 380ms var(--ease-sheet) both;
+    }
+    .mobile-search-dialog::before { content: ""; display: block; width: 38px; height: 5px; margin: 0 auto 8px; border-radius: 3px; background: var(--ink-4); opacity: 0.45; }
+    .mobile-search-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .mobile-search-dialog h2 { margin: 0; font-size: 17px; }
+    .mobile-search-dialog h3 { margin: 18px 0 6px; font-size: 13px; color: var(--ink-4); }
+    .mobile-search-dialog button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 48px; padding: 10px 12px; border: 0; border-radius: 14px; background: transparent; color: inherit; font: inherit; text-align: left; transition: background 180ms ease; }
+    .mobile-search-dialog header button { width: 40px; height: 40px; min-height: 40px; padding: 0; justify-content: center; flex: none; border-radius: 50%; }
+    .mobile-search-dialog button[aria-checked="true"] { background: var(--fill); }
+    .mobile-search-dialog button[aria-checked="true"] .icon { color: var(--m-accent); }
+    .mobile-search-dialog button span { flex: 1; min-width: 0; }
+    .mobile-search-dialog b { font-size: 15px; }
+    .mobile-search-dialog small { display: block; margin-top: 4px; font-size: 12.5px; line-height: 1.45; color: var(--ink-4); overflow-wrap: anywhere; }
+    .mobile-search-dialog .icon { display: block; flex: none; }
+    .mobile-search-note { font-size: 13px; color: var(--ink-4); }
+
+    /* Calm: no glows or shimmer on a phone */
+    .home .catch { display: none; }
+    .app[data-mobile] :is(.shimmer, .route-heat, .rp-chip)::after,
+    .app[data-mobile] :is(.shimmer, .route-heat, .rp-chip), .app[data-mobile] .side-new svg { animation: none !important; }
+    .app[data-mobile] .composer-shell::before, .app[data-mobile] .composer-shell::after { animation: none; }
+    .home-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+    .mobile-sheet[data-compact] .sheet-footer { padding-top: 4px; }
+    @media (max-height: 500px) {
+        .app[data-mobile] .map-corner .help-wrap { display: none; }
+    }
+}
+@keyframes m-sheet-in { from { transform: translateY(100%); } }
+/* The strip behind the phone's status bar: the map runs under it (above); where Safari still fills it with a colour (the
+   page's background), that colour is the map's own rather than the grey behind a loading map */
+@media (max-width: 600px) {
+    :is(html, body):has(.app[data-mobile][data-view="map"]) { background: #f1f3f4; }
+    :is(html, body):has(.app[data-mobile][data-view="map"][data-base="satellite"]) { background: #2b2d27; }
+    :is(html, body):has(.app[data-mobile][data-view="map"][data-base="plain"]) { background: #e6e6e4; }
+    :is(html[data-theme="dark"], html[data-theme="dark"] body):has(.app[data-mobile][data-view="map"]:not([data-base="satellite"])) { background: #1f2023; }
+}
+/* About and Contact on a phone: the page scrolls on its own (the app keeps the body still), and an X goes back */
+@media (max-width: 600px) {
+    .info-page { position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+    .info-top { padding: calc(env(safe-area-inset-top, 0px) + 10px) 12px 10px 18px; }
+    .info-top nav { align-items: center; }
+    .info-close {
+        display: grid; place-items: center; width: 40px; height: 40px; margin-left: 4px; border-radius: 50%;
+        color: var(--ink-2); background: var(--fill); transition: transform 160ms ease;
+    }
+    .info-close:active { transform: scale(0.92); }
+    .info-main { width: calc(100% - 40px); padding: 24px 0 calc(env(safe-area-inset-bottom, 0px) + 48px); }
+}
+@media (max-width: 600px) and (prefers-reduced-motion: reduce) {
+    .app[data-mobile] { --sheet-dur: 1ms; }
+    .mobile-sheet .convo-text > *, .app[data-mobile] .route-list li, .mobile-search-dialog, .mobile-search-backdrop,
+    .app[data-points-expanded] .mobile-points-editor, .mobile-point-actions, .mobile-stop-chips { animation: none; }
 }

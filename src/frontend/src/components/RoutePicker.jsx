@@ -62,7 +62,7 @@ function Badge({ which, point }) {
 // order), onConfirm, onCancel, onAddStop(), onRemoveStop(i), onBackToStart() ("Same as start"), onEndElsewhere() (back to a
 // route with a destination).
 export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, canCancel, within, searchArea, onArm, onSet, onMove, onConfirm, onCancel,
-    onAddStop, onRemoveStop, onBackToStart, onEndElsewhere }) {
+    onAddStop, onRemoveStop, onBackToStart, onEndElsewhere, mobile = false, mobileField = null, onFieldDone }) {
     const loop = !!draft.loop;
     const ids = ['origin', ...draft.via.map((_, i) => viaId(i)), ...(loop ? [] : ['destination'])];
     const lengthShown = hasLength(draft) && !!draft.loop.km;       // a loop's length, once it is chosen
@@ -83,6 +83,9 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
     const seen = useRef(null);                      // the chips at the last render (null before the first): a new one grows in
     const hintId = useId();
     const query = typing?.text.trim() ?? '';
+    useLayoutEffect(() => {
+        if (mobile && mobileField) inputs.current[mobileField]?.focus({ preventScroll: true });
+    }, [mobile, mobileField, loop]);
 
     // The chips in riding order. An empty one is keyed by its place (it has no point to follow).
     const used = new Set();
@@ -98,7 +101,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
     useLayoutEffect(() => {
         const before = seen.current;
         seen.current = new Set(chipEls.current.keys());
-        if (!before || reducedMotion()) return;
+        if (!before || mobile || reducedMotion()) return;
         chipEls.current.forEach((el, key) => {
             if (!before.has(key)) el.animate?.([{ flexGrow: 0, opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
         });
@@ -149,6 +152,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
     function choose(which, place) {
         setTyping(null);
         onSet(which, { lat: place.lat, lng: place.lon, name: place.name });
+        if (mobile) { onFieldDone?.(); return; }
         const next = ids.find(id => id !== which && !getPoint(draft, id));        // the next field still empty
         if (next) inputs.current[next]?.focus();
         else inputs.current[which]?.blur();
@@ -184,7 +188,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
 
     function press(chip, event) {
         setTip(null);
-        if (busy || !chip.point || event.button !== 0 || drag.current) return;     // one pointer at a time
+        if (mobile || busy || !chip.point || event.button !== 0 || drag.current) return;     // one pointer at a time
         if (event.target.closest('button') || typingIn(chip.which)) return;
         drag.current = { pointerId: event.pointerId, key: chip.key, from: chip.index, x0: event.clientX, y0: event.clientY, moved: false };
     }
@@ -276,7 +280,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
             onSubmit={e => { e.preventDefault(); if (canConfirm) onConfirm(); }}>
             <span id={hintId} hidden>Drag a point, or press Alt and an arrow key in its field, to change the order.</span>
             <div className="rp-strip" ref={strip} data-sorting={sorting ? '' : undefined}>
-                {chips.map(chip => {
+                {chips.filter(chip => !mobile || chip.which === mobileField).map(chip => {
                     const { which, point, key } = chip;
                     const { name, placeholder } = fieldInfo(which);
                     const own = typing?.which === which;
@@ -327,7 +331,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
                         </div>
                     );
                 })}
-                {loop && (
+                {loop && (!mobile || mobileField === 'destination') && (
                     <div className="rp-chip rp-back" data-length={lengthShown || undefined}
                         ref={el => { if (el) chipEls.current.set('back', el); else chipEls.current.delete('back'); }}
                         onPointerEnter={e => {
@@ -348,7 +352,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canConfirm, ca
                         )}
                     </div>
                 )}
-                {draft.via.length < MAX_VIA && (
+                {!mobile && draft.via.length < MAX_VIA && (
                     <button type="button" className="rp-add" disabled={busy} onClick={onAddStop}
                         title={loop ? 'Go through a place before coming back: the stops set the length' : 'Ride through another place on the way'}>
                         <Icon name="plus" size={14} /><span>Stop</span>

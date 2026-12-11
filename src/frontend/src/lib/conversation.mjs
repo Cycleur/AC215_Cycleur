@@ -102,16 +102,25 @@ export function nextStep(s) {
         return 'Press Confirm to see the shortest route.';
     }
     const kept = s.kept ? `“${s.kept}”` : '';
+    // s.phone: routes are chosen on their cards in the conversation ("Choose this route"), not ticked on the map
     if (s.stage === 'shortest') {
         return ['Tell me what you\'d like to ride past, or add a photo, and I\'ll plan a few routes.',
-            ...(kept ? [`Then tick one, and I'll answer ${kept} for it.`] : [])];
+            ...(kept ? [s.phone ? `Then choose one, and I'll answer ${kept} for it.` : `Then tick one, and I'll answer ${kept} for it.`] : [])];
     }
     if (s.stage === 'routes') {
+        if (s.phone) {
+            return [kept ? `Choose one of the routes above, and I'll answer ${kept} for it.`
+                : 'Like one? Tap Choose this route on its card to ask about it or fine-tune it.',
+            'Not quite? Describe the ride again, or change the stops, for a new set.'];
+        }
         return [kept ? `Click a route on the map and tick ✓, and I'll answer ${kept} for it.`
             : 'Like one? Click the route and tick ✓ to ask about it or fine-tune it.',
         'Not quite? Describe the ride again, or change the stops, for a new set.'];
     }
-    if (s.stage === 'ticked') return 'Ask about this route, or tell me how to change it. Untick it to plan a new set.';
+    if (s.stage === 'ticked') {
+        return s.phone ? 'Ask about this route, or tell me how to change it. Tap Unchoose route to plan a new set.'
+            : 'Ask about this route, or tell me how to change it. Untick it to plan a new set.';
+    }
     return null;
 }
 

@@ -4,7 +4,7 @@
 // route lines. The selected route is coloured from its weakest stretch to its best (the heatmap's colours, routeHeat);
 // the other routes are solid colour (light on the dark imagery, deeper on the light maps). Lines grow from start to end
 // the first time they appear, thicken under the pointer, and report hover and click so the page can show the route's card.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -28,6 +28,10 @@ const BASEMAPS = {
 };
 
 const routeKey = r => `${r.kind}:${r.distance_m}:${r.geometry.coordinates.length}`;
+const subscribeVisibility = callback => {
+    document.addEventListener('visibilitychange', callback);
+    return () => document.removeEventListener('visibilitychange', callback);
+};
 
 // Which way a route runs: small chevrons along the selected line, a fixed number of pixels apart at any zoom (redrawn when
 // the zoom changes), each turned to the way the line heads there (measured over a few pixels, so a kink does not twist it)
@@ -141,8 +145,10 @@ function pop(layer) {
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, changed, selected, chosen, onRouteHover, onRouteSelect,
     adjustable, onPointHover, faded, basemap, reach, me, onMeCentred, shots, onShot, viewer, routeHeat, labels, mapColours, areas, onCentre, focus,
-    inset, overlay, traffic, routeColours, zoomRef,
+    inset, overlay, traffic, routeColours, zoomRef, simplified = false, paused: covered = false,
 }) {
+    const documentHidden = useSyncExternalStore(subscribeVisibility, () => document.visibilityState === 'hidden', () => false);
+    const paused = covered || (simplified && documentHidden);
     const container = useRef(null);
     const map = useRef(null);
     const layers = useRef({ base: null, labels: null });
@@ -152,7 +158,7 @@ export default function HexMap({
     const lines = useRef({ group: null, drawn: new Set(), stops: [] });
     const placed = useRef(false);               // the map has a view (set by the first fit or the first focus)
     const latest = useRef({});
-    latest.current = { me, onMeCentred, onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointHover, onShot, onCentre, values, heat, inset, colors, labels, mapColours, areas };
+    latest.current = { me, onMeCentred, onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointHover, onShot, onCentre, values, heat, inset, colors, labels, mapColours, areas, paused, simplified };
     const [view, setView] = useState(0);        // bumps when the map moves, so the overlay follows
     const [zooming, setZooming] = useState(false);
 
@@ -160,7 +166,7 @@ export default function HexMap({
     // focused first). Reads refs only, so the resize observer can keep the copy of the first render.
     function showAreas() {
         const m = map.current, all = latest.current.areas, i = latest.current.inset || {};
-        if (!m || placed.current || !all?.length || !container.current?.clientWidth) return;
+        if (!m || latest.current.paused || placed.current || !all?.length || !container.current?.clientWidth) return;
         m.fitBounds(all.flat(), { paddingTopLeft: [i.left ?? 0, i.top ?? 0], paddingBottomRight: [i.right ?? 0, i.bottom ?? 0] });
         placed.current = true;
     }
@@ -214,6 +220,7 @@ export default function HexMap({
         m.on('zoomend', () => { setZooming(false); bump(); });
         // Re-measure when the window changes (the first time the map has a size, it may show the areas)
         const observer = new ResizeObserver(() => {
+            if (latest.current.paused) return;
             m.invalidateSize();
             fitWorld();
             showAreas();
@@ -222,6 +229,19 @@ export default function HexMap({
         return () => { cancelAnimationFrame(frame); observer.disconnect(); m.remove(); map.current = null; placed.current = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    useEffect(() => {
+        field.current?.setPresentation({ paused, simplified });
+        const m = map.current;
+        if (paused) {
+            m?.stop();
+            if (layers.current.base?.vector) layers.current.base.getMaplibreMap()?.stop();
+            lines.current.stops.forEach(stop => stop());
+        } else { m?.invalidateSize({ pan: false }); showAreas(); }
+        const animations = container.current?.getAnimations?.({ subtree: true }) || [];
+        animations.forEach(animation => { if (paused) animation.pause(); });
+        return () => { animations.forEach(animation => { if (animation.playState === 'paused') animation.play(); }); };
+    }, [paused, simplified]);
 
     // A dashed outline around each supported area
     useEffect(() => {
@@ -341,11 +361,13 @@ export default function HexMap({
         }) : [];
         const group = L.layerGroup([origin, destination, ...stops, ...hits].filter(Boolean)).addTo(m);
         const stopKeys = (points?.via || []).map(p => pointKey(p));
-        if (origin && pointKey(points.origin) !== previous.origin) pop(origin);
-        if (destination && pointKey(points.destination) !== previous.destination) pop(destination);
-        stops.forEach((dotMarker, i) => { if (dotMarker && stopKeys[i] !== previous.via?.[i]) pop(dotMarker); });
+        if (!simplified && !paused) {
+            if (origin && pointKey(points.origin) !== previous.origin) pop(origin);
+            if (destination && pointKey(points.destination) !== previous.destination) pop(destination);
+            stops.forEach((dotMarker, i) => { if (dotMarker && stopKeys[i] !== previous.via?.[i]) pop(dotMarker); });
+        }
         markers.current = { group, origin: pointKey(points?.origin), destination: pointKey(points?.destination), via: stopKeys };
-    }, [points, adjustable]);
+    }, [points, adjustable, simplified, paused]);
 
     // The rider: a blue dot with a white ring, a pale circle for how far off the fix may be, and a cone for the way they face.
     // Made once, then moved and turned in place (the cone's turn is animated by the CSS), so a fix every second costs nothing.
@@ -550,7 +572,7 @@ export default function HexMap({
                             pane: 'routes', renderer: renderers.current.routes, lineCap: 'round', lineJoin: 'round', interactive: false,
                             color, weight: w, opacity, className: 'route-arrow',
                         }).addTo(arrows));
-                        if (first) for (const stroke of strokes) stroke.getElement?.()?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 900, easing: 'ease-out', fill: 'backwards' });
+                        if (first && !simplified && !paused) for (const stroke of strokes) stroke.getElement?.()?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 900, easing: 'ease-out', fill: 'backwards' });
                     }
                     first = false;
                 };
@@ -586,16 +608,19 @@ export default function HexMap({
         // Grow in route order (shortest first), a short beat apart
         const order = ['shortest', 'efficient', 'balanced', 'preferred'];
         fresh.sort((a, b) => order.indexOf(a[0].kind) - order.indexOf(b[0].kind)).forEach(([r, path, drawn], i) => {
-            state.stops.push(grow(m, drawn, path, i * 110));
+            if (!simplified && !paused) state.stops.push(grow(m, drawn, path, i * 110));
             state.drawn.add(routeKey(r));
         });
         state.group = group;
-    }, [routes, changed, selected, chosen, basemap, faded, traffic, routeColours, heatValues, colors]);
+    }, [routes, changed, selected, chosen, basemap, faded, traffic, routeColours, heatValues, colors, simplified, paused]);
 
     // Fly to the routes, keeping them clear of the panels
+    const focusedKey = useRef(null);
+    const focusSpace = !simplified || window.innerHeight - (inset?.top || 0) - (inset?.bottom || 0) >= 120;
     useEffect(() => {
         const m = map.current;
-        if (!m || !focus?.points?.length) return;
+        if (!m || paused || !focusSpace || !focus?.points?.length || focusedKey.current === focus.key) return;
+        focusedKey.current = focus.key;
         const i = latest.current.inset || {};
         const options = { paddingTopLeft: [(i.left ?? 0) + 40, (i.top ?? 0) + 40], paddingBottomRight: [(i.right ?? 0) + 40, (i.bottom ?? 0) + 40] };
         const bounds = L.latLngBounds(focus.points);
@@ -613,7 +638,7 @@ export default function HexMap({
             else m.fitBounds(bounds, { ...options, animate: true });
         }
         placed.current = true;
-    }, [focus?.key]);  // eslint-disable-line react-hooks/exhaustive-deps
+    }, [focus?.key, paused, focusSpace]);  // eslint-disable-line react-hooks/exhaustive-deps
 
     // Pixel position of a point on the map, for the overlay (null until the map has a view)
     const project = useCallback(latlng => {

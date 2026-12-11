@@ -173,7 +173,7 @@ function Lineage({ trail, current, viewing, onView, prompt, note }) {
 }
 
 // The result in words: how many routes, why the selected one, and the options as a short list
-function Result({ result, selected, chosen, onSelect, onQuote, onRetry, latest, points, lineage: trail }) {
+function Result({ result, selected, chosen, onSelect, onChoose, mobile = false, onQuote, onRetry, latest, points, lineage: trail }) {
     const labels = labelsFor(result, ROUTE_LABELS);
     const refine = result.refine;
     const shortest = result.routes.find(r => r.kind === 'shortest');
@@ -222,6 +222,8 @@ function Result({ result, selected, chosen, onSelect, onQuote, onRetry, latest, 
                             <span className={r.kind === 'shortest' ? 'route-name dashed' : 'route-name'} style={{ '--c': colours[r.kind] }}>{labels[r.kind]}</span>
                             <span>{km(r.distance_m)}{r.kind !== 'shortest' && ` · ${signedPct(r.detour)}`} · {pct(r.match)} match</span>
                         </button>
+                        {mobile && <button type="button" className="mobile-route-choose" aria-pressed={chosen === r.kind}
+                            onClick={() => onChoose(r.kind)}>{chosen === r.kind ? 'Unchoose route' : 'Choose this route'}</button>}
                     </li>
                 ))}
             </ul>
@@ -369,8 +371,9 @@ function LoopLength({ message, loop }) {
 
 // What to do now, under the newest reply (lib/conversation.mjs nextStep): one line, or several, beside a compass whose
 // needle swings round each time the step changes (the box is keyed by its words)
-function NextStep({ next }) {
+function NextStep({ next, compact = false }) {
     const lines = Array.isArray(next) ? next : [next];
+    if (compact) return <p className="mobile-setup-guide">{lines.join(' ')}</p>;
     return (
         <div className="next rise">
             <span className="next-ico" aria-hidden="true">
@@ -495,6 +498,7 @@ export default function ConversationPanel({
     messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose, memories, onRemember, glow = 'off', pulse = 0,
     versions = [], viewing = null, onView,
     loop = null, guide = null, next = null, choice = null, onPlanChange, onTickChange,
+    mobile = false, onChoose, mobileVersion = null,
 }) {
     const versionOf = id => versions.find(v => v.id === id);
     const nameOf = id => versionOf(id)?.name;
@@ -533,16 +537,17 @@ export default function ConversationPanel({
     // the newest version is an earlier one used again: said so, instead of its old question and thinking
     const restoredFrom = result && current?.origin?.kind === 'restore' ? versionOf(current.origin.from)?.n : null;
     const scroll = useRef(null);
+    const followBottom = useRef(true);
     // Light inside the panel's edges while the app works, as on a phone with Siri (global.css .convo-glow): glow 'on'
     // rises from the bottom and runs round the edges, 'settle' swells once and fades; each new pulse (a route
     // chosen) sends the wash and the band once more
     const [flash, setFlash] = useState(0);
     useEffect(() => {
-        if (!pulse) return undefined;
+        if (mobile || !pulse) return undefined;
         setFlash(pulse);
         const t = setTimeout(() => setFlash(0), 1600);
         return () => clearTimeout(t);
-    }, [pulse]);
+    }, [pulse, mobile]);
     const running = phase === 'running';
     const described = !!(asked || askedImage);     // words, a photo, or both
     const currentTag = described && current && versions.length > 1;   // the newest version's line starts its turn
@@ -568,8 +573,11 @@ export default function ConversationPanel({
         if (was.viewedId !== viewedId && was.turns === history.length) return;
         const el = scroll.current;
         if (!el) return;
+        if (mobile && !followBottom.current && was.turns === history.length) return;
+        // the phone's sheet is placing the conversation itself for a moment (MobileRideSheet: settling)
+        if (mobile && el.closest('[data-settling]')) return;
         el.scrollTo({ top: el.scrollHeight, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    }, [messages.length, pending, !!result, steps.length, advisorSteps.length, open, said, viewedId, history.length]);
+    }, [messages.length, pending, !!result, steps.length, advisorSteps.length, open, said, viewedId, history.length, mobile]);
     // ...and it stays put on screen even when the note of the version on show closes above it: the button pressed last is
     // measured on the press and put back where it was before the change is drawn
     const pressed = useRef(null);
@@ -590,9 +598,10 @@ export default function ConversationPanel({
             <button type="button" className="convo-close" onClick={onClose} aria-label="Hide the conversation" title="Hide">
                 <Icon name="close" size={16} />
             </button>
-            <span className="convo-glow" data-glow={glow} aria-hidden="true"><GlowLayers /></span>
+            {!mobile && <span className="convo-glow" data-glow={glow} aria-hidden="true"><GlowLayers /></span>}
             {flash ? <span key={flash} className="convo-flash" aria-hidden="true"><GlowLayers /></span> : null}
-            <div className="convo-scroll" ref={scroll} onClickCapture={holdPlace}>
+            <div className="convo-scroll" ref={scroll} onClickCapture={holdPlace}
+                onScroll={mobile ? e => { const el = e.currentTarget; followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; } : undefined}>
                 <div className="convo-text" role="log" aria-live="polite" aria-relevant="additions">
                     {history.map(m => [tagFor(m), <Message key={m.id} message={restoredText(m)} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember} />,
                         noteAfter === m.id ? note : null])}
@@ -606,7 +615,16 @@ export default function ConversationPanel({
                         {described && <Thinking running={running} steps={steps} seconds={seconds} />}
                     </>}
                     {failure && <p className="answer error rise" role="alert">{failure}</p>}
-                    {result && <Result result={result} selected={selected} chosen={chosen} onSelect={onSelect} points={points}
+                    {mobileVersion && <section className="mobile-version-routes" aria-label="Routes in the viewed version">
+                        <p>Preview this version, then choose a route to use it again.</p>
+                        <ul className="route-list">{mobileVersion.result.routes.map(r => <li key={r.kind}>
+                            <button type="button" aria-pressed={mobileVersion.selected === r.kind} onClick={() => mobileVersion.onSelect(r.kind)}>
+                                <span>{labelsFor(mobileVersion.result, ROUTE_LABELS)[r.kind]}</span><span>{km(r.distance_m)} · {pct(r.match)} match</span>
+                            </button>
+                            <button type="button" onClick={() => mobileVersion.onChoose(r.kind)}>Use this version and route</button>
+                        </li>)}</ul>
+                    </section>}
+                    {result && <Result result={result} selected={selected} chosen={chosen} onSelect={onSelect} points={points} mobile={mobile} onChoose={onChoose}
                         onQuote={onQuote} onRetry={running ? null : onRetryRoutes} latest={!messages.length && !pending} lineage={trail} />}
                     {messages.map((m, i) => (
                         <Message key={m.id} message={m} onRetry={onRetry} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember}
@@ -616,7 +634,7 @@ export default function ConversationPanel({
                     {pending && (advisorSteps.length > 0
                         ? <Thinking running steps={advisorSteps} seconds={0} />
                         : <p className="answer working rise" role="status"><Spinner /><span className="shimmer">Finding guidance…</span></p>)}
-                    {next && <NextStep key={[next].flat().join(' ')} next={next} />}
+                    {next && <NextStep key={[next].flat().join(' ')} next={next} compact={mobile && phase === 'idle'} />}
                 </div>
             </div>
         </aside>

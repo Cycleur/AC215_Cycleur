@@ -15,7 +15,7 @@ import { firstImage } from '@/lib/photo.mjs';
 // onAttach(file): a "+" on the left adds a photo (also a pasted or dropped one); attachment {thumb} or {busy} shows it
 // above the text with a button to take it off (onDetach). canAttach false greys the "+" out, attachHint says why.
 export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmit, placeholder, disabled, canSend, running, glow, failed,
-    secret, onSecret, onSecretCancel, onAttach, onDetach, attachment, canAttach = true, attachHint }) {
+    secret, onSecret, onSecretCancel, onAttach, onDetach, attachment, canAttach = true, attachHint, simplified = false, tools = null }) {
     const own = useRef(null);
     const input = inputRef || own;
     const picker = useRef(null);
@@ -27,14 +27,25 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
     const [pass, setPass] = useState('');
     useEffect(() => { setPass(''); }, [secret?.attempt, !!secret]);
     useEffect(() => {
-        if (!pulse) return undefined;
+        if (simplified || !pulse) return undefined;
         setRippling(pulse);
         const t = setTimeout(() => setRippling(0), 1100);
         return () => clearTimeout(t);
-    }, [pulse]);
+    }, [pulse, simplified]);
 
     // Grow with the text; an empty box is one line (Chrome counts a long placeholder in scrollHeight, which would
     // otherwise make the empty box taller)
+    // On a phone an empty box is at least as tall as its placeholder (a hidden copy is measured), so a long hint is
+    // never cut off
+    const hint = useRef(null);
+    const [hintHeight, setHintHeight] = useState(0);
+    useEffect(() => {
+        const copy = hint.current;
+        if (!simplified || !copy || typeof ResizeObserver === 'undefined') return undefined;
+        const watch = new ResizeObserver(() => setHintHeight(copy.offsetHeight));
+        watch.observe(copy);
+        return () => watch.disconnect();
+    }, [simplified]);
     useLayoutEffect(() => {
         const el = input.current;
         if (!el) return;
@@ -55,7 +66,7 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
                 if (file) onAttach(file);
             } : undefined}>
             {rippling ? <span key={rippling} className="ripple" aria-hidden="true" /> : null}
-            <span className="glow glow-halo" aria-hidden="true" />
+            {!simplified && <span className="glow glow-halo" aria-hidden="true" />}
             {secret ? (
                 <form className={secret.error ? 'composer failed' : 'composer'} onSubmit={e => { e.preventDefault(); if (pass && !secret.busy) onSecret(pass); }}>
                     <input type="password" className="composer-secret" autoFocus autoComplete="off" value={pass} readOnly={secret.busy}
@@ -67,7 +78,7 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
                     </button>
                 </form>
             ) : (
-                <form className={['composer', failed && 'failed', attaching && 'with-attach'].filter(Boolean).join(' ')} onSubmit={onSubmit}>
+                <form className={['composer', failed && 'failed', attaching && 'with-attach', tools && 'has-tools'].filter(Boolean).join(' ')} onSubmit={onSubmit}>
                     {attaching && (
                         <>
                             <button type="button" className="attach" onClick={() => picker.current?.click()} disabled={!canAttach}
@@ -89,6 +100,7 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
                                 </button>
                             </div>
                         )}
+                        {simplified && <span ref={hint} className="composer-hint-measure" aria-hidden="true">{placeholder}</span>}
                         <textarea
                             ref={input}
                             rows={1}
@@ -107,14 +119,16 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
                             placeholder={placeholder}
                             aria-label="Message"
                             disabled={disabled}
+                            style={simplified && !value && hintHeight ? { minHeight: Math.min(hintHeight, 168) } : undefined}
                         />
                     </div>
+                    {tools && <div className="composer-tools">{tools}</div>}
                     <button type="submit" className="send" aria-label="Send" disabled={!canSend}>
-                        {running ? <Spinner /> : <Icon name="enter" size={20} />}
+                        {running ? <Spinner /> : <Icon name={simplified ? 'arrowUp' : 'enter'} size={simplified ? 18 : 20} />}
                     </button>
                 </form>
             )}
-            <span className="glow glow-rim" aria-hidden="true" />
+            {!simplified && <span className="glow glow-rim" aria-hidden="true" />}
         </div>
     );
 }

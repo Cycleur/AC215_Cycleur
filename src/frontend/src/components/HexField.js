@@ -105,6 +105,7 @@ export const HexField = L.Renderer.extend({
     },
 
     _update() {
+        if (this._paused) return;
         if ((this._map._animatingZoom || this._zooming) && this._bounds) return;
         L.Renderer.prototype._update.call(this);
         const size = this._bounds.getSize();
@@ -129,6 +130,18 @@ export const HexField = L.Renderer.extend({
     },
 
     // ---- data -------------------------------------------------------------------------------------------------------
+
+    setPresentation({ paused = false, simplified = false }) {
+        this._paused = paused;
+        this._simplified = simplified;
+        if (paused || simplified) { cancelAnimationFrame(this._raf); this._raf = 0; }
+        // A covered or static field must still finish its lifecycle.
+        if ((paused || simplified) && ['settle', 'fade'].includes(this._mode)) {
+            this._mode = 'hidden';
+            this.options.onSettled?.();
+        }
+        if (!paused && this._map) { this._update(); this._kick(); }
+    },
 
     // The cells of a new plan (nearest to the route first) and the shortest route as [[lat, lng], ...]
     setScan(scan) {
@@ -218,6 +231,13 @@ export const HexField = L.Renderer.extend({
         const now = performance.now();
         const previous = this._mode;
         if (mode === previous || (mode === 'hidden' && (previous === 'fade' || previous === 'off'))) return;
+        if ((this._simplified || this._paused) && mode === 'settle') {
+            this._mode = 'hidden';
+            this.options.onSettled?.();
+            this._kick();
+            return;
+        }
+        if (this._simplified && mode === 'hidden') { this._mode = mode; this._kick(); return; }
         if (mode === 'scan') {
             this._t0 = now;
             this._front = 0;
@@ -241,6 +261,7 @@ export const HexField = L.Renderer.extend({
     // ---- drawing ----------------------------------------------------------------------------------------------------
 
     _kick() {
+        if (this._paused) return;
         if (!this._raf && this._map) this._raf = requestAnimationFrame(this._tick);
     },
 
@@ -281,8 +302,10 @@ export const HexField = L.Renderer.extend({
     },
 
     _draw(now) {
+        if (this._paused) return false;
         const ctx = this._ctx;
         if (!ctx || !this._map || !this._w) return false;
+        if (this._simplified) return this._drawStatic();
         const moving = this._advance(now);
         const mode = this._mode;
         const idle = mode === 'off' || mode === 'hidden' || !this._cells.size;
@@ -373,6 +396,28 @@ export const HexField = L.Renderer.extend({
         }
         ctx.globalAlpha = 1;
         return moving;
+    },
+
+    // Mobile paints once per data/view change, without cell springs or a scan loop.
+    _drawStatic() {
+        const active = ['scan', 'shown'].includes(this._mode) && this._cells.size > 0;
+        this._hold(active);
+        if (!active) return false;
+        const ctx = this._ctx, zoom = this._map.getZoom(), origin = this._map.getPixelOrigin();
+        const ox = -origin.x - this._bounds.min.x, oy = -origin.y - this._bounds.min.y;
+        ctx.setTransform(this._dpr, 0, 0, this._dpr, 0, 0);
+        ctx.clearRect(0, 0, this._w, this._h);
+        for (const cell of this._cells.values()) {
+            if (cell.z !== zoom) this._project(cell, zoom);
+            const x = cell.proj[0] + ox, y = cell.proj[1] + oy;
+            if (x < -60 || y < -60 || x > this._w + 60 || y > this._h + 60) continue;
+            this._path(ctx, cell, ox, oy, 1);
+            ctx.globalAlpha = cell.color ? COLOR_ALPHA : 0.12;
+            ctx.fillStyle = cell.color || '#ffffff';
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        return false;
     },
 
     _project(cell, zoom) {
