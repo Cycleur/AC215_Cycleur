@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from api.advisor import loop, persistence
-from api.advisor.model import Call, Reply
+from api.advisor.model import Reply
 from api.advisor.schemas import MAX_FULL_POINTS, ChatRequest
 from api.advisor.tools import ToolContext, elevation, sunset, tomtom, traffic, weather
 from api import ride_store as store
@@ -189,19 +189,17 @@ def advise(monkeypatch, calls):
     return answer, events, sent, asked
 
 
-def test_ride_advice_also_checks_the_traffic(monkeypatch):
+def test_ride_advice_completes_the_three_topics_but_leaves_traffic_to_the_model(monkeypatch):
+    """"What should I wear?" asks for weather and sunset too, and traffic has nothing to say about it."""
     answer, events, sent, asked = advise(monkeypatch, wants("get_weather", "get_sunset"))
-    assert sent and "traffic" in {e["key"] for e in events}
-    assert '"traffic": {"status": "ok"' in asked and "right now" in asked
     assert [r["topic"] for r in answer["recommendations"]] == ["weather", "sunset", "elevation"]
+    assert sent == [] and '"traffic"' not in asked and "traffic" not in {e["key"] for e in events}
+
+
+def test_ride_advice_with_traffic_asked_for_says_it(monkeypatch):
+    answer, _, sent, asked = advise(monkeypatch, wants("get_weather", "get_sunset", "get_traffic"))
+    assert sent and '"traffic": {"status": "ok"' in asked and "right now" in asked
     assert "tomtom-traffic" in [s["chunk_id"] for s in answer["sources"]]
-
-
-def test_advice_for_a_much_later_ride_leaves_traffic_out(monkeypatch):
-    calls = wants("get_weather", "get_sunset")
-    calls.calls = [Call(c.name, {"start_in_minutes": 180}, c.id) for c in calls.calls]
-    _, _, sent, asked = advise(monkeypatch, calls)
-    assert sent == [] and '"traffic"' not in asked
 
 
 def test_traffic_is_not_asked_twice(monkeypatch):
@@ -249,7 +247,7 @@ def test_nothing_known_means_nothing_to_colour(monkeypatch):
 
 
 def test_the_answer_carries_the_colours_but_they_are_not_saved(monkeypatch):
-    answer, *_ = advise(monkeypatch, wants("get_weather", "get_sunset"))
+    answer, *_ = advise(monkeypatch, wants("get_weather", "get_sunset", "get_traffic"))
     assert [name for _, _, name in answer["traffic"]["spans"]] == ["slow"]
 
 

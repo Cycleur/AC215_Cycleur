@@ -34,6 +34,7 @@ FEELS = [(0, "freezing"), (7, "cold"), (13, "chilly"), (20, "mild"), (26, "warm"
 WIND = [(6, "calm"), (20, "a light breeze"), (30, "breezy"), (40, "windy"), (math.inf, "very windy")]      # km/h
 RAIN = [(15, "rain unlikely"), (40, "a small chance of rain"), (70, "rain likely"), (math.inf, "rain very likely")]  # %
 STRONG_GUSTS_KMH = 50
+GUSTY_KMH = 30              # gusts a rider feels on a bridge or an open stretch, even when the wind itself is light
 
 
 def _word(scale, value) -> str:
@@ -42,10 +43,16 @@ def _word(scale, value) -> str:
 
 def in_words(start: datetime, values: dict) -> dict:
     feels = sum(values["apparent_temperature"]) / len(values["apparent_temperature"])
+    feels_word = _word(FEELS, feels)
+    if feels_word == "freezing" and max(values.get("temperature_2m") or [0]) > 0:
+        feels_word = "very cold"            # it feels below zero, but the air is not freezing
     wind = _word(WIND, max(values["wind_speed_10m"]))
-    if max(values["wind_gusts_10m"]) >= STRONG_GUSTS_KMH:
+    gusts = max(values["wind_gusts_10m"])
+    if gusts >= STRONG_GUSTS_KMH:
         wind += ", with strong gusts"
-    return {"When": _word(PART_OF_DAY, start.hour + start.minute / 60), "Feels": _word(FEELS, feels), "Wind": wind,
+    elif gusts >= GUSTY_KMH:
+        wind += ", gusty at times"
+    return {"When": _word(PART_OF_DAY, start.hour + start.minute / 60), "Feels": feels_word, "Wind": wind,
             "Rain": _word(RAIN, max(values["precipitation_probability"]))}
 
 
@@ -100,6 +107,7 @@ tool = Tool(
     declaration=types.FunctionDeclaration(
         name="get_weather",
         description="Weather forecast for the hours of the ride on the chosen route: temperature, feels-like, wind, rain. "
-                    "Call it for anything about weather, clothing, rain, wind or whether to set off.",
-        parameters={"type": "object", "properties": {"start_in_minutes": ride.START_ARGUMENT}}),
+                    "Call it for anything about weather, rain or wind. For what to wear or bring, or whether to set off, "
+                    "call it together with get_sunset and get_elevation.",
+        parameters={"type": "object", "properties": ride.START_PROPERTIES}),
     run=_run, key="weather", starting="Checking the weather for your ride…", timeout_s=10, topic="weather")

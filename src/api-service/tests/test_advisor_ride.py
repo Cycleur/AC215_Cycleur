@@ -83,6 +83,22 @@ def test_ride_window_uses_the_routes_time_zone_and_an_assumed_speed():
     assert f"{ride.window({'start_in_minutes': 'soon'}, context())[0]:%H:%M}" == "15:10"
 
 
+def test_a_clock_start_time_is_worked_out_by_the_app_not_the_model():
+    now = ride.local_time(context().request)                                # 15:10 in Boston
+    wait = lambda **args: ride.wait_minutes(args, now)
+    assert wait(start_at="16:30") == wait(start_at="4:30 pm") == wait(start_at="4:30pm") == 80
+    assert wait(start_at="15:00") == 0                                     # just gone: now, not tomorrow
+    assert wait(start_at="09:00") == 17 * 60 + 50                           # tomorrow morning
+    assert wait(start_at="soon", start_in_minutes=60) == 60 and wait(start_at="25:00") == 0
+    assert ride.window({"start_at": "16:10"}, context()) == ride.window({"start_in_minutes": 60}, context())
+
+
+def test_a_note_that_only_repeats_its_own_words_is_shown_as_plain_text():
+    from api.advisor import context as advisor_context
+    text = 'Dry but [3 to 5 °C, feels like 0 °C](# "3 to 5 °C, feels like 0 °C"), with [a breeze](# "8 km/h").'
+    assert advisor_context.tidy(text) == 'Dry but 3 to 5 °C, feels like 0 °C, with [a breeze](# "8 km/h").'
+
+
 def test_weather_covers_the_hours_of_the_ride_and_sends_a_rough_position(monkeypatch):
     sent = forecast(monkeypatch)
     result = weather.tool.run({}, context())                              # 15:10 to 15:43: the hours 15 and 16
@@ -107,16 +123,23 @@ def test_sunset_matches_published_times(day, expected):
 
 def test_sunset_says_how_much_daylight_is_left():
     facts = dict(sunset.tool.run({}, context()).scores)
-    assert facts["Sunset"] == "16:14" and facts["Daylight left after the ride"] == "31 min"
+    assert facts["Sunset"] == "16:14" and facts["Sun sets after the ride ends by"] == "31 min"
     late = dict(sunset.tool.run({"start_in_minutes": 120}, context()).scores)
-    assert late["Ride ends after sunset by"] == "89 min"
+    assert late["Ride ends after sunset by"] == "89 min" and late["Riding in the dark"] == "all of it"
+
+
+def test_sunset_says_how_much_of_the_ride_is_in_the_dark():
+    facts = dict(sunset.tool.run({"start_in_minutes": 75}, context()).scores)     # sets off after sunset, before dark
+    ends = datetime.strptime(facts["Ride time"].split(" to ")[1], "%H:%M")
+    dark = datetime.strptime(facts["Dark by"], "%H:%M")
+    assert ends > dark and facts["Riding in the dark"] == f"the last {round((ends - dark).total_seconds() / 60)} min"
 
 
 def test_a_ride_before_dawn_is_not_called_daylight():
     early = ChatRequest(**body(client={"now": "2026-11-27T03:30:00-05:00", "tz": "America/New_York"}))
     result = sunset.tool.run({}, ToolContext(early, 0))
     facts = dict(result.scores)
-    assert facts["Sunrise"] in ("06:48", "06:49") and "Daylight left after the ride" not in facts
+    assert facts["Sunrise"] in ("06:48", "06:49") and "Sun sets after the ride ends by" not in facts
     assert int(facts["Ride starts before sunrise by"].split()[0]) in (198, 199) and "before sunrise" in result.summary
 
 
@@ -238,6 +261,16 @@ def test_weather_in_words():
         "When": "in the early evening", "Feels": "warm", "Wind": "windy, with strong gusts", "Rain": "rain very likely"}
 
 
+def test_weather_words_do_not_undersell_gusts_or_oversell_frost():
+    morning = datetime(2026, 12, 12, 9, 30)
+    values = {"temperature_2m": [3, 5], "apparent_temperature": [-1, 0], "wind_speed_10m": [13, 16],
+              "wind_gusts_10m": [30, 36], "precipitation_probability": [1]}
+    words = weather.in_words(morning, values)
+    assert words["Wind"] == "a light breeze, gusty at times"          # not just "a light breeze" with 36 km/h gusts
+    assert words["Feels"] == "very cold"                               # feels below zero, but the air is 3 to 5 °C
+    assert weather.in_words(morning, {**values, "temperature_2m": [-2, 0]})["Feels"] == "freezing"
+
+
 @pytest.mark.parametrize("seconds, calls", [(0.4, 2), (10.0, 1)])
 def test_elevation_retries_a_server_error_only_when_it_came_back_quickly(monkeypatch, seconds, calls):
     sent, clock = [], [0.0]
@@ -299,6 +332,45 @@ def compose(model, res):
     from google.genai import types
     contents = [types.Content(role="user", parts=[types.Part(text="ok to ride?")])]
     return briefing.compose(model, "system", contents, "ok to ride?", res, [["Route length", "8.2 km"]], 30)
+
+
+ONE_WAY = [["One-way streets", "15 m of the route goes against one-way streets (the planner does not obey them)"]]
+
+
+def test_the_one_way_warning_is_a_field_of_its_own_and_follows_the_summary():
+    from google.genai import types
+    contents = [types.Content(role="user", parts=[types.Part(text="ok to ride?")])]
+    model = Scripted(advice(summary="Yes, go.", one_way="15 m goes against one-way streets: walk the bike there."))
+    summary, _, _ = briefing.compose(model, "system", contents, "ok to ride?", results(), [], 30, street_facts=ONE_WAY)
+    assert summary == "Yes, go. 15 m goes against one-way streets: walk the bike there."
+    assert '"one_way"' in model.seen[0]["contents"][-1].parts[-1].text
+
+
+def test_advice_that_leaves_out_the_one_way_warning_is_asked_again_then_given_one():
+    from google.genai import types
+    contents = [types.Content(role="user", parts=[types.Part(text="ok to ride?")])]
+    model = Scripted(advice(summary="Yes, go."), advice(summary="Yes, go."))      # no "one_way" field, twice
+    summary, _, _ = briefing.compose(model, "system", contents, "ok to ride?", results(), [], 30, street_facts=ONE_WAY)
+    assert "rejected" in model.seen[1]["contents"][-1].parts[-1].text
+    assert summary.endswith(briefing.ONE_WAY_FALLBACK)
+
+
+def test_a_summary_that_already_warns_about_one_way_streets_is_not_warned_twice():
+    from google.genai import types
+    contents = [types.Content(role="user", parts=[types.Part(text="ok to ride?")])]
+    model = Scripted(advice(summary="Yes, go, but walk the 15 m against one-way streets.",
+                            one_way="15 m goes against one-way streets: walk the bike there."))
+    summary, _, _ = briefing.compose(model, "system", contents, "ok to ride?", results(), [], 30, street_facts=ONE_WAY)
+    assert summary == "Yes, go, but walk the 15 m against one-way streets."
+
+
+def test_no_one_way_field_when_the_route_obeys_one_way_streets():
+    from google.genai import types
+    contents = [types.Content(role="user", parts=[types.Part(text="ok to ride?")])]
+    model = Scripted(advice(summary="Yes, go."))
+    none = [["One-way streets", "no part goes against a one-way street"]]
+    summary, _, _ = briefing.compose(model, "system", contents, "ok to ride?", results(), [], 30, street_facts=none)
+    assert summary == "Yes, go." and '"one_way"' not in model.seen[0]["contents"][-1].parts[-1].text
 
 
 def test_three_recommendations_in_order_with_their_facts():

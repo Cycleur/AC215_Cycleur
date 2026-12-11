@@ -118,6 +118,6 @@ tool = Tool(
     declaration=types.FunctionDeclaration(
         name="get_elevation",
         description="Total climb, descent and the steepest climb of the chosen route. Call it for anything about hills, "
-                    "steepness, effort, whether the route suits a beginner or whether to set off.",
+                    "steepness, effort, whether the route suits a beginner, what to wear or bring, or whether to set off.",
         parameters={"type": "object", "properties": {}}),
     run=_run, key="elevation", starting="Checking the climb along your route…", timeout_s=20, topic="elevation")

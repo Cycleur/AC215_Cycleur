@@ -183,6 +183,8 @@ def test_ride_advice_carries_the_proposal_too(monkeypatch):
                    key=t, starting="…", topic=t) for t in ("weather", "sunset", "elevation")]
     calls = asks_to_remember(HILLS)
     calls.calls += [Call("get_weather", {}, "w"), Call("get_sunset", {}, "s")]
-    advice = Reply(text=json.dumps({"summary": "Go.", "weather": "Mild.", "sunset": "Light.", "elevation": "Flat."}))
+    advice = Reply(text=json.dumps({"summary": "Go.", "weather": "Mild.", "sunset": "Light.", "elevation": "Flat.",
+                                    "remember": "Tap Remember below to keep it."}))
     answer = loop.run(ChatRequest(**body()), Scripted(calls, advice), [*topics, memory.tool], lambda event: None)
     assert answer["memory"] == [HILLS] and len(answer["recommendations"]) == 3
+    assert answer["text"] == "Go. Tap Remember below to keep it."        # asked for on its own, so it cannot be left out

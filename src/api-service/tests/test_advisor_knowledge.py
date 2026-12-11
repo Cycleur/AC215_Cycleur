@@ -75,6 +75,13 @@ def test_route_card_describes_the_chosen_route_without_coordinates():
     assert "more tree canopy, less road width" in card and "tree canopy 0.74" in card
     assert "Boston" in card and "Friday 2026-11-27 15:10" in card
     assert "-71.0" not in card and "42.3" not in card
+    assert "Riding time: about 33 min at 15 km/h (an assumed easy pace)" in card       # 8.2 km, so "how long?" has an answer
+
+
+def test_route_card_times_the_ride_at_the_riders_remembered_speed():
+    data = body()
+    data["memories"] = [{"kind": "speed", "text": "I ride at about 20 km/h", "speed_kmh": 20}]
+    assert "Riding time: about 25 min at 20 km/h (the rider's usual speed)" in context.route_card(ChatRequest(**data))
 
 
 def test_route_card_calls_a_loops_first_option_the_plain_loop():

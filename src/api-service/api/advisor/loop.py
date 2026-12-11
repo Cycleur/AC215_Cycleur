@@ -19,7 +19,6 @@ MAX_ROUNDS = 4          # model calls that may ask for tools; one more call afte
 MAX_CALLS_PER_ROUND = 7     # one of each tool, and a second habit to remember
 MAX_PROPOSALS = 3
 TRAFFIC = "get_traffic"
-TRAFFIC_AHEAD_MIN = 60   # a ride leaving later than this is not helped by the traffic right now
 
 
 class AdvisorTimeout(RuntimeError):
@@ -95,20 +94,11 @@ def _start_args(topics) -> dict:
     return next((dict(call.args) for call, _ in topics.values() if call.args), {})
 
 
-def _soon(args: dict) -> bool:
-    try:
-        return int(args.get("start_in_minutes") or 0) <= TRAFFIC_AHEAD_MIN
-    except (TypeError, ValueError):
-        return True
-
-
 def _complete_advice(by_name, topics, traffic, ctx, emit, used, sources):
-    """Two of the three were asked for: the rider wants ride advice, so run the third as well (same start time), and check
-    the traffic if they leave soon."""
+    """Two of the three were asked for: the rider wants ride advice, so run the third as well (same start time). Traffic
+    is left to the model: it matters for whether to go now, not for what to wear, and only the question tells them apart."""
     args = _start_args(topics)
     calls = [Call(t.name, args) for t in by_name.values() if t.topic and t.topic not in topics]
-    if TRAFFIC in by_name and not traffic and _soon(args):
-        calls.append(Call(TRAFFIC, {}))
     if calls:
         _collect(_run_tools(calls, by_name, ctx, emit), used, sources, topics, traffic)
 
@@ -154,7 +144,7 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
             if not reply.calls:
                 if not reply.text:
                     raise AdvisorError("No answer came back. Please try again.")
-                return finished({"type": "answer", "text": reply.text})
+                return finished({"type": "answer", "text": context.tidy(reply.text)})
             results = _run_tools(reply.calls, by_name, ctx, emit)
             contents.append(reply.content)
             contents.append(types.Content(role="user", parts=[
@@ -177,7 +167,7 @@ def run(request: ChatRequest, model, tools: list[Tool], emit) -> dict:
                         summary, recommendations, tokens = briefing.compose(
                             model, system, contents, request.message, {k: v[1] for k, v in topics.items()}, route_facts,
                             deadline - time.monotonic(), context.street_facts(chosen.conditions),
-                            traffic=traffic[-1] if traffic else None)
+                            traffic=traffic[-1] if traffic else None, remember=bool(proposals))
                     except Exception as error:
                         if time.monotonic() >= deadline:
                             raise AdvisorTimeout("The assistant took too long. Please try again.") from error

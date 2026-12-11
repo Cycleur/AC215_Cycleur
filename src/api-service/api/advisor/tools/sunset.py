@@ -122,9 +122,11 @@ def _run(args: dict, ctx: ToolContext) -> ToolResult:
         light = "the ride would start before sunrise"
     elif end > sunset:
         facts.append(["Ride ends after sunset by", f"{minutes(end, sunset)} min"])
+        if end > dusk:          # how much of it is really in the dark, so that "after sunset" is not read as "mostly dark"
+            facts.append(["Riding in the dark", "all of it" if start >= dusk else f"the last {minutes(end, dusk)} min"])
         light = f"the ride would end after sunset, at {end:%H:%M}"
     else:
-        facts.append(["Daylight left after the ride", f"{minutes(sunset, end)} min"])
+        facts.append(["Sun sets after the ride ends by", f"{minutes(sunset, end)} min"])
         light = f"the ride would end in daylight, at {end:%H:%M}"
     # On the page: what a rider reads at a glance. Blue hour, cloud cover and the overlap line stay with the model.
     hidden = {"Blue hour", "Cloud cover at sunset", "Ride during golden hour"} | (set() if start < sunrise else {"Sunrise"})
@@ -142,6 +144,6 @@ tool = Tool(
         name="get_sunset",
         description="Sunrise, sunset, darkness and golden-hour times for the day of the ride, whether it is ridden in daylight, "
                     "and how good the sunset is expected to look. Call it for anything about sunset, darkness, lights today, "
-                    "views at dusk, whether the sunset is worth seeing or whether to set off.",
-        parameters={"type": "object", "properties": {"start_in_minutes": ride.START_ARGUMENT}}),
+                    "views at dusk, whether the sunset is worth seeing, what to wear or bring, or whether to set off.",
+        parameters={"type": "object", "properties": ride.START_PROPERTIES}),
     run=_run, key="sunset", starting="Checking today's sunset…", timeout_s=10, topic="sunset")     # two calls of up to 4 s
