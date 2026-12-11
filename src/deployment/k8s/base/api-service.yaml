@@ -20,7 +20,7 @@ data:
   # The ride advisor only: gemini-3.1-flash-lite tuned on the advisor's answers with prompt C2c (6 epochs; tuning job
   # 8396851768817876992 in this project). Tuned models are served from the "us" multi-region. Remove both lines to go
   # back to GEMINI_MODEL. Never point GEMINI_MODEL at it: the route parser and other calls use that.
-  ADVISOR_MODEL: projects/962868787976/locations/us/endpoints/9123624341982937088
+  ADVISOR_MODEL: projects/962868787976/locations/us/endpoints/2108704972399968256
   ADVISOR_LOCATION: us
   # deploy-k8s.sh fills these in for your project
   GCP_PROJECT: ""
