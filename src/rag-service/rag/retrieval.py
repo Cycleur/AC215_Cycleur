@@ -1,9 +1,34 @@
 """Read-only Chroma access shared by the API, CLI and future agent tools."""
+import threading
 import time
 import chromadb
 from rag.indexing import generate_embeddings, llm_client
 from rag.settings import CHROMADB_HOST, CHROMADB_PORT, CHROMADB_SSL, EMBEDDING_MODEL, EMBEDDING_DIMENSION
 from rag.logging import log_event
+
+# One Chroma client for the whole process, made on first use and kept. Every new client leaves memory behind, even
+# after close() (about 0.6 MB a client, measured December 2026), and the readiness check alone asks every 5 seconds:
+# a new client per call took the service to its 1 GiB limit every few hours. The client only wraps HTTP calls to the
+# vector-db Service, so it keeps working when Chroma restarts.
+_shared = None
+_shared_lock = threading.Lock()
+
+
+def shared_client(max_attempts=1):
+    """The process's Chroma client. If Chroma does not answer, nothing is kept and the next call tries again."""
+    global _shared
+    with _shared_lock:
+        if _shared is None:
+            _shared = chroma_client(max_attempts=max_attempts)
+        return _shared
+
+
+def forget_shared_client():
+    """Drop the shared client (tests)."""
+    global _shared
+    with _shared_lock:
+        _shared = None
+
 
 def chroma_client(max_attempts=15):
     for attempt in range(max_attempts):
@@ -18,12 +43,14 @@ def chroma_client(max_attempts=15):
 
 def retrieve(method, question, n_results=5, *, client_factory=None, embed_func=None,
              max_attempts=15, max_retries=5, online=False):
-    """Return Chroma results for a question, shared by query and chat."""
+    """Return Chroma results for a question, shared by query and chat. A client from client_factory is closed afterwards;
+    otherwise the shared one is used and kept."""
     if not question.strip():
         raise ValueError("Question cannot be blank")
     if n_results < 1:
         raise ValueError("n_results must be at least 1")
-    client = client_factory() if client_factory is not None else chroma_client(max_attempts=max_attempts)
+    own = client_factory is not None
+    client = client_factory() if own else shared_client(max_attempts=max_attempts)
     from chromadb.errors import NotFoundError
     try:
         try:
@@ -49,7 +76,8 @@ def retrieve(method, question, n_results=5, *, client_factory=None, embed_func=N
             include=["documents", "metadatas", "distances"],
         )
     finally:
-        client.close()
+        if own:
+            client.close()
 
 
 def query(method, question, n_results=5):
@@ -67,13 +95,10 @@ def validate_collection(collection):
 
 
 def collection_status(name, *, max_attempts=1):
-    client = chroma_client(max_attempts=max_attempts)
-    try:
-        collection = client.get_collection(name=name)
-        validate_collection(collection)
-        count = collection.count()
-        if not count:
-            raise ValueError("Collection is empty; load existing embeddings")
-        return count
-    finally:
-        client.close()
+    """The collection's size, through the shared client (the readiness check calls this every 5 seconds)."""
+    collection = shared_client(max_attempts=max_attempts).get_collection(name=name)
+    validate_collection(collection)
+    count = collection.count()
+    if not count:
+        raise ValueError("Collection is empty; load existing embeddings")
+    return count

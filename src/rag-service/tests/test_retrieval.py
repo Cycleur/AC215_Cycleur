@@ -76,8 +76,38 @@ def test_query_logs_only_the_count(monkeypatch, capsys):
 
 
 def test_the_status_counts_a_good_collection_and_refuses_an_empty_one(monkeypatch):
-    clients = iter([Client(Collection(count=7)), Client(Collection(count=0))])
-    monkeypatch.setattr(retrieval, "chroma_client", lambda max_attempts: next(clients))
+    collection = Collection(count=7)
+    monkeypatch.setattr(retrieval, "chroma_client", lambda max_attempts: Client(collection))
     assert retrieval.collection_status("greenpath-docs-markdown-split") == 7
+    collection._count = 0
     with pytest.raises(ValueError, match="empty"):
         retrieval.collection_status("greenpath-docs-markdown-split")
+
+
+def test_the_readiness_check_and_searches_share_one_client_and_keep_it(monkeypatch):
+    # A new client per call leaked memory until the service hit its limit (the readiness check runs every 5 seconds)
+    made = []
+
+    def connect(max_attempts):
+        made.append(Client(Collection(count=3)))
+        return made[-1]
+    monkeypatch.setattr(retrieval, "chroma_client", connect)
+    for _ in range(100):
+        assert retrieval.collection_status("greenpath-docs-markdown-split") == 3
+    for _ in range(5):
+        retrieval.retrieve("markdown-split", "Lights?", embed_func=lambda texts, task: [[0.5, 0.5]])
+    assert len(made) == 1 and not made[0].closed
+
+
+def test_when_chroma_does_not_answer_the_next_call_connects_again(monkeypatch):
+    answers = iter([ConnectionError("not up yet"), Client(Collection(count=4))])
+
+    def connect(max_attempts):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(retrieval, "chroma_client", connect)
+    with pytest.raises(ConnectionError):
+        retrieval.collection_status("greenpath-docs-markdown-split")
+    assert retrieval.collection_status("greenpath-docs-markdown-split") == 4
