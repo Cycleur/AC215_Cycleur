@@ -11,6 +11,8 @@ For a ride, area() joins the tiles around the two points into one Graph, the sam
   3. every tile that touches the ellipse in which a route of the allowed length can lie (sum of the straight distances to
      the two points at most (1 + detour) x L), and one ring around them. A straight line is never longer than a road, so
      no allowed route leaves these tiles. Adding tiles can only shorten L, and so shrink the ellipse: one step is enough.
+A ride whose tiles hold more than NETWORK_MAX_RIDE_NODES road nodes (network.json lists each tile's) is refused before any
+of them is read (NoRouteError too_large): its graph would not fit in the API's memory.
 Nothing is read ahead: the tiles of a ride are read when the ride is planned, READ_THREADS files at a time. Tiles and joined
 graphs are kept in memory (least recently used first out; NETWORK_MAX_TILES tiles, NETWORK_MAX_NODES nodes). network.json
 lists the tiles that have cells and, per model, scores (cell_tiles, score_tiles): the files of other tiles are not looked
@@ -51,6 +53,12 @@ MAX_GRAPHS = 4                  # joined graphs kept (one per set of tiles)
 # Nodes of the joined graphs kept, here and in routing's prepared rides (about 650 bytes a node: a ride across Greater
 # Boston joins about a million). The newest graph is always kept.
 MAX_NODES = int(os.getenv("NETWORK_MAX_NODES", "3000000"))
+# The most road nodes one ride may join. Planning a ride takes about 1 GB per million nodes at its peak (measured on the
+# Massachusetts network, December 2026: 64 km Boston-Worcester 2.1 million nodes, 2.7 GB; a 200 km loop through Worcester
+# and Taunton 5.1 million, 4.9 GB). 4 million is a ride of about 140 km (Boston-Springfield, 3.6 million), or the densest
+# 300 tiles around Boston: with the caches above it stays within the API's 8 GiB.
+MAX_RIDE_NODES = int(os.getenv("NETWORK_MAX_RIDE_NODES", "4000000"))
+TOO_LARGE = "This ride covers too large an area for us to plan. Try a shorter ride, or stops closer together."
 MAX_CELL_TILES = 400            # tiles of cells with imagery, and of scores, kept
 EXTRA_RINGS = 3                 # rings of tiles added when the two points are not yet joined, before giving up
 SAMPLE_M = 1000.0               # spacing of the points that find the tiles under the ellipse (a tile is about 3.5 km across)
@@ -167,6 +175,10 @@ class Network:
         self.id, self.info = network_id, json.loads(data)
         self.res = int(self.info["tile_res"])
         self.tiles = frozenset(self.info["tiles"])
+        # road nodes per tile, as network.json lists them (a tile also counts the far ends of its edges); none in an old one
+        listed = self.info["tiles"]
+        self.tile_nodes = ({t: int(v["nodes"]) for t, v in listed.items() if isinstance(v, dict) and "nodes" in v}
+                           if isinstance(listed, dict) else {})
         # The tiles with cells, and per model with scores; None (look for every tile) in a network.json written before
         self.cell_tiles = frozenset(self.info["cell_tiles"]) if "cell_tiles" in self.info else None
         self.score_tiles = ({run: frozenset(t) for run, t in self.info["score_tiles"].items()}
@@ -220,6 +232,10 @@ class Network:
             if key in self._graphs:
                 self._graphs.move_to_end(key)
                 return self._graphs[key]
+        size = sum(self.tile_nodes.get(tile, 0) for tile in key)        # road nodes, before any tile is read
+        if size > MAX_RIDE_NODES:
+            record_fields(ride_nodes=size)
+            raise NoRouteError(TOO_LARGE, "too_large", nodes=size, max_nodes=MAX_RIDE_NODES)
         parts = self._tiles_of(sorted(key))
         nodes = pa.concat_tables([n for n, _ in parts], promote_options="permissive")
         edges = pa.concat_tables([e for _, e in parts], promote_options="permissive")

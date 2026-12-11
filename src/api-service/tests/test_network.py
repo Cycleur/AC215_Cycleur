@@ -137,6 +137,36 @@ def test_a_ride_without_a_route_says_why(tiles):
     assert outside.value.code == "outside_coverage" and outside.value.info == {"which": "end"}
 
 
+def test_a_ride_over_too_large_an_area_is_refused_before_its_tiles_are_read(tiles, monkeypatch):
+    start, end = points(CASES[0])
+    first = tiles._ring(tiles._line(start, end)) & tiles.tiles
+    assert sum(tiles.tile_nodes[t] for t in first) > 0 and set(tiles.tile_nodes) == tiles.tiles     # network.json lists them
+    monkeypatch.setattr(network, "MAX_RIDE_NODES", 1)
+    reads = []
+    monkeypatch.setattr(network, "_read", lambda *a: reads.append(a))
+    with pytest.raises(NoRouteError) as big:
+        tiles.area(start, end)
+    assert big.value.code == "too_large" and big.value.info["nodes"] > big.value.info["max_nodes"] == 1
+    assert reads == []                                 # nothing was read for it: a large ride cannot fill the memory
+
+
+def test_the_app_is_told_in_a_sentence_that_a_ride_is_too_large(tiles, monkeypatch):
+    monkeypatch.setattr(network, "MAX_RIDE_NODES", 1)
+    routing.clear_prepared()
+    answer = client.post("/route/plan", json=ride(CASES[0]))
+    assert answer.status_code == 422
+    assert answer.json()["code"] == "too_large" and answer.json()["detail"] == network.TOO_LARGE
+
+
+def test_a_ride_within_the_limit_is_planned_as_before(tiles, monkeypatch):
+    start, end = points(CASES[0])
+    whole = tiles.area(start, end)
+    network.clear()
+    monkeypatch.setattr(network, "MAX_RIDE_NODES", sum(tiles.tile_nodes[t] for t in whole.tiles))   # exactly its size
+    again = network.of_region(REGION).area(start, end)
+    assert again.tiles == whole.tiles and again.n == whole.n
+
+
 def _write_network(root: Path, nodes, edges):
     """A tiny network of resolution-7 tiles: nodes [(lon, lat)], edges [(u, v, length)]."""
     tiles = [h3.latlng_to_cell(lat, lon, 7) for lon, lat in nodes]

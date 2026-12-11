@@ -23,7 +23,7 @@ def error_status(exc: Exception) -> int:
 
 def _error(exc: Exception) -> JSONResponse:
     """{"detail": a sentence the app can show}; a 422 also says why: code ("too_far_from_road", "not_connected",
-    "outside_coverage", "no_loop" or "need_loop_length") and its details (which point, distance_m). See road_graph.NoRouteError."""
+    "outside_coverage", "no_loop", "need_loop_length" or "too_large") and its details (which point, distance_m). See road_graph.NoRouteError."""
     body = {"detail": str(exc)}
     record_fields(error_type=type(exc).__name__)
     if isinstance(exc, road_graph.NoRouteError):
