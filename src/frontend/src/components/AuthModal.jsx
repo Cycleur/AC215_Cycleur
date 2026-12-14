@@ -6,19 +6,23 @@ import { createUserWithEmailAndPassword, EmailAuthProvider, linkWithCredential,
 import { firebaseAuth, googleSignIn } from '@/lib/firebase';
 import { sendVerification, verificationRetryAt } from '@/lib/verification-email.mjs';
 import { messageFor } from '@/lib/auth-errors.mjs';
+import { waitForSignIn } from '@/lib/sign-in-wait.mjs';
 import { useAuth } from './AuthProvider';
 import Avatar, { displayName } from './Avatar';
 import { Icon } from './icons';
 
 // start: 'switch' opens on signing in to another account (Add account in the account card)
-export default function AuthModal({ onClose, start }) {
-    const { user, logout, refreshUser, removeAccount, deleting } = useAuth();
+// failure: why a sign-in by redirect failed (phones come back to the page from Google's page), shown when it opens
+export default function AuthModal({ onClose, start, failure: returned = '' }) {
+    const { user, logout, refreshUser, removeAccount, deleting, flushHistory } = useAuth();
     const [mode, setMode] = useState('login');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState('');
-    const [failure, setFailure] = useState('');
+    const [failure, setFailure] = useState(returned);
+    // A Google sign-in under way holds only its own button: the others (guest, email, close) stay usable while it waits
+    const [connecting, setConnecting] = useState(false);
     const [switchAccount, setSwitchAccount] = useState(false);
     const [adding, setAdding] = useState(start === 'switch');
     const [confirmDelete, setConfirmDelete] = useState(false);
@@ -57,8 +61,11 @@ export default function AuthModal({ onClose, start }) {
     }
     const guest = user?.isAnonymous;
     async function google() {
-        await googleSignIn(switchAccount || adding);
-        await refreshUser(); onClose?.();
+        setConnecting(true); setFailure(''); setNotice('');
+        // A sign-in that finishes after the wait below gave up still signs in and closes the dialog
+        const attempt = googleSignIn(switchAccount || adding, flushHistory).then(async () => { await refreshUser(); onClose?.(); });
+        try { await waitForSignIn(attempt); } catch (error) { setFailure(messageFor(error, guest)); }
+        finally { setConnecting(false); }
     }
     async function submit(e) {
         e.preventDefault();
@@ -106,7 +113,7 @@ export default function AuthModal({ onClose, start }) {
             </> : <>
                 {adding && <p>You will switch to the account you sign in with. Your current account and its rides stay as they are.</p>}
                 {guest && <p>{switchAccount ? 'Signing in switches accounts. Guest rides will not transfer, and you may not be able to return to this guest.' : 'Keep your guest rides and conversations by adding a sign-in method.'}</p>}
-                {mode !== 'reset' && <button disabled={busy} onClick={() => run(google)}>Continue with Google</button>}
+                {mode !== 'reset' && <button disabled={busy || connecting} onClick={google}>{connecting ? 'Connecting to Google...' : 'Continue with Google'}</button>}
                 <form onSubmit={submit}>
                     <label>Email<input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} disabled={busy} /></label>
                     {mode !== 'reset' && <label>Password<input type="password" minLength={mode === 'register' || guest && !switchAccount ? 6 : undefined} autoComplete={mode === 'register' || guest && !switchAccount ? 'new-password' : 'current-password'} required value={password} onChange={e => setPassword(e.target.value)} disabled={busy} /></label>}

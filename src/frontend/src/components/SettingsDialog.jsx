@@ -95,6 +95,9 @@ export default function SettingsDialog({
     mapColours, setMapColours, scheme, setScheme, gradient, routeColours, setRouteColours, memory, rideCount, onClear, mapDisplay = null, initialSection = 'account',
 }) {
     const [section, setSection] = useState(initialSection);
+    // On a phone the sections are a list, each opening as a page of its own (with ‹ back), as iOS's Settings; opened at a
+    // section (the map's Layers) it starts on that page
+    const [drilled, setDrilled] = useState(initialSection !== 'account');
     const [query, setQuery] = useState('');
     const [confirmClear, setConfirmClear] = useState(false);
     const sections = SECTIONS.map(s => s.id === 'map' && mapDisplay ? { ...s, name: 'Map display' } : s);
@@ -218,15 +221,18 @@ export default function SettingsDialog({
     ].filter(Boolean);
 
     const q = query.trim().toLowerCase();
+    const page = drilled ? 'section' : q ? 'search' : 'root';
+    const sectionName = sections.find(s => s.id === section)?.name;
     const shown = q
         ? sections.map(s => ({ ...s, rows: rows.filter(r => r.section === s.id && `${r.label} ${r.words} ${s.name}`.toLowerCase().includes(q)) })).filter(s => s.rows.length)
         : sections.filter(s => s.id === section).map(s => ({ ...s, rows: rows.filter(r => r.section === s.id) }));
 
     return createPortal(
         <div className="dialog-backdrop" onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-            <section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={box}>
+            <section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={box} data-page={page}>
                 <header className="sd-head">
-                    <h2 id="settings-title">Settings</h2>
+                    <button type="button" className="sd-back" onClick={() => setDrilled(false)} aria-label="All settings"><Icon name="chevronLeft" size={20} /></button>
+                    <h2 id="settings-title"><span className="sd-title-all">Settings</span><span className="sd-title-page" aria-hidden="true">{sectionName}</span></h2>
                     <button type="button" className="dialog-close" onClick={onClose} aria-label="Close settings"><Icon name="close" size={18} /></button>
                 </header>
                 <div className="sd-body">
@@ -239,8 +245,8 @@ export default function SettingsDialog({
                             {sections.map(s => (
                                 <li key={s.id}>
                                     <button type="button" className={!q && section === s.id ? 'on' : ''} aria-current={!q && section === s.id ? 'page' : undefined}
-                                        onClick={() => { setSection(s.id); setQuery(''); }}>
-                                        <Icon name={s.icon} size={18} /><span>{s.name}</span>
+                                        onClick={() => { setSection(s.id); setQuery(''); setDrilled(true); }}>
+                                        <Icon name={s.icon} size={18} /><span>{s.name}</span><i className="sd-go" aria-hidden="true"><Icon name="chevron" size={16} /></i>
                                     </button>
                                 </li>
                             ))}

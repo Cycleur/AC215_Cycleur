@@ -4,6 +4,8 @@
 // asked for a window at a time), or play to walk on by itself. The map marks where the photo shown was taken and the way
 // the camera faced (onAt). The arrow keys step while the box has focus, Space plays, Esc closes. A 360-degree panorama
 // opens in PanoView, to look around by dragging; the walk keeps facing the way the rider turned, and the map's cone follows.
+// On a phone (mobile) it is a card at the foot of the screen in place of the ride's sheet, as wide as the screen allows:
+// it has no larger size, and its controls are finger-sized.
 import { useEffect, useRef, useState } from 'react';
 import DataService from '@/services/DataService';
 import { Icon, Spinner } from './icons';
@@ -15,8 +17,8 @@ const PLAY_MS = 1200;       // a step every so often while playing
 const secure = url => typeof url === 'string' && url.startsWith('https://');
 
 // shot: {lat, lng, photo: {id, thumb, large, captured_at, link, is_pano, pano, compass}} the photo opened from the map.
-// onAt({lat, lng, compass}): where the photo on screen was taken and the way the view faces. onClose().
-export default function StreetViewer({ shot, onAt, onClose }) {
+// onAt({lat, lng, compass}): where the photo on screen was taken and the way the view faces. onClose(). mobile: a phone.
+export default function StreetViewer({ shot, onAt, onClose, mobile = false }) {
     const [seq, setSeq] = useState(null);           // {total, images}: what is known of the sequence
     const [pos, setPos] = useState(0);              // the photo shown, in seq.images
     const [walk, setWalk] = useState('loading');    // loading | ready | none (this photo cannot be walked from)
@@ -36,7 +38,7 @@ export default function StreetViewer({ shot, onAt, onClose }) {
     useEffect(() => {
         setSeq(null); setPos(0); setWalk('loading'); setPlaying(false);
         asking.current = new Set();
-        heading.current = null;
+        heading.current = shot.facing ?? null;      // a panorama opens toward the place's sight (the water beside the road), else along its middle
         const abort = new AbortController();
         DataService.StreetSequence(shot.photo.id, AROUND, abort.signal).then(answer => {
             const merged = mergeSequence(null, answer);
@@ -111,7 +113,7 @@ export default function StreetViewer({ shot, onAt, onClose }) {
         onAt?.({ lat: current.lat, lng: current.lon, compass: towards });
     };
     return (
-        <section className={big ? 'street-viewer big' : 'street-viewer'} ref={box} tabIndex={-1} onKeyDown={keys}
+        <section className={big && !mobile ? 'street-viewer big' : 'street-viewer'} ref={box} tabIndex={-1} onKeyDown={keys} data-mobile={mobile || undefined}
             aria-label="Street photo" aria-roledescription="street viewer">
             <div className={pano ? 'sv-frame pano' : 'sv-frame'}>
                 {pano ? (
@@ -131,29 +133,31 @@ export default function StreetViewer({ shot, onAt, onClose }) {
                 {current.is_pano && <span className="sv-badge">{pano && !looked ? '360° · Drag to look around' : '360°'}</span>}
                 <div className="sv-top">
                     <button type="button" className="sv-icon" onClick={onClose} aria-label="Close the street photo" title="Close (Esc)">
-                        <Icon name="close" size={16} />
+                        <Icon name="close" size={mobile ? 20 : 16} />
                     </button>
                     <div className="sv-nav" role="group" aria-label="Walk along the street">
                         <button type="button" onClick={() => { setPlaying(false); step(-1); }} disabled={walk !== 'ready' || atStart}
-                            aria-label="Back along the street" title="Back (←)"><Icon name="chevronLeft" size={16} /></button>
+                            aria-label="Back along the street" title="Back (←)"><Icon name="chevronLeft" size={mobile ? 20 : 16} /></button>
                         <button type="button" onClick={() => setPlaying(p => !p)} disabled={walk !== 'ready' || (atEnd && !playing)}
                             aria-label={playing ? 'Pause' : 'Walk on by itself'} aria-pressed={playing} title={playing ? 'Pause (Space)' : 'Play (Space)'}>
-                            <Icon name={playing ? 'pause' : 'play'} size={14} />
+                            <Icon name={playing ? 'pause' : 'play'} size={mobile ? 18 : 14} />
                         </button>
                         <button type="button" onClick={() => { setPlaying(false); step(1); }} disabled={walk !== 'ready' || atEnd}
-                            aria-label="Forward along the street" title="Forward (→)"><Icon name="chevron" size={16} /></button>
+                            aria-label="Forward along the street" title="Forward (→)"><Icon name="chevron" size={mobile ? 20 : 16} /></button>
                         {walk === 'loading' && <Spinner className="sv-nav-wait" />}
                     </div>
-                    <button type="button" className="sv-icon" onClick={() => setBig(b => !b)} aria-label={big ? 'Smaller' : 'Larger'} title={big ? 'Smaller' : 'Larger'}>
-                        <Icon name={big ? 'shrink' : 'expand'} size={15} />
-                    </button>
+                    {mobile ? <span className="sv-icon sv-spacer" aria-hidden="true" /> : (
+                        <button type="button" className="sv-icon" onClick={() => setBig(b => !b)} aria-label={big ? 'Smaller' : 'Larger'} title={big ? 'Smaller' : 'Larger'}>
+                            <Icon name={big ? 'shrink' : 'expand'} size={15} />
+                        </button>
+                    )}
                 </div>
                 <div className="sv-foot">
                     <span>{current.creator ? `Image by ${current.creator}` : 'Mapillary'}{walk === 'ready' && seq?.total ? ` · ${current.at + 1} of ${seq.total}` : ''}</span>
                     <span>{day}</span>
                     {secure(current.link) && (
                         <a href={current.link} target="_blank" rel="noopener noreferrer" aria-label="Open on Mapillary (CC BY-SA)" title="Open on Mapillary · CC BY-SA">
-                            <Icon name="external" size={13} />
+                            <Icon name="external" size={mobile ? 16 : 13} />
                         </a>
                     )}
                 </div>

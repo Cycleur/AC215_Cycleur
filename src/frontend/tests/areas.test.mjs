@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { areaOf, areasOf, holds, rings, searchArea } from '../src/lib/areas.mjs';
+import { US_STATES, areaOf, areasOf, holds, rings, searchArea, statesToCome } from '../src/lib/areas.mjs';
 
 // An L-shaped "state" (lon, lat): its box also covers the empty corner in the north-east
 const STATE = {
@@ -36,4 +36,13 @@ test('a typed place is searched in the area of the point the rider looks at, nea
     assert.deepEqual(searchArea(areas, { lat: 41.5, lng: -71, name: 'x' }), { regionIds: ['state_x'], near: { lat: 41.5, lng: -71 } });
     assert.deepEqual(searchArea(areas, { lat: 39, lng: -100 }), { regionIds: ['state_x', 'city_y'], near: null });
     assert.deepEqual(searchArea(areas, null), { regionIds: ['state_x', 'city_y'], near: null });
+});
+
+test('the states still to come are every state no area covers, by its id or its name', () => {
+    assert.equal(US_STATES.length, 51);
+    const toCome = statesToCome([{ region_id: 'state_ma', name: 'Massachusetts' }, { region_id: 'west', name: 'Washington' }]);
+    assert.equal(toCome.length, 49);
+    assert.ok(!toCome.some(([code]) => code === 'ma' || code === 'wa'));
+    assert.deepEqual(toCome[0], ['al', 'Alabama']);
+    assert.equal(statesToCome([]).length, 51);
 });

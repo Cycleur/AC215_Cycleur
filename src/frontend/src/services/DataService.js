@@ -96,6 +96,8 @@ const DataService = {
         const { places, source } = await (await post('/geocode', body, signal)).json();
         return { places, source };
     },
+    // The name of a point tapped on the map ({lat, lng}): {name, detail}, name null where nothing near it is named
+    PlaceName: async (point, signal) => (await post('/geocode/reverse', { lat: point.lat, lon: point.lng }, signal)).json(),
     // The street photo nearest to each place ({lat, lon}), in order; null where there is none. Rejects with status 503 where
     // photos are not set up or Mapillary is down.
     StreetPhotos: async (places, signal) => (await (await post('/street-photos', { places }, signal)).json()).photos,
@@ -148,6 +150,10 @@ const DataService = {
     GpuStatus: () => request('/gpu'),
     GpuWarm: async (password) => (await post('/gpu/warm', { password })).json(),
     GpuOff: async (password) => (await post('/gpu/off', { password })).json(),
+    // Presentation mode (Help): area = {region_id, lon, lat} of the middle of the map, whose roads and scores are warmed
+    ShowcaseStatus: () => request('/showcase'),
+    ShowcaseOn: async (area) => (await post('/showcase/on', area)).json(),
+    ShowcaseOff: async () => (await post('/showcase/off', {})).json(),
 };
 
 export default DataService;

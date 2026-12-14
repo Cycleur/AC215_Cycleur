@@ -23,8 +23,7 @@
     --surface: #ffffff;                       /* floating boxes, menus, cards */
     --surface-2: #fbfbfc;                     /* the lower end of a raised control */
     --sidebar: #ffffff;
-    --frost: rgba(255, 255, 255, 0.86);       /* the conversation panel */
-    --frost-strong: rgba(255, 255, 255, 0.94);
+    --frost: rgba(255, 255, 255, 0.86);       /* the map credits' see-through backing (the conversation panel is solid) */
     --page: #8a8a8a;                          /* behind the map while it loads */
     --home: #f4f5f7;
     --ring: rgba(0, 0, 0, 0.45);              /* a field being typed in */
@@ -66,9 +65,12 @@
     --spring-bounce-dur: 660ms;
     --spring-soft: linear(0, 0.0297, 0.1, 0.1905, 0.2877, 0.3837, 0.4737, 0.5553, 0.6275, 0.6902, 0.7439, 0.7895, 0.8277, 0.8596, 0.8859, 0.9076, 0.9254, 0.94, 0.9518, 0.9613, 0.9691, 0.9753, 0.9803, 0.9843, 0.9875, 0.9901, 0.9921, 0.9938, 0.9951, 0.9961, 0.9969, 0.9976, 1);
     --spring-soft-dur: 745ms;
+    /* ...and damping 0.6 / 0.4 s (bounces about 9 %): small things that pop in or are let go (a badge, a button, a label) */
+    --spring-pop: linear(0, 0.0276, 0.0994, 0.2002, 0.3173, 0.4402, 0.5611, 0.674, 0.7751, 0.8621, 0.934, 0.9909, 1.0337, 1.0637, 1.0827, 1.0924, 1.0947, 1.0915, 1.0843, 1.0745, 1.0632, 1.0516, 1.0402, 1.0296, 1.0202, 1.0121, 1.0055, 1.0003, 0.9964, 0.9937, 0.992, 0.9912, 0.991, 0.9914, 0.9921, 0.9931, 0.9941, 0.9953, 0.9963, 0.9973, 1);
+    --spring-pop-dur: 630ms;
 }
 @supports not (transition-timing-function: linear(0, 1)) {
-    :root { --spring: cubic-bezier(0.23, 1, 0.32, 1); --spring-bounce: cubic-bezier(0.34, 1.3, 0.64, 1); --spring-soft: cubic-bezier(0.32, 0.72, 0, 1); }
+    :root { --spring: cubic-bezier(0.23, 1, 0.32, 1); --spring-bounce: cubic-bezier(0.34, 1.3, 0.64, 1); --spring-soft: cubic-bezier(0.32, 0.72, 0, 1); --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1); }
 }
 
 html, body {
@@ -330,7 +332,26 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .sv-foot a:hover { color: #fff; }
 }
 @media (max-width: 600px) { .street-viewer, .street-viewer.big { width: calc(100vw - 32px); } }
-@media (prefers-reduced-motion: reduce) { .street-viewer { animation: none; transition: none; } }
+/* On a phone: a card at the foot of the screen where the conversation card rests (which steps down while it is open); it
+   rises the way the sheet does and the controls are finger-sized */
+.street-viewer[data-mobile] {
+    position: fixed; z-index: 9; left: var(--m-gap, 10px); right: var(--m-gap, 10px); bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 6px));
+    width: auto; max-width: none; border-radius: var(--m-r-float, 45px); transform-origin: 50% 100%;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28); animation: sv-rise 420ms var(--ease-sheet, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+}
+@keyframes sv-rise { from { transform: translateY(calc(100% + 24px)); } }
+.street-viewer[data-mobile] .sv-top { padding: 12px 12px 24px; }
+.street-viewer[data-mobile] :is(.sv-icon, .sv-nav button) { width: 40px; height: 40px; border-radius: 50%; }
+.street-viewer[data-mobile] .sv-icon { background: rgba(0, 0, 0, 0.42); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.street-viewer[data-mobile] .sv-spacer { visibility: hidden; }
+.street-viewer[data-mobile] .sv-nav { gap: 2px; padding: 2px; border-radius: 22px; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.street-viewer[data-mobile] .sv-nav-wait { right: -24px; width: 16px; height: 16px; }
+.street-viewer[data-mobile] .sv-foot { padding: 28px 26px 16px; font-size: 13px; gap: 10px; }
+.street-viewer[data-mobile] .sv-foot a { padding: 4px; margin: -4px; }
+.street-viewer[data-mobile] .sv-badge { left: 24px; bottom: 46px; padding: 2px 8px; border-radius: 8px; font-size: 12px; }
+.street-viewer[data-mobile] .sv-wait .spinner { width: 26px; height: 26px; }
+.street-viewer[data-mobile] .sv-note { padding: 12px 26px 18px; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .street-viewer, .street-viewer[data-mobile] { animation: none; transition: none; } }
 /* Where the photo on screen was taken, on the map: a dot with a cone for the way the camera faced */
 .sv-mark-icon { background: none; border: 0; }
 .sv-mark { position: relative; width: 56px; height: 56px; }
@@ -429,6 +450,102 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .composer-shell.settle .glow-rim { animation: rim-out 0.8s var(--press) forwards, glow-spin 3.4s linear infinite; }
 .composer-shell.settle .glow-halo { animation: halo-out 0.85s var(--press) forwards, glow-spin 3.4s linear infinite; }
 @keyframes glow-spin { to { --spin: 360deg; } }
+/* Phone: while the app works, the computer's light (.glow) turns round the edge of the whole bottom card, made to cost a
+   phone next to nothing per frame. The colours are a small picture of the same arc (public/glow-arc.png, 256 px, drawn once)
+   that the graphics chip enlarges and turns as a whole layer: no repainting, no blur, nothing for the page to work out, and
+   a few hundred KB of graphics memory however tall the card is. It is seen through a still outline inside the card's edge
+   (.sg-line): a crisp line on the edge and a soft fall-off 10px in. The outline follows the card's corners: every corner
+   round while it floats; open, the top two corners, the top and the sides (not the bottom, which meets the screen's edge
+   square). Open, the band also swells, as Siri's light does (.sg-swell): a second, softer outline 18px in shows the same
+   colours only in three swells of different sizes, which creep round the other way (the swells are a still mask on a
+   layer that turns, the colours inside it turn back so they stay with the line's): the band is 10px wide in places and
+   18px in others, and the places move. Open, both show a ring of the same colours with no gap (public/glow-ring.png):
+   the whole edge keeps its line, only wider or narrower, never gone. Still all turning layers: no repainting. Idle, it is not there at all (MobileRideSheet). */
+@media (max-width: 600px) {
+    .sheet-glow {
+        position: absolute; inset: 0; z-index: 30; overflow: hidden; pointer-events: none; border-radius: inherit; container-type: size;
+    }
+    .sheet-glow > i { position: absolute; inset: 0; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+    .sg-line {
+        -webkit-mask-image:
+            radial-gradient(circle at 100% 100%, transparent 18px, rgba(0,0,0,0.05) 19.5px, rgba(0,0,0,0.15) 21.5px, rgba(0,0,0,0.3) 23.5px, rgba(0,0,0,0.5) 25.5px, #000 26.5px, #000 28px, transparent 28.5px),
+            radial-gradient(circle at 0 100%, transparent 18px, rgba(0,0,0,0.05) 19.5px, rgba(0,0,0,0.15) 21.5px, rgba(0,0,0,0.3) 23.5px, rgba(0,0,0,0.5) 25.5px, #000 26.5px, #000 28px, transparent 28.5px),
+            radial-gradient(circle at 100% 0, transparent 18px, rgba(0,0,0,0.05) 19.5px, rgba(0,0,0,0.15) 21.5px, rgba(0,0,0,0.3) 23.5px, rgba(0,0,0,0.5) 25.5px, #000 26.5px, #000 28px, transparent 28.5px),
+            radial-gradient(circle at 0 0, transparent 18px, rgba(0,0,0,0.05) 19.5px, rgba(0,0,0,0.15) 21.5px, rgba(0,0,0,0.3) 23.5px, rgba(0,0,0,0.5) 25.5px, #000 26.5px, #000 28px, transparent 28.5px),
+            linear-gradient(to bottom, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to top, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to right, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to left, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent);
+        mask-image:
+            radial-gradient(circle at 100% 100%, transparent 18px, rgba(0,0,0,0.05) 19.5px, rgba(0,0,0,0.15) 21.5px, rgba(0,0,0,0.3) 23.5px, rgba(0,0,0,0.5) 25.5px, #000 26.5px, #000 28px, transparent 28.5px),
+            radial-gradient(circle at 0 100%, transparent 18px, rgba(0,0,0,0.05) 19.5px, rgba(0,0,0,0.15) 21.5px, rgba(0,0,0,0.3) 23.5px, rgba(0,0,0,0.5) 25.5px, #000 26.5px, #000 28px, transparent 28.5px),
+            radial-gradient(circle at 100% 0, transparent 18px, rgba(0,0,0,0.05) 19.5px, rgba(0,0,0,0.15) 21.5px, rgba(0,0,0,0.3) 23.5px, rgba(0,0,0,0.5) 25.5px, #000 26.5px, #000 28px, transparent 28.5px),
+            radial-gradient(circle at 0 0, transparent 18px, rgba(0,0,0,0.05) 19.5px, rgba(0,0,0,0.15) 21.5px, rgba(0,0,0,0.3) 23.5px, rgba(0,0,0,0.5) 25.5px, #000 26.5px, #000 28px, transparent 28.5px),
+            linear-gradient(to bottom, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to top, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to right, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to left, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent);
+        -webkit-mask-size: 28px 28px, 28px 28px, 28px 28px, 28px 28px, calc(100% - 56px) 10px, calc(100% - 56px) 10px, 10px calc(100% - 56px), 10px calc(100% - 56px); mask-size: 28px 28px, 28px 28px, 28px 28px, 28px 28px, calc(100% - 56px) 10px, calc(100% - 56px) 10px, 10px calc(100% - 56px), 10px calc(100% - 56px);
+        -webkit-mask-position: 0 0, 100% 0, 0 100%, 100% 100%, 28px 0, 28px 100%, 0 28px, 100% 28px; mask-position: 0 0, 100% 0, 0 100%, 100% 100%, 28px 0, 28px 100%, 0 28px, 100% 28px;
+    }
+    .mobile-sheet:not([data-floating]) .sg-line {
+        -webkit-mask-image:
+            radial-gradient(circle at 100% 100%, transparent 24px, rgba(0,0,0,0.05) 25.5px, rgba(0,0,0,0.15) 27.5px, rgba(0,0,0,0.3) 29.5px, rgba(0,0,0,0.5) 31.5px, #000 32.5px, #000 34px, transparent 34.5px),
+            radial-gradient(circle at 0 100%, transparent 24px, rgba(0,0,0,0.05) 25.5px, rgba(0,0,0,0.15) 27.5px, rgba(0,0,0,0.3) 29.5px, rgba(0,0,0,0.5) 31.5px, #000 32.5px, #000 34px, transparent 34.5px),
+            linear-gradient(to bottom, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to right, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to left, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent);
+        mask-image:
+            radial-gradient(circle at 100% 100%, transparent 24px, rgba(0,0,0,0.05) 25.5px, rgba(0,0,0,0.15) 27.5px, rgba(0,0,0,0.3) 29.5px, rgba(0,0,0,0.5) 31.5px, #000 32.5px, #000 34px, transparent 34.5px),
+            radial-gradient(circle at 0 100%, transparent 24px, rgba(0,0,0,0.05) 25.5px, rgba(0,0,0,0.15) 27.5px, rgba(0,0,0,0.3) 29.5px, rgba(0,0,0,0.5) 31.5px, #000 32.5px, #000 34px, transparent 34.5px),
+            linear-gradient(to bottom, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to right, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to left, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent);
+        -webkit-mask-size: 34px 34px, 34px 34px, calc(100% - 68px) 10px, 10px calc(100% - 34px), 10px calc(100% - 34px); mask-size: 34px 34px, 34px 34px, calc(100% - 68px) 10px, 10px calc(100% - 34px), 10px calc(100% - 34px);
+        -webkit-mask-position: 0 0, 100% 0, 34px 0, 0 34px, 100% 34px; mask-position: 0 0, 100% 0, 34px 0, 0 34px, 100% 34px;
+    }
+    .sg-swell { display: none; }
+    .mobile-sheet:not([data-floating]) .sg-swell {
+        display: block;
+        -webkit-mask-image:
+            radial-gradient(circle at 100% 100%, transparent 16px, rgba(0,0,0,0.05) 18.7px, rgba(0,0,0,0.15) 22.3px, rgba(0,0,0,0.3) 25.9px, rgba(0,0,0,0.5) 29.5px, #000 31.3px, #000 34px, transparent 34.5px),
+            radial-gradient(circle at 0 100%, transparent 16px, rgba(0,0,0,0.05) 18.7px, rgba(0,0,0,0.15) 22.3px, rgba(0,0,0,0.3) 25.9px, rgba(0,0,0,0.5) 29.5px, #000 31.3px, #000 34px, transparent 34.5px),
+            linear-gradient(to bottom, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to right, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to left, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent);
+        mask-image:
+            radial-gradient(circle at 100% 100%, transparent 16px, rgba(0,0,0,0.05) 18.7px, rgba(0,0,0,0.15) 22.3px, rgba(0,0,0,0.3) 25.9px, rgba(0,0,0,0.5) 29.5px, #000 31.3px, #000 34px, transparent 34.5px),
+            radial-gradient(circle at 0 100%, transparent 16px, rgba(0,0,0,0.05) 18.7px, rgba(0,0,0,0.15) 22.3px, rgba(0,0,0,0.3) 25.9px, rgba(0,0,0,0.5) 29.5px, #000 31.3px, #000 34px, transparent 34.5px),
+            linear-gradient(to bottom, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to right, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent),
+            linear-gradient(to left, #000, #000 15%, rgba(0,0,0,0.5) 25%, rgba(0,0,0,0.3) 45%, rgba(0,0,0,0.15) 65%, rgba(0,0,0,0.05) 85%, transparent);
+        -webkit-mask-size: 34px 34px, 34px 34px, calc(100% - 68px) 18px, 18px calc(100% - 34px), 18px calc(100% - 34px); mask-size: 34px 34px, 34px 34px, calc(100% - 68px) 18px, 18px calc(100% - 34px), 18px calc(100% - 34px);
+        -webkit-mask-position: 0 0, 100% 0, 34px 0, 0 34px, 100% 34px; mask-position: 0 0, 100% 0, 34px 0, 0 34px, 100% 34px;
+    }
+    /* the pictures, wider than the card's diagonal, round its middle */
+    .sheet-glow img, .sg-swell u {
+        position: absolute; left: 50%; top: 50%; width: 145cqmax; height: 145cqmax; max-width: none; margin: -72.5cqmax 0 0 -72.5cqmax;
+        animation: m-glow-turn 3.4s linear infinite; user-select: none; -webkit-user-drag: none;
+    }
+    /* the swells turn back slowly (9s a round); the colours in them turn on so that, with the swells' turn, they keep the
+       line's pace (3.4s a round: 1/3.4 + 1/9 = 1/2.4677) */
+    .sg-swell u {
+        -webkit-mask-image: conic-gradient(rgba(0,0,0,0.00) 0deg, rgba(0,0,0,0.05) 15deg, rgba(0,0,0,0.33) 30deg, rgba(0,0,0,0.77) 45deg, rgba(0,0,0,0.97) 60deg, rgba(0,0,0,0.72) 75deg, rgba(0,0,0,0.29) 90deg, rgba(0,0,0,0.04) 105deg, rgba(0,0,0,0.00) 120deg, rgba(0,0,0,0.03) 135deg, rgba(0,0,0,0.19) 150deg, rgba(0,0,0,0.39) 165deg, rgba(0,0,0,0.45) 180deg, rgba(0,0,0,0.32) 195deg, rgba(0,0,0,0.13) 210deg, rgba(0,0,0,0.02) 225deg, rgba(0,0,0,0.00) 240deg, rgba(0,0,0,0.02) 255deg, rgba(0,0,0,0.18) 270deg, rgba(0,0,0,0.47) 285deg, rgba(0,0,0,0.68) 300deg, rgba(0,0,0,0.59) 315deg, rgba(0,0,0,0.27) 330deg, rgba(0,0,0,0.04) 345deg, rgba(0,0,0,0.00) 360deg);
+        mask-image: conic-gradient(rgba(0,0,0,0.00) 0deg, rgba(0,0,0,0.05) 15deg, rgba(0,0,0,0.33) 30deg, rgba(0,0,0,0.77) 45deg, rgba(0,0,0,0.97) 60deg, rgba(0,0,0,0.72) 75deg, rgba(0,0,0,0.29) 90deg, rgba(0,0,0,0.04) 105deg, rgba(0,0,0,0.00) 120deg, rgba(0,0,0,0.03) 135deg, rgba(0,0,0,0.19) 150deg, rgba(0,0,0,0.39) 165deg, rgba(0,0,0,0.45) 180deg, rgba(0,0,0,0.32) 195deg, rgba(0,0,0,0.13) 210deg, rgba(0,0,0,0.02) 225deg, rgba(0,0,0,0.00) 240deg, rgba(0,0,0,0.02) 255deg, rgba(0,0,0,0.18) 270deg, rgba(0,0,0,0.47) 285deg, rgba(0,0,0,0.68) 300deg, rgba(0,0,0,0.59) 315deg, rgba(0,0,0,0.27) 330deg, rgba(0,0,0,0.04) 345deg, rgba(0,0,0,0.00) 360deg);
+        animation: m-glow-turn 9s linear infinite reverse;
+    }
+    .sg-swell u img { left: 0; top: 0; width: 100%; height: 100%; margin: 0; animation-duration: 2.4677s; }
+    /* closed (floating), the arc with its gap runs round; open, the ring with none: the line never thins to nothing */
+    .sheet-glow .sg-ring, .mobile-sheet:not([data-floating]) .sheet-glow .sg-arc { display: none; }
+    .mobile-sheet:not([data-floating]) .sheet-glow .sg-ring { display: block; }
+    .sheet-glow[data-glow="on"] { animation: m-glow-in 320ms ease-out both; }
+    .sheet-glow[data-glow="settle"] { animation: m-glow-out 0.8s ease forwards; }
+}
+@keyframes m-glow-turn { to { transform: rotate(360deg); } }
+@keyframes m-glow-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes m-glow-out { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sheet-glow :is(img, u) { animation: none; } }
+
 /* Asking for the GPU password: the same soft light as while the app works (Composer adds "thinking") */
 .composer-secret {
     flex: 1; min-width: 0; padding: 7px 0; border: 0; outline: 0; background: transparent;
@@ -528,12 +645,26 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .point-hold[data-held="lifted"] .pin-ground { transform: translateX(-50%) scale(1.6); opacity: 0.55; }
 .leaflet-container.point-dragging, .leaflet-container.point-dragging .point-hold { cursor: grabbing; }
 .hold-tip {
-    position: absolute; left: 50%; bottom: calc(100% + 6px); translate: -50% 0; padding: 4px 8px; border-radius: 7px; white-space: nowrap;
+    /* centred by its transform: a `translate` beside a `transform` is dropped by the CSS build (the label sat off to the right) */
+    position: absolute; left: 50%; bottom: calc(100% + 6px); padding: 4px 8px; border-radius: 7px; white-space: nowrap;
     background: rgba(20, 20, 22, 0.86); color: #fff; font-size: 11.5px; font-style: normal; font-weight: 550; pointer-events: none;
-    opacity: 0; transform: translateY(3px); transition: opacity 150ms ease, transform 150ms var(--press);
+    opacity: 0; transform: translate(-50%, 3px); transition: opacity 150ms ease, transform 150ms var(--press);
 }
-@media (hover: hover) { .point-hold:hover:not([data-held]) .hold-tip { opacity: 1; transform: none; transition-delay: 450ms; } }
-.point-hold[data-tip]:not([data-held]) .hold-tip { opacity: 1; transform: none; }
+@media (hover: hover) { .point-hold:hover:not([data-held]) .hold-tip { opacity: 1; transform: translateX(-50%); transition-delay: 450ms; } }
+.point-hold[data-tip]:not([data-held]) .hold-tip { opacity: 1; transform: translateX(-50%); }
+/* with the point's name: the name over the hint, on a wider label */
+.hold-tip:has(.tip-name) { display: grid; justify-items: center; gap: 1px; max-width: 220px; padding: 5px 10px 6px; border-radius: 10px; }
+.hold-tip .tip-name { max-width: 200px; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 650; }
+.hold-tip:has(.tip-name) > span { font-size: 11px; font-weight: 500; opacity: 0.72; }
+@media (max-width: 600px) {
+    .hold-tip .tip-name { font-size: var(--m-fs-sub, 15px); }
+    .hold-tip:has(.tip-name) > span { font-size: var(--m-fs-min, 12px); }
+    /* on the phone the label pops up out of the point (the web keeps its short rise) */
+    .hold-tip {
+        transform: translate(-50%, 4px) scale(0.86); transform-origin: 50% 100%;
+        transition: opacity 140ms ease, transform var(--spring-pop-dur) var(--spring-pop);
+    }
+}
 
 /* A click on the map drops a point now: two rings ripple out from the mouse pointer, in the colour of that point (page.jsx
    tapCursor; moved with `translate`, so the rings' own scale is free to animate) */
@@ -599,12 +730,11 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .route-info.open .ri-dot.one, .route-info.open .ri-action.one { transform: translateX(54px) scale(1); }
 .route-info.open .ri-action { opacity: 1; pointer-events: auto; transition: transform var(--spring-bounce-dur) var(--spring-bounce), opacity 220ms ease 90ms, scale 160ms var(--press); }
 
-/* ---- Conversation: a floating panel next to the sidebar, plain text on frosted white ---------------------------- */
+/* ---- Conversation: a floating panel next to the sidebar, plain text on solid white (no see-through glass) ------- */
 .convo {
     position: absolute; top: 12px; bottom: 12px; left: calc(var(--left) + var(--panel-gap)); z-index: 8; width: var(--panel-w);
     overflow: hidden; isolation: isolate; border-radius: var(--r-lg);
-    background: var(--frost);
-    -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%);
+    background: var(--surface);
     box-shadow: var(--bevel), var(--hairline), var(--float-lg);
     opacity: 0; transform: translateX(-20px) scale(0.98); transform-origin: left center; visibility: hidden; pointer-events: none;
     transition: transform var(--spring-soft-dur) var(--spring-soft), opacity 200ms ease, left var(--spring-soft-dur) var(--spring-soft),
@@ -620,7 +750,6 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     background: transparent; color: var(--ink-4); transition: background 150ms ease, transform 160ms var(--press), color 150ms ease;
 }
 .convo-close:active { transform: scale(0.92); }
-.app[data-tone="dark"] .convo { background: var(--frost-strong); }      /* stays white over the dark imagery */
 /* The conversation lights up inside its edges while the app works, like a phone's screen with Siri: soft colours of the home
    cover (blue, lavender, orange, pale yellow) run all the way round as one closed band and turn. The band's width rolls
    like a wave: a thin line everywhere (.cg-band), and a wider glow of the same colours (.cg-wave) that shows only in
@@ -994,11 +1123,9 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .pill:disabled { cursor: default; opacity: 0.5; }
 .pill:disabled:active { transform: none; }
 .pill[aria-pressed="true"]:disabled { opacity: 0.8; }
-/* the recommended answer: in the stops' amber, first */
-.pill.recommended { background: #f5a524; color: #1a1a1a; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
-.pill.recommended small { margin-left: 6px; font-size: 11px; font-weight: 600; opacity: 0.7; }
-.pill.recommended[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
-@media (hover: hover) { .pill.recommended:hover:not(:disabled) { background: #e8971a; } }
+/* the loop question: two equal answers, both plain; the one picked keeps a dark outline, not a dark fill */
+.loop-ask .pill[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+/* the recommended answer: solid, first */
 .pill.solid { background: var(--solid); color: var(--on-solid); }
 @media (hover: hover) { .pill.solid:hover:not(:disabled) { background: var(--solid); opacity: 0.88; } }
 /* the loop's length, in its card: the slider and "about 12 km (10–14 km)" */
@@ -1133,7 +1260,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     transition: opacity 420ms ease, transform var(--spring-soft-dur) var(--spring-soft), visibility 0s;
 }
 /* The sidebar (and its edge, and the phone's menu button) steps away while the home screen is open */
-.app[data-view="home"] :is(.sidebar, .side-resizer, .side-scrim, .menu-button) {
+.app[data-view="home"] :is(.sidebar, .side-resizer, .menu-button) {
     opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 200ms ease, visibility 0s linear 200ms;
 }
 /* the video's first frame behind it: shown at once (before the page runs, and while the video loads) */
@@ -1196,10 +1323,12 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 @keyframes ideas-in { from { opacity: 0; transform: translateY(-4px); } }
 .home-explore {
     display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 6px 10px; border: 0; background: none;
-    font-size: 17px; color: var(--ink-3);
+    font-size: 19px; font-weight: 600; color: var(--ink-2);
     transition: color 150ms ease, transform 160ms var(--press), translate var(--spring-dur) var(--spring);
 }
 .home-explore:active { transform: scale(0.96); }
+/* its › drawn as heavy as the words beside it (600 at 19px: a stem of about 2.3px) */
+.home-explore .icon { stroke-width: 2.5; }
 /* with the ideas open, the link moves down below them instead of hiding under them (--ideas-h: the list's height).
    It gets out of the way at once, as fast as the list appears; when the list closes it springs back unhurried. */
 .home-search[data-list] + .home-explore {
@@ -1264,7 +1393,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .home-avatar:hover { background: var(--fill); }
 }
 
-/* ---- About and Contact (InfoPage) ---------------------------------------------------------------------------------- */
+/* ---- About and Contact (InfoPage) ------------------------------------------------------------------------------------ */
 .info-page { min-height: 100dvh; background: var(--home); color: var(--ink); }
 .info-top {
     position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px;
@@ -1288,11 +1417,22 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     background: var(--surface); box-shadow: var(--hairline); color: var(--ink-5); font-size: 13px; font-weight: 550;
 }
 .info-figure figcaption { margin-top: 8px; font-size: 13px; color: var(--ink-4); }
-.info-contacts { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
-.info-contacts a { font-size: 16px; font-weight: 550; color: var(--ink); }
-.info-contacts span { display: block; font-size: 14px; color: var(--ink-4); }
-.info-soon { color: var(--ink-4) !important; }
-@media (hover: hover) and (pointer: fine) { .info-top nav a:hover { color: var(--ink); background: var(--fill); } }
+/* Contact: the address as a button-like link, the team as a grid of name cards. */
+.info-mail {
+    display: inline-flex; align-items: center; padding: 11px 18px; border-radius: var(--r-ctl);
+    background: var(--surface); box-shadow: var(--hairline); color: var(--ink); font-size: 16px; font-weight: 550;
+    text-decoration: none; transition: transform 160ms var(--press);
+}
+.info-mail:active { transform: scale(0.97); }
+.info-team { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+.info-team li {
+    padding: 14px 16px; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--hairline);
+    font-size: 15.5px; font-weight: 550; color: var(--ink);
+}
+@media (hover: hover) and (pointer: fine) {
+    .info-top nav a:hover { color: var(--ink); background: var(--fill); }
+    .info-mail:hover { background: var(--fill); }
+}
 
 /* ---- Sidebar (left): full height, solid white ------------------------------------------------------------------- */
 .sidebar {
@@ -1363,7 +1503,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .side-account span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .side-account > .icon { flex: none; color: var(--ink-4); transition: opacity 220ms ease 120ms; }
 .app[data-side="closed"] .side-account > .icon { opacity: 0; }
-.side-scrim, .menu-button { display: none; }
+.stage { display: contents; }      /* the phone's screen as one card (the drawer slides it aside); no box on a computer */
+.menu-button, .drawer-edge, .drawer-catch, .drawer-dim, .stage-shadow { display: none; }
 .side-resizer {
     position: absolute; top: 0; bottom: 0; z-index: 11; left: calc(var(--left) - 4px); width: 8px; cursor: col-resize; touch-action: none;
     transition: left var(--spring-soft-dur) var(--spring-soft);
@@ -1416,22 +1557,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .app, .app[data-side], .app[data-convo] { --left: 0px; --convo: 0px; }
     .side-resizer { display: none; }
 
-    .sidebar {
-        width: min(84vw, 300px); padding-top: calc(env(safe-area-inset-top, 0px) + 10px);
-        transform: translateX(-102%); transition: transform var(--spring-soft-dur) var(--spring-soft), box-shadow 300ms ease;
-    }
-    .app[data-side="open"] .sidebar { transform: none; box-shadow: var(--float-lg); }
-    .side-scrim {
-        display: block; position: absolute; inset: 0; z-index: 9; background: rgba(0, 0, 0, 0.2);
-        opacity: 0; pointer-events: none; transition: opacity 300ms ease;
-    }
-    .app[data-side="open"] .side-scrim { opacity: 1; pointer-events: auto; }
-    .app[data-side="open"] .menu-button { opacity: 0; pointer-events: none; }
+    .sidebar { width: min(84vw, 300px); padding-top: calc(env(safe-area-inset-top, 0px) + 10px); }
     .home-center { margin-top: 0; }
-    .menu-button {
-        display: grid; place-items: center; position: absolute; z-index: 10; top: calc(env(safe-area-inset-top, 0px) + 14px); left: 12px;
-        width: 44px; height: 44px; border: 0; border-radius: var(--r-md); color: var(--ink-2);
-    }
 
     .dock { top: calc(env(safe-area-inset-top, 0px) + 10px); bottom: auto; left: 64px; right: 12px; width: auto; transform: none; }
     .composer { min-height: 52px; padding: 6px 6px 6px 16px; }
@@ -1479,10 +1606,6 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 @keyframes fade-in { from { opacity: 0; } }
 
-/* Reduced transparency: the conversation panel becomes solid */
-@media (prefers-reduced-transparency: reduce) {
-    .convo { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
-}
 
 /* ---- The points of the ride: one row of chips just above the message box (RoutePicker), in riding order ------------ */
 .route-picker {
@@ -1540,11 +1663,10 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 /* "Same as start" inside the empty destination: one press makes the ride a round trip */
 .rp-same {
     flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px 0 7px; margin-right: -3px;
-    border: 0; border-radius: var(--r-xs); background: var(--surface); color: var(--ink-3); box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06);
-    font: inherit; font-size: 12px; font-weight: 550; white-space: nowrap; cursor: pointer;
-    transition: color 150ms ease, transform 160ms var(--press);
+    border: 0; border-radius: var(--r-xs); background: var(--solid); color: var(--on-solid); box-shadow: none;    /* solid, as on the phone: easy to find */
+    font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
+    transition: opacity 150ms ease, transform 160ms var(--press);
 }
-.rp-chip:is(:focus-within, [data-armed]) .rp-same { background: var(--fill); box-shadow: none; }
 .rp-same:active { transform: scale(0.96); }
 /* "Use my location" inside an empty field: the locate mark; it pulses while the position is being found. In a stop it
    keeps clear of the × that removes the stop. */
@@ -1580,14 +1702,14 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 @container rp (max-width: 200px) { .rp-same { width: 26px; padding: 0; justify-content: center; } .rp-same span { display: none; } }
 /* its name, over a chip too narrow to show it: after a moment, then at once while moving along the row */
 .rp-tip {
-    position: absolute; bottom: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 4; width: max-content; max-width: 240px;
+    position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 4; width: max-content; max-width: 240px;
     padding: 6px 9px; border-radius: 8px; background: var(--solid); color: var(--on-solid); font-size: 12px; line-height: 1.35;
     pointer-events: none; transform-origin: 50% 100%; animation: rp-tip-in 140ms var(--press) 320ms backwards;
 }
 .rp-tip[data-instant] { animation-delay: 0ms; animation-duration: 0ms; }
 .rp-tip b { display: block; font-size: 10.5px; font-weight: 600; opacity: 0.65; }
 .rp-tip small { display: block; margin-top: 2px; font-size: 11px; opacity: 0.6; }
-@keyframes rp-tip-in { from { opacity: 0; transform: translateY(2px) scale(0.97); } }
+@keyframes rp-tip-in { from { opacity: 0; transform: translate(-50%, 2px) scale(0.97); } }
 .rp-add {
     flex: none; display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 10px 0 8px; border: 0; border-radius: var(--r-xs);
     background: transparent; color: var(--ink-3); font: inherit; font-size: 12.5px; font-weight: 550; white-space: nowrap; cursor: pointer;
@@ -1597,7 +1719,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .rp-add:disabled { opacity: 0.45; cursor: default; }
 @container picker (max-width: 520px) { .rp-add { width: 30px; padding: 0; justify-content: center; } .rp-add span { display: none; } }
 @media (hover: hover) and (pointer: fine) {
-    .rp-same:hover { color: #1a73e8; }
+    .rp-same:hover { opacity: 0.85; }
     .rp-add:hover:not(:disabled) { background: var(--line); color: var(--ink); }
 }
 .rp-list {
@@ -1672,6 +1794,17 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .home-auth p[role] { margin: 10px 0 0; font-size: 13px; }
 .home-auth p.auth-error { color: #a3274c; }
 .home-auth-actions button:not(:disabled):active { transform: scale(.98); }
+/* A phone: the sign-in buttons and the links at the top in the phone's own type (17, the body size) and its round
+   corners: capsules, as the description box above them */
+@media (max-width: 600px) {
+    .home-top a, .home-signin { height: 44px; padding: 0 14px; border-radius: 22px; font-size: var(--m-fs-body, 17px); }
+    .home-signin { padding: 0 20px; }
+    .home-auth-actions { gap: 12px; }
+    .home-auth-actions button { min-height: 54px; padding: 12px 20px; gap: 12px; border-radius: 27px; font-size: var(--m-fs-body, 17px); }
+    .home-auth-google-icon { flex-basis: 26px; width: 26px; height: 26px; border-radius: 13px; }
+    .home-auth-email { font-size: var(--m-fs-sub, 15px); }
+    .home-auth p[role] { font-size: var(--m-fs-note, 13px); }
+}
 @media (hover: hover) {
     .home-auth-actions button:not(:disabled):hover { background: var(--surface); box-shadow: 0 3px 12px #20203010; }
     .home-auth-actions .home-auth-google:not(:disabled):hover { background: #29292c; }
@@ -1712,6 +1845,8 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .zoom-pair button:active .icon { transform: scale(0.86); }
 .legend.traffic-legend { right: calc(16px + var(--corner-w)); }
 @media (min-width: 601px) {
+    /* above everything in the dock (the ride's points and the message box), however tall: under it, the dock covered it */
+    .legend.traffic-legend { bottom: calc(20px + var(--dock-h, 56px) + 12px); }
     .dock { width: min(680px, calc(100% - var(--left) - var(--convo) - 48px - 2 * var(--corner-w))); }
 }
 
@@ -1811,6 +1946,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .settings-dialog { display: flex; flex-direction: column; width: min(880px, 100%); height: min(640px, calc(100dvh - 48px)); overflow: hidden; }
 .sd-head, .legal header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 14px 24px; border-bottom: 1px solid var(--line); }
 .sd-head h2, .legal h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+.sd-back, .sd-title-page, .sd-go { display: none; }      /* a phone's pages (below) */
 .sd-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); }
 .sd-nav { padding: 16px 12px; border-right: 1px solid var(--line); overflow-y: auto; }
 .sd-search {
@@ -1942,17 +2078,98 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .app[data-convo="open"] .map-corner { bottom: calc(48vh + 12px); }
     .legend.traffic-legend { right: 60px; }
     .dialog-backdrop { padding: 16px; }
-    .dialog-backdrop:has(.settings-dialog) { padding: 0; }
-    .settings-dialog { width: 100%; height: 100dvh; border-radius: 0; }
-    .sd-head { padding-top: calc(env(safe-area-inset-top, 0px) + 12px); }
-    .sd-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-    .sd-nav { padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
-    .sd-search { margin-bottom: 8px; }
-    .sd-nav ul { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-    .sd-nav li button { height: 34px; padding: 0 12px; font-size: 14px; }
-    .sd-content { padding: 14px 18px calc(env(safe-area-inset-bottom, 0px) + 28px); }
+    /* Settings, Privacy and Terms on a phone: a sheet 10px off the screen's edges (under the status bar), never full
+       screen, as iOS's grouped Settings: a grey ground under white cards of rows. The sections are a list; each opens as
+       a page of its own with ‹ to go back (SettingsDialog data-page) */
+    .dialog-backdrop:has(.settings-dialog, .legal) { padding: calc(env(safe-area-inset-top, 0px) + 12px) var(--m-gap) var(--m-gap); align-items: end; }
+    .settings-dialog, .legal { width: 100%; border-radius: var(--m-r-sheet, 45px); background: var(--m-ground); animation: phone-sheet-in 440ms var(--ease-sheet) both; }
+    .settings-dialog { height: 100%; }
+    .legal { max-height: 100%; }
+    @starting-style { .settings-dialog, .legal { scale: 1; opacity: 1; } }
+    .sd-head, .legal header { position: relative; justify-content: center; min-height: 64px; padding: 12px 64px; border-bottom: 0; }
+    .sd-head h2, .legal h2 { font-size: var(--m-fs-body); font-weight: 600; letter-spacing: -0.015em; text-align: center; }
+    .dialog-close, .sd-back {
+        position: absolute; left: 14px; top: 10px; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0;
+        border-radius: 50%; background: var(--surface); color: var(--ink-2); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.04), 0 2px 10px rgba(0, 0, 0, 0.1);
+        transition: transform 160ms ease;
+    }
+    :is(.dialog-close, .sd-back):active { transform: scale(0.92); }
+    :is(.dialog-close, .sd-back) .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); }
+    .settings-dialog:not([data-page="section"]) .sd-back { display: none; }
+    .settings-dialog[data-page="section"] .dialog-close { display: none; }
+    .settings-dialog[data-page="section"] .sd-title-all { display: none; }
+    .settings-dialog[data-page="section"] .sd-title-page { display: inline; }
+    .sd-body { display: flex; flex-direction: column; min-height: 0; }
+    .sd-nav { flex: none; padding: 0 16px 8px; border: 0; overflow: visible; }
+    .sd-search { height: 44px; margin: 0 0 18px; padding: 0 14px; gap: 8px; border-radius: 22px; background: var(--fill-2); box-shadow: none; color: var(--ink-4); }
+    .sd-search:focus-within { box-shadow: none; }
+    .sd-search .icon { width: 18px; height: 18px; }
+    .sd-search input { font-size: var(--m-fs-body); }
+    .sd-nav ul { display: block; overflow: hidden; border-radius: var(--m-r-card); background: var(--surface); }
+    .sd-nav li { position: relative; }
+    .sd-nav li + li::before { content: ""; position: absolute; top: 0; left: 52px; right: 0; height: 0.5px; background: var(--m-separator); z-index: 1; }
+    .sd-nav li button, .sd-nav li button.on { height: 54px; gap: 14px; padding: 0 16px; border-radius: 0; background: transparent; color: var(--ink); font-size: var(--m-fs-body); font-weight: 450; }
+    .sd-nav li button:active { background: var(--fill); }
+    .sd-nav li button .icon, .sd-nav li button.on .icon { width: var(--m-icon); height: var(--m-icon); color: var(--ink-2); }
+    .sd-nav li button > span { flex: 1; }
+    .sd-go { display: grid; color: var(--ink-5); }
+    .sd-go .icon { width: var(--m-icon-xs) !important; height: var(--m-icon-xs) !important; color: var(--ink-5) !important; }
+    .sd-content { flex: 1; min-height: 0; padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 24px); }
+    .settings-dialog[data-page="root"] .sd-content { display: none; }
+    .settings-dialog[data-page="search"] .sd-nav ul { display: none; }
+    .settings-dialog[data-page="section"] .sd-nav { display: none; }
+    .settings-dialog[data-page="section"] .sd-section h3 { display: none; }
+    .sd-section + .sd-section { margin-top: 24px; }
+    .sd-section h3 { margin: 0 16px 8px; font-size: var(--m-fs-note); font-weight: 600; color: var(--ink-4); letter-spacing: 0; }
+    /* each setting a row of a white card: the card's corners on its first and last row, a hairline between rows */
+    .sd-item { position: relative; padding: 14px 16px; border: 0; background: var(--surface); }
+    .sd-section > .sd-item:first-of-type { border-radius: var(--m-r-card) var(--m-r-card) 0 0; }
+    .sd-section > .sd-item:last-child { border-radius: 0 0 var(--m-r-card) var(--m-r-card); }
+    .sd-section > .sd-item:first-of-type:last-child { border-radius: var(--m-r-card); }
+    .sd-item + .sd-item::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 0.5px; background: var(--m-separator); }
+    .set-row { gap: 14px; min-height: 30px; }
+    .set-label { gap: 3px; }
+    .set-label span { font-size: var(--m-fs-body); }
+    .set-label small { font-size: var(--m-fs-note); line-height: 1.35; }
+    .set-button { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: var(--fill); font-size: var(--m-fs-sub); font-weight: 600; }
+    .set-button.danger.armed { background: var(--danger-fill); }
+    .set-profile b { font-size: var(--m-fs-body); }
+    .set-profile div span { font-size: var(--m-fs-note); }
+    .set-photo { font-size: var(--m-fs-note); }
+    .settings-dialog .toggle i { width: 51px; height: 31px; }
+    .settings-dialog .toggle i::after { width: 27px; height: 27px; top: 2px; left: 2px; }
+    .settings-dialog .toggle[aria-checked="true"] i::after { transform: translateX(20px); }
+    .settings-dialog .segmented { padding: 2px; border-radius: 18px; background: var(--fill-2); }
+    .settings-dialog .segmented-thumb { border-radius: 16px; }
+    .settings-dialog .segmented.small button { height: 32px; padding: 0 12px; font-size: 14px; }
+    .set-ends { font-size: var(--m-fs-note); }
+    .set-pick { gap: 12px; font-size: var(--m-fs-sub); }
+    .set-pick input { width: 30px; height: 30px; border-radius: 50%; }
+    .set-pick input::-webkit-color-swatch { border-radius: 50%; }
+    .set-pick input::-moz-color-swatch { border-radius: 50%; }
     .set-picks.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .set-row { gap: 14px; }
+    .set-memory li { min-height: 48px; padding: 8px 6px 8px 14px; border-radius: var(--m-r-inner); font-size: var(--m-fs-sub); }
+    .set-icon-button { width: 36px; height: 36px; border-radius: 50%; }
+    .set-icon-button .icon { width: 18px; height: 18px; }
+    .set-empty, .set-error { font-size: var(--m-fs-sub); }
+    .legal-body { padding: 0 20px 24px; }
+    .legal-body h3 { font-size: var(--m-fs-body); }
+    .legal-body p { font-size: var(--m-fs-sub); line-height: 1.5; }
+    /* Delete ride? as an iOS alert: centred words, two capsules side by side */
+    .confirm-dialog { width: min(320px, 100%); padding: 24px 20px 16px; border-radius: 34px; text-align: center; }
+    .confirm-dialog h2 { font-size: var(--m-fs-body); }
+    .confirm-dialog p { font-size: var(--m-fs-sub); line-height: 1.4; }
+    .cd-actions { gap: 10px; margin-top: 20px; }
+    .cd-actions button { flex: 1; height: 48px; border: 0; border-radius: 24px; background: var(--fill); font-size: var(--m-fs-body); font-weight: 600; }
+    /* Signing in, as a sheet's card: capsule fields and buttons, 17pt */
+    .auth-backdrop { padding: 10px; }
+    .auth-modal { padding: 28px 20px 20px; border-radius: 34px; }
+    .auth-modal h2 { font-size: 22px; }
+    .auth-modal p { font-size: var(--m-fs-sub); }
+    .auth-modal label { font-size: var(--m-fs-sub); }
+    .auth-modal input { height: 50px; padding: 0 18px; border-radius: 25px; font-size: var(--m-fs-body); }
+    .auth-modal button:not(.auth-close) { min-height: 50px; border: 0; border-radius: 25px; font-size: var(--m-fs-body); font-weight: 600; }
+    .auth-close { width: 40px; height: 40px; border-radius: 50%; }
 }
 
 :root[data-theme="dark"] .dialog-backdrop { background: rgba(0, 0, 0, 0.5); }
@@ -1995,6 +2212,12 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 .mb-options b { display: block; font-size: 14px; font-weight: 550; }
 .mb-options small { display: block; margin-top: 1px; font-size: 12px; color: var(--ink-4); }
 .mb-options .icon { flex: none; color: var(--ink-2); }
+/* the states still being built: under a heading, greyed, each with a lock; pressed, it says so */
+.mb-soon { padding-bottom: 4px; border-top: 1px solid var(--line); }
+.mb-soon h3 { margin: 0; padding: 10px 14px 2px; font-size: 12px; font-weight: 600; color: var(--ink-4); }
+.mb-options button.locked { color: var(--ink-4); cursor: default; }
+.mb-options button.locked .icon { color: var(--ink-4); opacity: 0.8; }
+.mb-options button.locked small { color: var(--ink-3); animation: fade-in 180ms ease both; }
 .mb-empty { margin: 0; padding: 12px; font-size: 13px; color: var(--ink-4); }
 .mb-layer { padding: 9px 12px; border-bottom: 1px solid var(--line); }
 .mb-layer:last-child { border-bottom: 0; }
@@ -2052,6 +2275,19 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 }
 .help-menu a:focus-visible, .help-menu button:focus-visible { outline: none; background: var(--fill); }
 .help-menu hr { height: 1px; margin: 4px 0; border: 0; background: var(--line); }
+/* Presentation mode in Help: a switch row (the Settings switch, turned by the row's aria-checked), a note under it, and
+   once on, what was warmed */
+.help-menu .help-showcase > button { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.help-menu .help-showcase > button:disabled { cursor: default; }
+.help-showcase > button > .spinner { margin-right: 11px; }
+.help-showcase > button[aria-checked="true"] .toggle i { background: var(--graphite); }
+.help-showcase > button[aria-checked="true"] .toggle i::after { transform: translateX(16px); }
+.help-note { margin: 0 12px 4px; font-size: 12px; line-height: var(--lead-tight); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.help-note.error { color: var(--danger); }
+.help-steps { display: grid; gap: 2px; margin: 0 12px 6px; padding: 0; list-style: none; font-size: 12px; color: var(--ink-3); }
+.help-steps li { display: flex; align-items: center; gap: 5px; }
+.help-steps li[data-ok="true"] svg { color: var(--ink); }
+.help-steps li[data-ok="false"] { color: var(--danger); }
 
 /* The account card's picture: pressing it chooses another (like Google's), a camera badge on its corner */
 .ac-photo { position: relative; flex: none; padding: 0; border: 0; border-radius: 50%; background: none; transition: transform 160ms var(--press); }
@@ -2095,7 +2331,6 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     --surface-2: #232325;
     --sidebar: #1c1c1e;
     --frost: rgba(34, 34, 36, 0.86);
-    --frost-strong: rgba(32, 32, 34, 0.94);
     --page: #161617;
     --home: #121213;
     --ring: rgba(255, 255, 255, 0.45);
@@ -2149,17 +2384,19 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 :root[data-theme="dark"] .route-details > span::before { background: rgba(255, 255, 255, 0.1); }   /* --line is the card's own grey */
 
 /* ---- The tour (components/Tutorial.jsx) ---------------------------------------------------------------------------
-   The page dims, except the parts a step is about: they are lit as they are, to their own edges and corners, with nothing
-   round them, the light fading softly into the dim just past their edges (a route on the map lights along its line). From one step to the next the lit places fade (out, and in
-   at the next parts), and nothing glides. Only the parts the step asks to press can be pressed (.tour-block covers the rest). The card is a floating panel (the same surface, corners and shadow as
-   the others). */
+   The page dims, except the parts a step is about: each is lit the same way, a cut-out a few pixels past it all round with a
+   clean edge (so every lit part is as bright as the next, and no text sits half in the light); a route on the map lights along
+   its line, softly. A part is lit once it is in place, and the card comes in with the light. From one step to the next the lit
+   places fade (out, and in at the next parts), and nothing glides. Only the parts the step asks to press can be pressed
+   (.tour-block covers the rest). The card is a floating panel (the same surface, corners and shadow as the others). */
 .tour { position: fixed; inset: 0; z-index: 1500; pointer-events: none; }
 .tour-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .tour-dim { fill: rgba(12, 12, 16, 0.5); pointer-events: none; transition: fill 320ms ease; }
 .tour[data-dim="off"] .tour-dim { fill: rgba(12, 12, 16, 0); }
 .tour-hole { fill: #000000; opacity: 0; transition: opacity 220ms ease; }
 .tour-hole.on { opacity: 1; }
-.tour-hole.line { fill: none; stroke: #000000; stroke-width: 18px; stroke-linecap: round; stroke-linejoin: round; }
+/* a route's light: a little wider than the route drawn, softened at its edge (Tutorial: tour-soft) */
+.tour-hole.line { fill: none; stroke: #000000; stroke-width: 26px; stroke-linecap: round; stroke-linejoin: round; }
 .tour-block { fill: transparent; pointer-events: all; }
 /* routes on the map a step is about (in the map's overlay): traced for the tour to light, not drawn */
 .tour-traces { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
@@ -2170,64 +2407,65 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
    map step aside: the light along a line would cut across them */
 :root:is([data-tour-step="compare"], [data-tour-step="changed"]) :is(.shot, .route-info) { visibility: hidden; }
 
+/* waits unseen until its part is lit, then comes in with the light, rising a little into place */
 .tour-card {
-    position: fixed; left: 0; top: 0; width: min(344px, calc(100vw - 20px)); pointer-events: auto; overflow: hidden;
+    position: fixed; left: 0; top: 0; width: min(388px, calc(100vw - 20px)); pointer-events: auto; overflow: hidden;
     background: var(--surface); color: var(--ink); border-radius: var(--r-lg); box-shadow: var(--hairline), var(--float-lg);
-    animation: tour-card-in 220ms ease-out both;
+    opacity: 0;
 }
-@keyframes tour-card-in { from { opacity: 0; } }
+.tour-card[data-ready] { opacity: 1; animation: tour-card-in 260ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+@keyframes tour-card-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
 .tour-card[data-nudge="a"] { animation: tour-nudge-a 380ms var(--press); }
 .tour-card[data-nudge="b"] { animation: tour-nudge-b 380ms var(--press); }
 @keyframes tour-nudge-a { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
 @keyframes tour-nudge-b { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
 .tour-progress { height: 3px; background: var(--fill-2); }
 .tour-progress i { display: block; height: 100%; background: #f5a524; transform-origin: left; }
-.tour-in { padding: 14px 16px; }
+.tour-in { padding: 18px 20px 16px; }
 .tour-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--ink-4); }
-.tour-part { font-size: 11px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; }
-.tour-count { font-size: 12px; font-variant-numeric: tabular-nums; }
-.tour-title { margin: 6px 0 5px; font-size: 17px; font-weight: 650; line-height: var(--lead-tight); letter-spacing: var(--track-head); }
-.tour-body { margin: 0; font-size: 14.5px; line-height: var(--lead); letter-spacing: var(--track); color: var(--ink-2); }
-.tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.tour-part { font-size: 12px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; }
+.tour-count { font-size: 13px; font-variant-numeric: tabular-nums; }
+.tour-title { margin: 8px 0 6px; font-size: 20px; font-weight: 650; line-height: 1.25; letter-spacing: var(--track-head); }
+.tour-body { margin: 0; font-size: 16px; line-height: 1.5; letter-spacing: var(--track); color: var(--ink-2); }
+.tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
 .tour-grow { flex: 1; }
 .tour-skip {
-    padding: 6px 4px; border: 0; border-radius: var(--r-xs); background: none; font: inherit; font-size: 13.5px; color: var(--ink-4); cursor: pointer;
+    padding: 8px 4px; border: 0; border-radius: var(--r-xs); background: none; font: inherit; font-size: 15px; color: var(--ink-4); cursor: pointer;
     transition: color 160ms ease;
 }
 .tour-skip:hover { color: var(--ink); }
-.tour-go, .tour-do { height: 34px; padding: 0 16px; font-size: 14px; font-weight: 600; }
-.tour-chips { display: grid; gap: 6px; margin-top: 12px; }
-.tour-chip {
-    padding: 9px 12px; border: 0; border-radius: var(--r-md); background: var(--fill); box-shadow: var(--hairline);
-    font: inherit; font-size: 14px; line-height: var(--lead-tight); text-align: left; color: var(--ink); cursor: pointer;
-    transition: background 160ms ease, transform 160ms var(--press);
-}
-.tour-chip:hover { background: var(--fill-2); }
-.tour-chip:active { transform: scale(0.98); }
-.tour-chip:disabled { opacity: 0.5; cursor: default; transform: none; }
+.tour-go, .tour-do { height: 40px; padding: 0 18px; font-size: 15px; font-weight: 600; }
 /* how well routes fit, side by side: a bar each */
-.tour-compare { display: grid; gap: 7px; margin-top: 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--fill); }
-.tour-compare-cap { font-size: 12px; font-weight: 600; color: var(--ink-4); }
-.tour-bar { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-2); }
+.tour-compare { display: grid; gap: 8px; margin-top: 14px; padding: 12px 14px; border-radius: var(--r-md); background: var(--fill); }
+.tour-compare-cap { font-size: 13px; font-weight: 600; color: var(--ink-4); }
+.tour-bar { display: grid; grid-template-columns: 104px 1fr 42px; align-items: center; gap: 10px; font-size: 14.5px; color: var(--ink-2); }
 .tour-bar[data-strong] { color: var(--ink); font-weight: 600; }
-.tour-bar-name { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tour-bar-name i { flex: none; width: 10px; height: 4px; border-radius: 2px; }
+.tour-bar-name { display: flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tour-bar-name i { flex: none; width: 12px; height: 4px; border-radius: 2px; }
 .tour-bar-track { height: 8px; border-radius: 4px; background: var(--fill-2); overflow: hidden; }
 .tour-bar-track b { display: block; height: 100%; border-radius: 4px; background: var(--ink-4); transform-origin: left; }
 .tour-bar[data-strong] .tour-bar-track b { background: #f5a524; }
 .tour-bar-num { text-align: right; font-variant-numeric: tabular-nums; }
-.tour-compare-note { margin: 2px 0 0; font-size: 12.5px; line-height: var(--lead-tight); color: var(--ink-4); }
-.tour-tray { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.tour-compare-note { margin: 2px 0 0; font-size: 13.5px; line-height: var(--lead-tight); color: var(--ink-4); }
+.tour-tray { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+/* the photo to drag: it keeps lifting and rocking (about once a second and a half), the way a thing that can be picked up
+   asks to be */
 .tour-photo {
-    flex: none; width: 116px; height: 78px; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; cursor: grab; touch-action: none;
+    flex: none; width: 132px; height: 88px; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; cursor: grab; touch-action: none;
     box-shadow: var(--hairline), 0 4px 12px rgba(0, 0, 0, 0.18); transition: opacity 160ms ease;
-    animation: tour-wiggle 2800ms ease-in-out 700ms infinite;
+    animation: tour-wiggle 1500ms cubic-bezier(0.45, 0, 0.55, 1) 300ms infinite;
 }
 .tour-photo img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .tour-photo[data-lifted] { opacity: 0.3; animation: none; }
-@keyframes tour-wiggle { 0%, 78%, 100% { transform: none; } 84% { transform: rotate(-3deg) translateY(-2px); } 90% { transform: rotate(2deg) translateY(-2px); } 95% { transform: none; } }
-.tour-tray-note { display: grid; gap: 4px; font-size: 13px; line-height: var(--lead-tight); color: var(--ink-4); }
-.tour-tray-note small { font-size: 11px; }
+@keyframes tour-wiggle {
+    0%, 62%, 100% { transform: none; }
+    10% { transform: translateY(-3px) rotate(-4deg) scale(1.03); }
+    22% { transform: translateY(-3px) rotate(3.5deg) scale(1.03); }
+    34% { transform: translateY(-2px) rotate(-2.5deg) scale(1.02); }
+    47% { transform: translateY(0) rotate(1deg); }
+}
+.tour-tray-note { display: grid; gap: 4px; font-size: 14.5px; line-height: var(--lead-tight); color: var(--ink-3); }
+.tour-tray-note small { font-size: 12px; color: var(--ink-4); }
 .tour-ghost {
     position: fixed; left: 0; top: 0; z-index: 1600; border-radius: var(--r-md); object-fit: cover; pointer-events: none;
     box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35); rotate: -3deg; scale: 1.05;
@@ -2245,211 +2483,409 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
 @keyframes tour-ripple { from { transform: scale(0.45); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
     .tour-ring i:last-child, .tour-photo { animation: none; }
+    .tour-card[data-ready] { animation: fade-in 200ms ease both; }
 }
 
 /* ---- Phone: the map under one ride sheet ------------------------------------------------------------------------
    One card holds the conversation and the message box. It glides between heights (--ease-sheet, the curve of a native
    sheet), follows a finger exactly while dragged, and slides away while the ends of the ride are picked. The bar of
    ride points sits at the top; the map's two buttons ride on the sheet's top edge (--sheet-live, set by the sheet). */
-.mobile-drawer-edge { display: none; }
 .desktop-points-editor { display: contents; }
 @keyframes m-drop { from { opacity: 0; transform: translateY(-10px) scale(0.98); } }
 @keyframes m-rise { from { opacity: 0; transform: translateY(14px); } }
 @keyframes m-fade { from { opacity: 0; } }
 @keyframes m-card { from { opacity: 0; transform: translateX(18px); } }
+@keyframes m-tools { from { opacity: 0; transform: translateY(4px); } }
 @media (max-width: 600px) {
-    .app[data-mobile] {
+    /* The phone's one system, as iOS and the apps built on it (Claude, ChatGPT, Google Maps):
+       Corners: moderate, as Claude's message box and iOS's cards: 28 for what floats over the map (the conversation card,
+         the street photo), 34 for a sheet (Settings, the phone's menus), 26 for a card inside one, 18 for a row inside a
+         card. Every control one line high (a button, a field, a chip, a selected row) is a capsule; every round button a
+         circle. Nothing keeps the computer's small square corners.
+       Type: iOS's sizes. 17 for what is read and pressed (the conversation, rows, buttons, fields), 15 for what is
+         secondary (thinking, hints, details), 13 for notes, 12 the least; titles 17 semibold.
+       Icons: 22 in the round buttons (48 over the map, 40 elsewhere) and rows, 20 in small buttons, 16 for chevrons;
+         nothing pressed is under 44px.
+       Motion: sheets on --ease-sheet; a press sinks at once (scale 0.96) and comes back in 160ms.
+       (On :root too: the sheets are portalled out of the app.) */
+    :root, .app[data-mobile] {
         --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1); --sheet-dur: 420ms;
-        --m-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 20px rgba(0, 0, 0, 0.10);
+        --ease-keyboard: cubic-bezier(0.38, 0.7, 0.125, 1); --keyboard-dur: 380ms;     /* close to iOS's keyboard curve */
+        --m-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.04), 0 2px 6px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.10);
         --m-accent: #2f6bff;
+        --m-gap: 10px;
+        --m-r-screen: 55px; --m-r-peek: 36px; --m-r-float: 28px; --m-r-sheet: 34px; --m-r-typing: 28px; --m-r-card: 26px; --m-r-inner: 18px;
+        --m-fs-body: 17px; --m-lh-body: 1.36; --m-fs-sub: 15px; --m-fs-note: 13px; --m-fs-min: 12px;
+        --m-icon: 22px; --m-icon-sm: 20px; --m-icon-xs: 16px;
+        --m-ground: #f2f2f7;            /* a sheet's grey, under its white cards (iOS's grouped background) */
+        --m-separator: rgba(60, 60, 67, 0.16);
     }
+    :root[data-theme="dark"] { --m-ground: #1a1a1c; --m-separator: rgba(255, 255, 255, 0.1); }
     /* Not position: fixed here: Safari 26 fills the strip behind the status bar with the colour of a fixed box touching
        the top of the screen; an ordinary one (absolute, on a page that cannot scroll) lets the map show through it */
     :is(html, body):has(.mobile-sheet) { height: 100%; overflow: hidden; overscroll-behavior: none; }
     .app[data-mobile][data-view="map"] { position: absolute; left: 0; right: 0; top: var(--mobile-top, 0px); height: var(--mobile-layout-h, 100dvh); overflow: hidden; }
     .app[data-mobile] .icon { display: block; flex-shrink: 0; }
 
-    /* The sheet */
+    /* The conversation card (MobileRideSheet). Closed (and while typing) it floats, every corner rounded, a little above
+       the bottom (or the keyboard); open it runs to the bottom edge, full width, its top corners rounded. Height, top and
+       the edges glide on the iOS sheet curve, with no bounce; a finger on its top bar moves it exactly. */
     .mobile-sheet {
         position: fixed; z-index: 8; left: 0; right: 0;
         display: flex; flex-direction: column; min-height: 0; overflow: hidden;
-        background: var(--surface); color: var(--ink); border-radius: 22px 22px 0 0;
+        background: var(--surface); color: var(--ink); border-radius: var(--m-r-sheet) var(--m-r-sheet) 0 0;
         box-shadow: 0 -1px 0 rgba(0, 0, 0, 0.04), 0 -8px 30px rgba(0, 0, 0, 0.12); isolation: isolate;
         will-change: height, top, transform;
-        transition: height var(--sheet-dur) var(--ease-sheet), top var(--sheet-dur) var(--ease-sheet),
-            padding-bottom var(--sheet-dur) var(--ease-sheet), transform var(--sheet-dur) var(--ease-sheet), opacity 240ms ease;
+        transition: height var(--sheet-dur) var(--ease-sheet), top var(--sheet-dur) var(--ease-sheet), left var(--sheet-dur) var(--ease-sheet),
+            right var(--sheet-dur) var(--ease-sheet), border-radius var(--sheet-dur) var(--ease-sheet), box-shadow 300ms ease,
+            transform var(--sheet-dur) var(--ease-sheet), opacity 240ms ease;
     }
+    .mobile-sheet[data-floating] {
+        left: var(--m-gap); right: var(--m-gap); border-radius: var(--m-r-float);
+        box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.12);
+    }
+    /* with the keyboard it rises and settles with the keyboard's own curve; the rise is a transform (MobileRideSheet), so
+       it runs on the compositor and starts on the frame of the tap */
+    .mobile-sheet[data-typing] {
+        transition-duration: var(--keyboard-dur); transition-timing-function: var(--ease-keyboard);
+    }
+    /* while typing the news line stays, one line: the way into the conversation (a tap opens it, the keyboard stays) */
+    .mobile-sheet[data-typing]:not([data-open]) .sheet-news { min-height: 40px; padding-top: 10px; padding-bottom: 2px; }
+    .mobile-sheet[data-typing]:not([data-open]) .sheet-news span { -webkit-line-clamp: 1; line-clamp: 1; }
     .mobile-sheet[data-dragging] { transition: none; }
-    .mobile-sheet[data-away] { transform: translateY(calc(100% + 24px)); opacity: 0; pointer-events: none; }
-    .sheet-head { flex: none; height: 28px; position: relative; user-select: none; -webkit-user-select: none; cursor: grab; touch-action: none; }
-    .mobile-sheet[data-dragging] .sheet-head { cursor: grabbing; }
-    .sheet-grip { position: absolute; top: 0; left: calc(50% - 44px); width: 88px; height: 28px; padding: 0; border: 0; background: transparent; cursor: inherit; display: grid; place-items: center; }
-    .sheet-grip i { display: block; width: 38px; height: 5px; border-radius: 3px; background: var(--ink-4); opacity: 0.45; transition: opacity 200ms ease, width 200ms ease; }
-    .mobile-sheet[data-dragging] .sheet-grip i { opacity: 0.8; width: 46px; }
+    .mobile-sheet[data-away] { opacity: 0; pointer-events: none; }      /* slid off the bottom (its transform: MobileRideSheet) */
 
+    /* Its top bar: closed, the news line (a tap opens it, its ⌃ says so); open, only the grip (a drag down there, or a
+       tap, closes it), as iOS's sheets */
+    .sheet-bar { flex: none; position: relative; user-select: none; -webkit-user-select: none; touch-action: none; }
+    .sheet-news {
+        display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 12px 20px 4px 22px; border: 0;
+        background: transparent; color: var(--ink-2); font: inherit; font-size: 16px; line-height: 1.35; text-align: left;
+        -webkit-tap-highlight-color: transparent; transition: opacity 200ms ease;
+    }
+    .sheet-news span { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+    .sheet-news > .icon { flex: none; width: var(--m-icon-sm); height: var(--m-icon-sm); color: var(--ink-4); transform: rotate(180deg); }
+    /* the dot, and the wheel turning in its place while the app works: one 20px place, so the words never move */
+    .sheet-news .spinner { flex: none; width: 20px; height: 20px; color: var(--ink-2); }
+    .sheet-news-dot { flex: none; width: 12px; height: 12px; margin: 0 4px; border-radius: 50%; background: var(--m-accent); opacity: 0.85; }
+    .sheet-news[data-warn] { color: var(--danger); }
+    .sheet-news[data-warn] .sheet-news-dot { background: var(--danger); }
+    .sheet-news:active { opacity: 0.6; }
+    /* a route tapped on the map, not chosen yet: the line chooses it (a tick in the dot's place); its ⌃ still opens */
+    .sheet-choose-row { display: flex; align-items: center; }
+    .sheet-choose-row > .sheet-news { flex: 1; min-width: 0; padding-right: 8px; color: var(--ink); font-weight: 600; }
+    .sheet-choose-tick {
+        flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -1px; border-radius: 50%;
+        background: var(--m-accent); color: #fff;
+    }
+    .sheet-choose-tick .icon { width: 15px; height: 15px; stroke-width: 2.4; }
+    .sheet-choose-row small { margin-left: 6px; font-weight: 400; color: var(--ink-3); }
+    .sheet-open {
+        flex: none; display: grid; place-items: center; width: 52px; min-height: 48px; padding: 12px 20px 4px 8px; border: 0;
+        background: transparent; color: var(--ink-4); -webkit-tap-highlight-color: transparent;
+    }
+    .sheet-open .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); transform: rotate(180deg); }
+    .sheet-open:active { opacity: 0.6; }
+    .sheet-handle { position: absolute; left: 0; right: 0; top: 0; height: 30px; opacity: 0; pointer-events: none; transition: opacity 200ms ease; }
+    .sheet-grab {
+        position: absolute; inset: 0; display: block; width: 100%; padding: 0; border: 0; background: transparent; cursor: inherit;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .sheet-grip { position: absolute; top: 8px; left: calc(50% - 18px); width: 36px; height: 5px; border-radius: 3px; background: var(--ink-4); opacity: 0.35; transition: opacity 200ms ease, width 200ms ease, left 200ms ease; }
+    .mobile-sheet[data-dragging] .sheet-grip, .sheet-grab:active .sheet-grip { opacity: 0.7; width: 44px; left: calc(50% - 22px); }
+    .mobile-sheet[data-open] .sheet-news { position: absolute; left: 0; right: 0; top: 0; opacity: 0; pointer-events: none; }
+    .mobile-sheet[data-open] .sheet-handle { position: relative; opacity: 1; pointer-events: auto; cursor: grab; }
+    .mobile-sheet[data-open] .sheet-choose-row { position: absolute; left: 0; right: 0; top: 0; opacity: 0; pointer-events: none; }
+    .mobile-sheet[data-open] .sheet-choose-row > .sheet-news { position: static; }
+    .mobile-sheet[data-dragging] .sheet-handle { cursor: grabbing; }
+
+    /* The conversation: shown only open, where it only scrolls (a finger on it never moves the card) */
     .mobile-sheet .convo, .app[data-tone] .mobile-sheet .convo {
         position: relative; flex: 1; width: 100%; min-height: 0; height: auto; inset: auto; border-radius: 0;
-        transform: none; opacity: 1; visibility: visible; box-shadow: none; background: var(--surface);
-        backdrop-filter: none; -webkit-backdrop-filter: none; overflow: hidden; transition: none;
+        transform: none; opacity: 0; visibility: hidden; box-shadow: none; background: var(--surface);
+        backdrop-filter: none; -webkit-backdrop-filter: none; overflow: hidden; transition: opacity 160ms ease, visibility 0s linear 160ms;
     }
+    .mobile-sheet[data-open] .convo, .app[data-tone] .mobile-sheet[data-open] .convo { opacity: 1; visibility: visible; transition: opacity 260ms ease 60ms; }
+    /* (on its own: beside its -webkit- twin the build drops it, and Chrome kept blurring under an opaque sheet) */
+    .app[data-mobile] .mobile-sheet .convo { backdrop-filter: none; }
+    /* The Next compass sways a few times, then rests: an endless sway kept a phone drawing every frame */
+    .app[data-mobile] .next-sway { animation-iteration-count: 2; }
     .mobile-sheet .convo-close, .mobile-sheet :is(.convo-glow, .convo-flash, .ripple, .glow) { display: none; }
     .mobile-sheet .convo-scroll {
-        padding: 6px 20px 12px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-        mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
-        -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+        --fade-foot: 22px;      /* 24px from the sides: clear of the light's swells (.sg-swell, 18px) */
+        padding: 2px 24px 18px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+        mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - var(--fade-foot)), transparent 100%);
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - var(--fade-foot)), transparent 100%);
     }
-    .mobile-sheet .convo-text { font-size: 15.5px; line-height: 1.5; }
+    /* scrolled up from the newest line: the foot of the conversation fades out further, so ↓ sits on a clear strip (as a
+       scroll edge does on iOS) instead of on the words */
+    .mobile-sheet[data-behind] .convo-scroll { --fade-foot: 64px; }
     .mobile-sheet .convo-text > * { animation: m-rise 360ms var(--ease-sheet) both; }
-    .mobile-setup-guide { font-size: 15.5px; line-height: 1.5; margin: 6px 0; color: var(--ink); animation: m-fade 260ms ease both; }
+    .mobile-setup-guide { font-size: var(--m-fs-body); line-height: var(--m-lh-body); margin: 6px 0; color: var(--ink); animation: m-fade 260ms ease both; }
+    /* away from the newest line: ↓ above the message box goes back there */
+    .sheet-latest {
+        position: absolute; z-index: 20; left: calc(50% - 20px); bottom: calc(var(--foot-h, 64px) + 8px); width: 40px; height: 40px; padding: 0;
+        display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--surface); color: var(--ink-2);
+        box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 4px 14px rgba(0, 0, 0, 0.14);
+        opacity: 0; transform: translateY(8px) scale(0.8); pointer-events: none; transition: opacity 180ms ease, transform var(--spring-pop-dur) var(--spring-pop);
+    }
+    .sheet-latest .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); }
+    .sheet-latest[data-shown] { opacity: 1; transform: none; pointer-events: auto; }
+    .sheet-latest:active { transform: scale(0.92); }
+    .sheet-safe { position: absolute; width: 0; height: env(safe-area-inset-bottom, 0px); visibility: hidden; pointer-events: none; }
 
-    /* The message box: one rounded row, "+" · words · preferences · send (as in the mockup) */
-    .sheet-footer { flex: none; padding: 6px 14px max(10px, env(safe-area-inset-bottom)); background: var(--surface); }
+    /* The message box: one rounded row, "+" · words · send. While typing it has two rows: the words, then its tools ("+",
+       how to search, send), which come in a moment after the box has risen with the keyboard */
+    .sheet-footer { flex: none; padding: 8px; background: var(--surface); transition: padding var(--sheet-dur) var(--ease-sheet); }
+    .mobile-sheet[data-open]:not([data-typing]) .sheet-footer { padding: 6px 16px max(10px, env(safe-area-inset-bottom)); }
     .sheet-footer .composer-shell { animation: none; }
     .sheet-footer .composer, .sheet-footer .composer.has-tools {
         display: flex; align-items: flex-end; gap: 2px; min-height: 50px; padding: 5px 5px 5px 4px;
         border-radius: 25px; background: var(--fill); box-shadow: none; transition: background 200ms ease, box-shadow 200ms ease;
     }
-    .sheet-footer .composer:focus-within { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line), 0 2px 10px rgba(0, 0, 0, 0.06); }
+    .sheet-footer .composer:focus-within { background: var(--fill); box-shadow: none; }
     .sheet-footer .composer-field { flex: 1; min-width: 0; align-self: center; padding: 0 4px; }
     .sheet-footer .composer-field { position: relative; }
     /* a hidden copy of the placeholder, set like the text, to size an empty box (Composer) */
     .composer-hint-measure {
         position: absolute; left: 4px; right: 4px; top: 0; visibility: hidden; pointer-events: none;
-        font-size: 16px; line-height: 22px; padding: 9px 0; white-space: pre-wrap; overflow-wrap: break-word;
+        font-size: 17px; line-height: 22px; padding: 9px 0; white-space: pre-wrap; overflow-wrap: break-word;
     }
+    /* one row until it is typed in, as Claude's: the hint never wraps there */
+    .mobile-sheet:not([data-typing]) .composer-hint-measure { white-space: nowrap; overflow: hidden; }
+    .mobile-sheet:not([data-typing]) .sheet-footer .composer textarea { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sheet-footer .composer textarea { transition: height 200ms var(--ease-sheet); }
     .sheet-footer .composer textarea {
-        display: block; width: 100%; font-size: 16px; line-height: 22px; min-height: 22px; padding: 9px 0; max-height: min(110px, 16dvh);
-        color: var(--ink); -webkit-text-fill-color: currentColor; caret-color: var(--m-accent);
+        display: block; width: 100%; font-size: 17px; line-height: 22px; min-height: 22px; padding: 9px 0; max-height: 110px;
+        color: var(--ink); -webkit-text-fill-color: currentColor; caret-color: var(--m-accent); letter-spacing: -0.01em;
     }
-    .sheet-footer .composer textarea::placeholder { color: var(--ink-4); -webkit-text-fill-color: var(--ink-4); opacity: 1; }
-    .sheet-footer .attach, .sheet-footer .send, .sheet-footer .search-pill {
+    .sheet-footer .composer textarea::placeholder { color: var(--ink-4); -webkit-text-fill-color: var(--ink-4); opacity: 1; white-space: nowrap; text-overflow: ellipsis; }
+    .sheet-footer .attach, .sheet-footer .send {
         flex: none; width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 50%; display: grid; place-items: center;
         transition: background 180ms ease, color 180ms ease, transform 160ms ease;
     }
-    .sheet-footer :is(.attach, .send, .search-pill):active:not(:disabled) { transform: scale(0.9); }
-    .sheet-footer .attach, .sheet-footer .search-pill, .app[data-tone="light"] .sheet-footer .search-pill { background: transparent; color: var(--ink-3); border: 0; text-shadow: none; }
+    .sheet-footer .attach .icon { width: var(--m-icon); height: var(--m-icon); }
+    .sheet-footer .send .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); }
+    .sheet-footer :is(.attach, .send, .search-pill):active:not(:disabled) { transform: scale(0.92); }
+    .sheet-footer .attach { background: transparent; color: var(--ink-3); border: 0; }
     .sheet-footer .composer-tools { flex: none; order: 2; }
     .sheet-footer .send { order: 3; background: var(--m-accent); color: #fff; }
     .sheet-footer .send:disabled { background: var(--line); color: var(--ink-4); }
+    /* while the app works: the round button with a square in it (Composer) */
+    .sheet-footer .send[data-running] { background: var(--m-accent); color: #fff; }
+    .send-stop { display: block; width: 12px; height: 12px; border-radius: 3px; background: currentColor; }
     .sheet-footer .search-menu { margin: 0; }
+    .sheet-footer .search-pill, .app[data-tone="light"] .sheet-footer .search-pill {
+        display: flex; align-items: center; gap: 5px; height: 40px; padding: 0 12px 0 12px; border: 0; border-radius: 20px;
+        background: transparent; color: var(--ink-2); font-size: var(--m-fs-sub); text-shadow: none; white-space: nowrap;
+        transition: background 180ms ease, transform 160ms ease;
+    }
+    .sheet-footer .search-pill b { font-weight: 600; }
+    .sheet-footer .search-pill span { color: var(--ink-4); opacity: 1; }
+    .sheet-footer .search-pill span::before { content: "· "; }
+    .sheet-footer .search-pill .icon { color: var(--ink-4); }
     .sheet-footer .attachment { margin: 4px 0 2px; }
+    .mobile-sheet:not([data-typing]) .sheet-footer .composer-tools { display: none; }
+    /* typing: the card is the box (white on white, as Claude's), the words over a row of its tools */
+    .mobile-sheet[data-typing] .sheet-footer { padding: 6px; }
+    .mobile-sheet[data-typing] .sheet-footer .composer { flex-wrap: wrap; align-items: center; row-gap: 0; padding: 4px 4px 4px 2px; background: transparent; }
+    .mobile-sheet[data-typing] .sheet-footer .composer-field { order: -1; flex: 1 0 100%; padding: 4px 12px 2px; }
+    .mobile-sheet[data-typing] .sheet-footer .composer-tools { margin-right: auto; }
+    .mobile-sheet[data-typing] .sheet-footer :is(.attach, .composer-tools, .send) { animation: m-tools 260ms var(--ease-sheet) 60ms both; }
 
-    /* The bar of ride points, and the editor that drops from it */
+    /* The ride's points: one row at the top (RoutePicker, as on a computer). The chip being typed in takes nearly all of it
+       (the others keep their marks), the places found drop below it, and + and × close the row */
     .app[data-mobile] .dock {
-        top: calc(env(safe-area-inset-top, 0px) + 12px); left: 64px; right: 12px; gap: 8px;
+        top: calc(env(safe-area-inset-top, 0px) + 12px); left: 68px; right: 12px; gap: 8px;
         transition: opacity 260ms ease, transform var(--sheet-dur) var(--ease-sheet);
     }
-    .app[data-mobile] .menu-button {
-        top: calc(env(safe-area-inset-top, 0px) + 12px); width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
-        border-radius: 14px; background: var(--surface); box-shadow: var(--m-shadow);
-        transition: opacity 240ms ease, transform 200ms ease;
+    .app[data-mobile] .route-picker { display: block; height: 48px; padding: 4px; border-radius: 24px; background: var(--surface); box-shadow: var(--m-shadow); }
+    .app[data-mobile] .rp-strip { height: 100%; gap: 4px; }
+    .app[data-mobile] .rp-chip, .app[data-mobile] .rp-chip[data-filled]:not(:focus-within) {
+        height: 40px; min-width: 40px; border-radius: 20px; touch-action: manipulation; cursor: pointer; -webkit-tap-highlight-color: transparent;
     }
-    .app[data-mobile] .menu-button:active { transform: scale(0.94); }
-    .mobile-pointbar {
-        display: flex; align-items: center; height: 44px; width: 100%; border-radius: 22px; padding: 0 4px 0 6px;
-        background: var(--surface); box-shadow: var(--m-shadow); color: var(--ink);
+    .app[data-mobile] .rp-chip[data-armed] { box-shadow: 0 0 0 1.5px var(--m-accent); }
+    .app[data-mobile] .rp-chip[data-editing] { flex-grow: 14; background: var(--surface); box-shadow: 0 0 0 1.5px var(--m-accent); }
+    .app[data-mobile] .rp-chip[data-filled]:not(:focus-within) input { cursor: pointer; }
+    /* a chip held a moment lifts and follows the finger (RoutePicker): the browser may not take that touch for a pan,
+       nor select the name or show its callout */
+    .app[data-mobile] .rp-chip[data-filled]:not([data-editing]) { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+    .app[data-mobile] .rp-chip[data-dragging] { background: var(--surface); box-shadow: 0 0 0 1.5px var(--m-accent), 0 8px 22px rgba(0, 0, 0, 0.2); }
+    /* the first tap opens a chip (RoutePicker): its field takes taps, and brings up the keyboard, only once it is open */
+    .app[data-mobile] .rp-chip:not([data-editing]) input { pointer-events: none; }
+    .app[data-mobile] .rp-in input { font-size: 16px; }
+    .app[data-mobile] .rp-in { gap: 8px; padding: 0 10px; }
+    .app[data-mobile] .rp-chip[data-editing] .rp-in input { padding-right: 34px; cursor: text; }
+    .app[data-mobile] .rp-badge { width: 20px; height: 20px; }
+    /* × clears the open chip's place (or removes its stop): only there, finger-sized */
+    .app[data-mobile] .rp-x { width: 32px; height: 32px; right: 4px; border-radius: 50%; font-size: 18px; box-shadow: none; }
+    .app[data-mobile] .rp-chip:not([data-editing]) .rp-x { opacity: 0; pointer-events: none; }
+    .app[data-mobile] .rp-chip[data-editing] .rp-x { opacity: 1; pointer-events: auto; background: var(--surface); }
+    /* Same as start: a round button with only its mark (its name shows while a finger rests on it: .press-name) */
+    .app[data-mobile] .rp-same {
+        width: 34px; height: 34px; padding: 0; margin-right: -4px; justify-content: center; border-radius: 50%;
+        background: var(--surface); box-shadow: var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06); color: var(--ink-2);
+        -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation;
     }
-    .mobile-pointbar button {
-        display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1; min-width: 0; height: 40px; padding: 0 6px;
-        border: 0; border-radius: 18px; background: transparent; color: inherit; font: inherit; font-size: 14px;
-        transition: background 180ms ease, color 180ms ease;
+    .app[data-mobile] .rp-same span { display: none; }
+    /* with no destination yet, Same as start is the plain way back: solid, so it is seen */
+    .app[data-mobile] .rp-chip .rp-same, .app[data-mobile] .rp-chip:is(:focus-within, [data-armed]) .rp-same { background: var(--solid); color: var(--on-solid); box-shadow: none; }
+    /* a start or destination still to set: its outline gives a soft pulse, asking for it */
+    .app[data-mobile] .rp-chip:is([data-kind="origin"], [data-kind="destination"]):not([data-filled], [data-editing], [data-wanted], :focus-within)::after {
+        content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 1.5px var(--m-accent); pointer-events: none;
+        animation: rp-wanted 1.8s ease-in-out infinite;
     }
-    .mobile-pointbar button:active:not(:disabled) { background: var(--fill); }
-    .mobile-pointbar button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .mobile-pointbar button .icon { color: var(--m-accent); }
-    .mobile-pointbar :is(.mobile-add-stop, .mobile-clear-points) { flex: 0 0 40px; border-radius: 50%; padding: 0; }
-    .mobile-pointbar .mobile-clear-points { color: var(--ink-3); animation: m-fade 200ms ease both; }
-    .mobile-pointbar .mobile-add-stop .icon { color: var(--ink-2); }
-    .mobile-point-arrow { flex: none; color: var(--ink-4); }
-    .mobile-pointbar button[aria-expanded="true"] { color: var(--m-accent); background: color-mix(in srgb, var(--m-accent) 9%, transparent); }
-    .mobile-stop-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; animation: m-drop 280ms var(--ease-sheet) both; }
-    .mobile-stop-chips button {
-        flex: none; border: 0; border-radius: 18px; background: var(--surface); color: var(--ink); padding: 8px 14px; min-height: 38px;
-        font: inherit; font-size: 13px; box-shadow: var(--m-shadow); transition: transform 160ms ease, opacity 200ms ease;
+    .app[data-mobile] .rp-chip[data-editing] .rp-in input::placeholder { color: var(--ink-2); font-weight: 600; }
+    /* (no × in the chip: the room kept for it goes to the words) */
+    .app[data-mobile] .rp-chip[data-editing]:not(:has(.rp-x)) .rp-in input { padding-right: 0; }
+    .app[data-mobile] .rp-chip[data-editing]:not(:has(.rp-x)) .rp-here { margin-right: 0; }
+    .app[data-mobile] .status[data-ask] { font-size: 17px; font-weight: 650; }
+    @media (prefers-reduced-motion: reduce) { .app[data-mobile] .rp-chip::after { animation: none; } }
+    .press-name {
+        position: fixed; z-index: 2500; padding: 6px 11px; border-radius: 10px; background: rgba(20, 20, 22, 0.86); color: #ffffff;
+        font-size: var(--m-fs-sub, 15px); font-weight: 600; white-space: nowrap; pointer-events: none; transform-origin: 0 0;
+        animation: press-name-in var(--spring-pop-dur) var(--spring-pop) both;
     }
-    .mobile-stop-chips button:active { transform: scale(0.96); }
+    .press-name[data-side="right"] { transform-origin: 100% 0; }
+    @keyframes press-name-in { from { opacity: 0; transform: translateY(-4px) scale(0.86); } }
+    .app[data-mobile] .rp-chip:not([data-editing]) .rp-here, .app[data-mobile] .rp-chip:has(.rp-same) .rp-here { display: none; }
+    .app[data-mobile] .rp-chip[data-editing] .rp-here { width: 32px; height: 32px; margin-right: 30px; }
+    .app[data-mobile] .rp-chip[data-editing][data-kind="via"] .rp-here { margin-right: 30px; }
+    .app[data-mobile] .route-picker :is(.rp-add, .rp-clear, .rp-unfold) {
+        flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
+        background: transparent; color: var(--ink-2); animation: m-fade 200ms ease both; transition: background-color 180ms ease, transform 160ms ease;
+    }
+    .app[data-mobile] .route-picker :is(.rp-add, .rp-clear, .rp-unfold) .icon { width: var(--m-icon); height: var(--m-icon); }
+    .app[data-mobile] .route-picker .rp-unfold { color: var(--ink-3); }
+    .app[data-mobile] .route-picker .rp-clear { color: var(--ink-3); }
+    .app[data-mobile] .route-picker :is(.rp-add, .rp-clear, .rp-unfold):active:not(:disabled) { background: var(--fill); transform: scale(0.92); }
+    /* Unfolded (its ⌄): one point a line from the start to the destination, as Google Maps' directions, each a capsule with
+       its whole name at 17; under them "Add a place to pass", Clear and ⌃ (RoutePicker). The map's buttons and hint under
+       it step aside meanwhile. */
+    .app[data-mobile] .route-picker[data-list] { height: auto; padding: 8px; border-radius: var(--m-r-card); }
+    .app[data-mobile] .route-picker[data-list] .rp-strip { flex-direction: column; align-items: stretch; height: auto; gap: 6px; animation: m-drop 260ms var(--ease-sheet) both; }
+    .app[data-mobile] .route-picker[data-list] .rp-chip,
+    .app[data-mobile] .route-picker[data-list] .rp-chip[data-filled]:not(:focus-within) { flex: none; height: 52px; min-width: 0; border-radius: 26px; background: var(--fill); box-shadow: none; }
+    .app[data-mobile] .route-picker[data-list] .rp-chip:is([data-editing], [data-armed]) { background: var(--surface); box-shadow: 0 0 0 1.5px var(--m-accent); }
+    .app[data-mobile] .route-picker[data-list] .rp-chip[data-dragging] { background: var(--surface); box-shadow: 0 0 0 1.5px var(--m-accent), 0 8px 22px rgba(0, 0, 0, 0.18); }
+    .app[data-mobile] .route-picker[data-list] .rp-in { gap: 12px; padding: 0 16px; }
+    .app[data-mobile] .route-picker[data-list] .rp-in input { font-size: var(--m-fs-body); }
+    .app[data-mobile] .route-picker[data-list] .rp-badge { width: 22px; height: 22px; }
+    .app[data-mobile] .route-picker[data-list] .rp-chip[data-kind="via"]:not([data-editing]) .rp-x { opacity: 1; pointer-events: auto; background: transparent; }
+    .app[data-mobile] .route-picker[data-list] .rp-chip[data-kind="via"]:not([data-editing]) .rp-in input { padding-right: 34px; }
+    /* the handle at the end of each set line: a finger on it lifts the line at once (RoutePicker), as iOS's reorder
+       control; a long press anywhere on the line still works. On a stop it sits left of its × */
+    .app[data-mobile] .route-picker[data-list] .rp-grip {
+        flex: none; display: grid; place-items: center; width: 40px; height: 48px; margin-right: -10px; color: var(--ink-4);
+        touch-action: none; cursor: grab; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+    }
+    .app[data-mobile] .route-picker[data-list] .rp-chip[data-dragging] .rp-grip { color: var(--m-accent); cursor: grabbing; }
+    .app[data-mobile] .route-picker[data-list] .rp-chip[data-kind="via"]:not([data-editing]) .rp-grip { margin-right: 24px; }
+    .app[data-mobile] .route-picker[data-list] .rp-chip:not([data-editing]):has(.rp-grip) .rp-in input { padding-right: 0; }
+    .rp-list-foot { display: flex; align-items: center; gap: 4px; padding: 6px 0 0; animation: m-drop 260ms var(--ease-sheet) both; }
+    .rp-list-foot button { border: 0; font: inherit; -webkit-tap-highlight-color: transparent; transition: background-color 180ms ease, transform 160ms ease; }
+    .rp-foot-add {
+        flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px; border-radius: 22px;
+        background: transparent; color: var(--ink-2); font-size: var(--m-fs-body); text-align: left;
+    }
+    .rp-foot-add .icon { width: var(--m-icon); height: var(--m-icon); color: var(--ink-3); }
+    .rp-foot-clear { height: 40px; padding: 0 14px; border-radius: 20px; background: transparent; color: var(--ink-3); font-size: var(--m-fs-sub); }
+    .rp-fold { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--fill); color: var(--ink-2); }
+    .rp-fold .icon { width: var(--m-icon); height: var(--m-icon); transform: rotate(180deg); }
+    .rp-list-foot button:disabled { opacity: 0.4; }
+    .rp-list-foot button:active:not(:disabled) { background: var(--fill); transform: scale(0.96); }
+    /* the hint under the row goes; the map's buttons step down under the list, by as much as it grew (--rp-grow, RoutePicker),
+       one after another (Motion, below), and come back up the same way when it folds */
+    .app[data-mobile]:has(.route-picker[data-list]) .status { opacity: 0; pointer-events: none; }
+    .app[data-mobile]:has(.route-picker[data-list]) .map-corner .ctl-square { translate: 0 var(--rp-grow, 0px); }
+    .app[data-mobile] .rp-list {
+        top: calc(100% + 8px); left: 0; right: 0; bottom: auto; padding: 6px; border-radius: var(--m-r-card); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.16);
+        max-height: calc(var(--mobile-visible-h, 100dvh) - env(safe-area-inset-top, 0px) - 84px); overscroll-behavior: contain;
+        animation: m-drop 240ms var(--ease-sheet) both;
+    }
+    .app[data-mobile] .rp-list button { min-height: 56px; padding: 10px 16px; border-radius: var(--m-r-inner); font-size: var(--m-fs-body); }
+    .app[data-mobile] .rp-list small { font-size: var(--m-fs-note); }
+    .app[data-mobile] .rp-tip { display: none; }
     /* Confirm (and Cancel) sit in the sheet, over the message box: full width, where the thumb is */
     .mobile-point-actions { display: flex; gap: 8px; padding: 2px 0 10px; animation: m-rise 320ms var(--ease-sheet) both; }
     .mobile-point-actions button {
-        flex: 1; min-height: 48px; border: 0; border-radius: 24px; font: inherit; font-size: 15px; font-weight: 600;
+        flex: 1; min-height: 50px; border: 0; border-radius: 25px; font: inherit; font-size: var(--m-fs-body); font-weight: 600;
         transition: transform 160ms ease, background 180ms ease;
     }
     .mobile-point-actions button:active { transform: scale(0.97); }
     .mobile-point-confirm { background: var(--m-accent); color: #fff; }
     .mobile-point-cancel { background: var(--fill); color: var(--ink-2); }
     .mobile-point-actions .mobile-point-cancel:only-child { flex: 0 1 auto; margin: 0 auto; padding: 0 28px; }
-    .mobile-points-editor { display: none; }
-    .app[data-points-expanded] .mobile-points-editor { display: block; animation: m-drop 300ms var(--ease-sheet) both; }
     .app[data-mobile][data-points-expanded] .dock { z-index: 9; visibility: visible; pointer-events: auto; opacity: 1; }
-    .mobile-points-editor {
-        position: relative; width: calc(100% + 52px); margin-left: -52px;
-        max-height: calc(var(--mobile-visible-h, 100dvh) - env(safe-area-inset-top, 0px) - 84px); overflow-y: auto; overscroll-behavior: contain;
-        border-radius: 20px; background: var(--surface); padding: 6px 12px 12px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.16);
-    }
-    .mobile-points-editor .route-picker { display: block; padding: 0; box-shadow: none; background: transparent; }
-    .mobile-points-editor .rp-strip { width: 100%; flex-wrap: wrap; }
-    .mobile-points-editor .rp-chip { flex: 1 0 100%; width: 100%; min-height: 50px; touch-action: auto; border-radius: 14px; }
-    .mobile-points-editor .rp-chip input { font-size: 16px; cursor: text; }
-    .mobile-points-editor .rp-in { min-height: 50px; }
-    .mobile-points-editor .rp-x { width: 36px; height: 36px; }
-    .mobile-points-editor .rp-list { position: static; width: 100%; max-height: none; margin: 8px 0 0; box-shadow: none; animation: m-fade 200ms ease both; }
-    .mobile-points-editor .rp-same { min-height: 40px; }
-    .mobile-point-editor-head { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: 13px; font-weight: 600; padding-left: 4px; }
-    .mobile-point-close { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; padding: 0; background: transparent; color: var(--ink-3); }
-    .mobile-point-close:active { background: var(--fill); }
-    /* a darker map behind the editor, so it reads as one step of its own */
-    .app[data-mobile] .map-area::after {
-        content: ""; position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.18); opacity: 0; pointer-events: none;
-        transition: opacity 260ms ease;
-    }
-    .app[data-mobile][data-points-expanded] .map-area::after { opacity: 1; }
 
-    /* The map's buttons: icons only, riding on the sheet's top edge */
+    /* The map's buttons: round, in a column under the ride's points (the conversation's card sends the lowest away first
+       where it comes up to them: MobileRideSheet) */
     .app[data-mobile] .map-corner {
-        right: 12px; width: 44px; align-items: center; gap: 10px;
-        bottom: calc(var(--sheet-live, var(--sheet-h, 220px)) + 12px);
-        transition: bottom var(--sheet-dur) var(--ease-sheet), opacity 240ms ease, transform 240ms ease;
+        top: calc(env(safe-area-inset-top, 0px) + 72px); bottom: auto; right: 12px; width: 48px; align-items: center; gap: 12px;
+        transition: opacity 240ms ease, transform 240ms ease;
     }
-    .app[data-mobile][data-sheet-moving] .map-corner { transition: opacity 240ms ease; }
     .app[data-mobile] .map-corner .ctl-square {
-        width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; display: grid; place-items: center; box-sizing: border-box;
-        border-radius: 14px; background: var(--surface); box-shadow: var(--m-shadow); color: var(--ink-2); transition: transform 160ms ease, background 180ms ease;
+        width: 48px; height: 48px; min-width: 48px; min-height: 48px; padding: 0; display: grid; place-items: center; box-sizing: border-box;
+        border: 0; border-radius: 50%; background: var(--surface); box-shadow: var(--m-shadow); color: var(--ink-2); transition: transform 160ms ease, background 180ms ease;
     }
+    .app[data-mobile] .map-corner .ctl-square :is(.icon, .photo-slash) { width: var(--m-icon); height: var(--m-icon); }
     .app[data-mobile] .map-corner .ctl-square:active { transform: scale(0.92); }
-    .app[data-mobile] .map-corner .ctl-square.on { color: var(--m-accent); }
+    .app[data-mobile] .map-corner .ctl-square.on, .app[data-mobile] .map-corner .photo-switch.on { color: var(--m-accent); background: var(--surface); box-shadow: var(--m-shadow); }
     .app[data-mobile] .map-corner .ctl-square { transition: transform 160ms ease, background 180ms ease, opacity 200ms ease, scale 200ms ease; }
     .app[data-mobile] .map-corner .ctl-square[data-tucked] { opacity: 0; scale: 0.85; pointer-events: none; }
+    /* The key to the heatmap (MapCorner's PhoneHeatKey): a round button that opens downwards into a column */
+    .app[data-mobile] .map-corner .ctl-square.heat-key {
+        position: relative; overflow: hidden; height: 48px; min-height: 48px; border-radius: 24px; color: inherit;
+        transition: height var(--spring-dur) var(--spring), min-height var(--spring-dur) var(--spring), transform 160ms ease, opacity 200ms ease, scale 200ms ease;
+    }
+    .app[data-mobile] .map-corner .ctl-square.heat-key[data-open] { height: 140px; min-height: 140px; }
+    .app[data-mobile] .map-corner .ctl-square.heat-key[data-off] { opacity: 0; scale: 0.85; pointer-events: none; }
+    .heat-key-ball {
+        position: absolute; left: 50%; top: 13px; width: 22px; height: 22px; margin-left: -11px; border-radius: 50%; background: var(--key-ball);
+        transition: opacity 160ms ease, scale 240ms var(--spring);
+    }
+    .heat-key-scale {
+        position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 11px 0;
+        opacity: 0; transition: opacity 160ms ease;
+    }
+    .heat-key-scale > * { flex: none; }
+    .heat-key-scale i { flex: 1 1 0; min-height: 0; width: 16px; border-radius: 8px; background: var(--key-bar); }
+    .heat-key-scale .icon:first-child { color: var(--key-good); }
+    .heat-key-scale .icon:last-child { color: var(--key-poor); }
+    .heat-key[data-open] .heat-key-ball { opacity: 0; scale: 0.6; }
+    .heat-key[data-open] .heat-key-scale { opacity: 1; transition-delay: 60ms; }
     .app[data-mobile] .map-controls { top: calc(env(safe-area-inset-top, 0px) + 68px); right: 12px; transition: opacity 240ms ease; }
     .app[data-mobile] .map-controls > .legend, .app[data-mobile] .traffic-legend, .app[data-mobile] .convo-tab { display: none; }
     .app[data-mobile] .mb-label, .app[data-mobile] .mb-chevron { display: none; }
     .app[data-mobile] .mb-button { width: 44px; height: 44px; justify-content: center; padding: 0; border-radius: 14px; box-shadow: var(--m-shadow); }
     .app[data-mobile] .status {
-        top: calc(env(safe-area-inset-top, 0px) + 66px); max-width: calc(100% - 80px); font-size: 12px; pointer-events: none;
+        top: calc(env(safe-area-inset-top, 0px) + 78px); max-width: calc(100% - 140px); font-size: var(--m-fs-sub); font-weight: 550; pointer-events: none;
         transition: opacity 240ms ease;
     }
 
     /* Out of the way: everything over the map while the sheet is at the top, the map buttons while points are picked */
-    .app[data-sheet-expanded] :is(.map-corner, .map-controls, .dock, .status),
-    .app[data-points-expanded] :is(.map-corner, .map-controls, .status),
+    .app[data-sheet-expanded] :is(.map-corner, .map-controls, .status),
+    .app[data-points-expanded] :is(.map-corner, .map-controls, .status:not([data-ask])),
+    .app[data-points-expanded]:has(.rp-list) .status,
     .app[data-map-tight] .map-controls {
         opacity: 0; pointer-events: none;
     }
-    .app[data-sheet-expanded] .dock { transform: translateY(-8px); }
-    .app[data-sheet-expanded] :is(.map-corner, .map-controls, .dock, .status) * { pointer-events: none; }
-    .app[data-points-expanded] .map-corner { transform: translateY(12px); }
-    /* little map left above the sheet: Layers goes (it is in Settings too); street photos and My location stay */
-    .app[data-map-tight] .map-corner > [data-map-layers] { display: none; }
+    .app[data-sheet-expanded] :is(.map-corner, .map-controls, .status) * { pointer-events: none; }
+    .app[data-points-expanded] .map-corner { transform: translateY(-8px); }
 
-    /* Route cards: side by side, swiped */
+    /* Route cards: side by side, swiped, each coming to rest in the middle (the one tapped on the map is brought there) */
     .app[data-mobile] .route-list {
         display: flex; gap: 10px; overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y;
-        padding: 4px 2px 12px; margin: 0 -20px; padding-inline: 20px; scroll-snap-type: x mandatory; scroll-padding-inline: 20px; scrollbar-width: none;
+        padding: 4px 0 12px; margin: 0 -24px; scroll-snap-type: x mandatory; scrollbar-width: none; container-type: inline-size;
     }
     .app[data-mobile] .route-list::-webkit-scrollbar { display: none; }
+    /* room before the first card and after the last, so they too can sit in the middle */
+    .app[data-mobile] .route-list::before, .app[data-mobile] .route-list::after {
+        content: ''; flex: 0 0 max(10px, calc((100cqi - min(74cqi, 280px)) / 2 - 10px));
+    }
     .app[data-mobile] .route-list li {
-        flex: 0 0 min(72%, 260px); min-width: 0; display: flex; flex-direction: column; scroll-snap-align: start;
-        border: 1px solid var(--line); border-radius: 16px; padding: 12px; background: var(--surface);
+        flex: 0 0 min(74cqi, 280px); min-width: 0; display: flex; flex-direction: column; scroll-snap-align: center;
+        border: 1px solid var(--line); border-radius: var(--m-r-card); padding: 16px 16px 14px; background: var(--surface);
         transition: border-color 220ms ease, box-shadow 220ms ease, transform 180ms ease;
         animation: m-card 380ms var(--ease-sheet) both;
     }
@@ -2459,55 +2895,261 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .app[data-mobile] .route-list li:has(> button[aria-pressed="true"]) { border-color: color-mix(in srgb, var(--m-accent) 55%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--m-accent) 18%, transparent); }
     .app[data-mobile] .route-list li:active { transform: scale(0.985); }
     .app[data-mobile] .route-list li > button { min-height: 44px; white-space: normal; margin: 0; }
-    .app[data-mobile] .route-list li > button:first-child { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0; background: transparent; box-shadow: none; }
+    .app[data-mobile] .route-list li > button:first-child { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 0; background: transparent; box-shadow: none; font-size: var(--m-fs-sub); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+    .app[data-mobile] .route-list .route-name { font-size: var(--m-fs-body); line-height: 1.3; }
+    .app[data-mobile] .route-list .route-name::before { width: 16px; height: 4px; margin-right: 9px; }
     .app[data-mobile] .route-list li > button[aria-pressed="true"] { background: transparent; box-shadow: none; }
     .app[data-mobile] .route-list li > button[aria-pressed="true"] .route-name { color: var(--m-accent); }
     .app[data-mobile] .route-list .mobile-route-choose {
-        align-self: stretch; width: 100%; margin: 10px 0 0; padding: 0 12px; display: flex; align-items: center; justify-content: center;
-        text-align: center; font-weight: 600; border-radius: 12px; background: var(--fill); color: var(--ink-2);
+        align-self: stretch; width: 100%; min-height: 44px; margin: 12px 0 0; padding: 0 12px; display: flex; align-items: center; justify-content: center;
+        text-align: center; font-size: 16px; font-weight: 600; border-radius: 22px; background: var(--fill); color: var(--ink-2);
         transition: background 200ms ease, color 200ms ease;
     }
     .app[data-mobile] .route-list .mobile-route-choose[aria-pressed="true"] { background: var(--m-accent); color: #fff; }
 
-    /* The rides drawer */
-    .app[data-mobile] .mobile-drawer-edge { display: block; position: absolute; left: 0; top: 0; bottom: var(--sheet-live, var(--sheet-h)); width: 22px; z-index: 7; touch-action: pan-y; }
-    .app[data-side="open"] .mobile-drawer-edge, .app[data-mobile][data-view="home"] .mobile-drawer-edge { display: none; }
-    .app[data-mobile] .sidebar { transition: transform var(--sheet-dur) var(--ease-sheet), box-shadow 300ms ease; }
-    .sidebar { touch-action: pan-y; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
-    /* the "⋯" of a ride: a small square centred in its row, with a finger-sized touch area around it that is not drawn */
-    .sidebar .side-more { width: 32px; height: 32px; margin-top: -16px; right: 6px; border-radius: 9px; }
+    /* The rides drawer, as in Claude's app: the screen (.stage) slides right as a card with rounded corners, leaving a strip
+       of it in view (64px), over the rides, which lie still underneath and brighten as they are uncovered (.drawer-dim). A
+       finger moves it (page.jsx: inline transform while it is down); the transition finishes from wherever it was left. */
+    /* Its corners are a clip-path (iOS does not round the map's own layers with overflow and border-radius), so its shadow
+       is a box of its own behind it (.stage-shadow), which moves with it; the clip stays while it slides back (page.jsx
+       data-drawer-clip), its corners squaring as it lands */
+    /* what shows past the card's rounded corners is the drawer's own colour, not the page's grey (a square grey corner) */
+    .app[data-mobile][data-view="map"] { background: var(--sidebar); }
+    .app[data-mobile][data-view="map"] .stage {
+        display: block; position: absolute; inset: 0; z-index: 11; overflow: hidden; isolation: isolate; background: #f1f3f4;
+        transition: transform 360ms var(--ease-sheet), clip-path 360ms var(--ease-sheet), -webkit-clip-path 360ms var(--ease-sheet);
+    }
+    .app[data-mobile][data-view="map"][data-drawer-clip] .stage { clip-path: inset(0 round 0px); -webkit-clip-path: inset(0 round 0px); }
+    .app[data-mobile][data-view="map"][data-side="open"] .stage, .app[data-mobile][data-view="map"][data-drawer-moving] .stage {
+        /* corners concentric with the ≡ button inside them (12 off the edges, 24 its radius), not the screen's */
+        clip-path: inset(0 round var(--m-r-peek)); -webkit-clip-path: inset(0 round var(--m-r-peek));
+    }
+    .app[data-mobile][data-view="map"][data-side="open"] :is(.stage, .stage-shadow) { transform: translateX(calc(100% - 64px)); }
+    .app[data-mobile][data-view="map"] .stage-shadow {
+        display: block; position: absolute; inset: 0; z-index: 11; border-radius: var(--m-r-peek); pointer-events: none; opacity: 0;
+        box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.10), -14px 0 44px rgba(0, 0, 0, 0.22);
+        transition: transform 360ms var(--ease-sheet), opacity 360ms ease;
+    }
+    .app[data-mobile][data-view="map"]:is([data-side="open"], [data-drawer-moving]) .stage-shadow { opacity: 1; }
+    .app[data-mobile] .sidebar {
+        z-index: 10; width: calc(100% - 64px); padding-bottom: max(12px, env(safe-area-inset-bottom)); border-right: 0; box-shadow: none;
+        transform: none; touch-action: pan-y; visibility: hidden; transition: visibility 0s linear 360ms;
+    }
+    .app[data-mobile][data-side="open"] .sidebar, .app[data-mobile][data-drawer-moving] .sidebar { visibility: visible; transition: none; }
+    .app[data-mobile] .drawer-dim {
+        display: block; position: absolute; top: 0; bottom: 0; left: 0; width: calc(100% - 64px); z-index: 10; pointer-events: none;
+        background: rgba(0, 0, 0, 0.42); transition: opacity 360ms var(--ease-sheet);
+    }
+    .app[data-mobile][data-side="open"] .drawer-dim { opacity: 0; }
+    .app[data-mobile][data-view="home"] .drawer-dim { display: none; }
+    .app[data-mobile] .drawer-edge { display: block; position: absolute; left: 0; top: 0; bottom: var(--sheet-live, var(--sheet-h)); width: 22px; z-index: 7; touch-action: pan-y; }
+    /* the map's credits are not on the map (the ride card covered them): they are in the rides drawer, under the tour */
+    .app[data-mobile] .map-credits { display: none; }
+    .app[data-mobile] .side-contact { text-decoration: none; }
+    .app[data-mobile] .side-credits { margin: 6px 14px 0; font-size: 12px; line-height: 1.45; color: var(--ink-4); }
+    .app[data-mobile] .side-credits a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+    .app[data-mobile] .drawer-catch { display: block; position: absolute; inset: 0; z-index: 30; visibility: hidden; touch-action: pan-y; }
+    .app[data-mobile][data-side="open"] .drawer-catch { visibility: visible; }
+    .app[data-mobile][data-side="open"] .drawer-edge { display: none; }
+    .app[data-mobile] .menu-button {
+        display: grid; place-items: center; position: absolute; z-index: 10; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 12px;
+        width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: var(--surface); color: var(--ink-2);
+        box-shadow: var(--m-shadow); transition: opacity 240ms ease, transform 160ms ease;
+    }
+    .app[data-mobile] .menu-button .icon { width: 24px; height: 24px; }
+    .app[data-mobile] .menu-button:active { transform: scale(0.92); }
+    /* The rides, as Claude's list of chats: 17pt rows that are capsules when pressed or open; the ⋯ only on the open ride
+       (a long press on any ride opens its menu, Sidebar.jsx). No collapse button: the drawer closes by a swipe or a tap
+       on the map. */
+    .app[data-mobile] .sidebar { padding-left: 12px; padding-right: 12px; }
+    .app[data-mobile] .side-top { height: 48px; margin-bottom: 6px; padding-left: 6px; }
+    .app[data-mobile] .side-top .side-icon { display: none; }
+    .app[data-mobile] .side-item { height: 48px; gap: 14px; padding: 0 14px; border-radius: 24px; font-size: var(--m-fs-body); }
+    .app[data-mobile] .side-item > .icon { width: var(--m-icon); height: var(--m-icon); }
+    .app[data-mobile] .side-item:active, .app[data-mobile] .side-ride:active:not(:disabled) { background: var(--fill); transform: none; }
+    .app[data-mobile] .side-rides { margin-top: 14px; }
+    .app[data-mobile] .side-rides h3 { margin: 0 14px 6px; font-size: var(--m-fs-note); font-weight: 600; color: var(--ink-4); }
+    .app[data-mobile] .side-rides ul { gap: 2px; }
+    .app[data-mobile] .side-ride { height: 46px; padding: 0 14px; border-radius: 23px; font-size: var(--m-fs-body); -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: background 150ms ease, transform 200ms var(--ease-sheet); }
+    .app[data-mobile] .side-ride.on { font-weight: 600; }
+    .app[data-mobile] .side-ride[data-pressing] { background: var(--fill); transform: scale(0.98); }
+    .app[data-mobile] .side-ride-row { --end: 0px; }
+    .app[data-mobile] .side-ride-row:is([data-current], [data-menu]) { --end: 30px; }
+    /* the "⋯" of the open ride: a circle in its row, with a finger-sized touch area around it that is not drawn */
+    .sidebar .side-more { width: 36px; height: 36px; margin-top: -18px; right: 6px; border-radius: 50%; }
+    .app[data-mobile] .side-more { opacity: 0; pointer-events: none; }
+    .app[data-mobile] .side-ride-row:is([data-current], [data-menu]) .side-more { opacity: 1; pointer-events: auto; }
+    .app[data-mobile] .side-more .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); }
+    .app[data-mobile] .side-icon { border-radius: 50%; }
     .sidebar .side-more::before { content: ""; position: absolute; inset: -6px; }
-    .side-scrim { touch-action: pan-y; }
-    .app[data-mobile] .side-scrim { background: rgba(0, 0, 0, 0.28); transition: opacity 320ms ease; }
+    .app[data-mobile] .side-divider { margin: 8px -12px 8px; }
+    .app[data-mobile] .side-account .avatar { width: 28px; height: 28px; font-size: 12px; }
+    .app[data-mobile] .side-account > .icon { width: var(--m-icon-xs); height: var(--m-icon-xs); }
+    .app[data-mobile] .side-auth-hint { margin: 0 14px 10px; max-width: none; font-size: var(--m-fs-sub); }
 
-    /* Ride preferences: a sheet of its own from the bottom */
-    .mobile-search-backdrop {
-        position: fixed; left: 0; right: 0; z-index: 100; display: flex; align-items: flex-end; justify-content: center;
-        background: rgba(0, 0, 0, 0.28); box-sizing: border-box; animation: m-fade 220ms ease both;
-    }
-    .mobile-search-dialog {
-        width: 100%; max-height: 88%; overflow-y: auto; overscroll-behavior: contain; padding: 10px 18px max(18px, env(safe-area-inset-bottom));
-        border-radius: 22px 22px 0 0; background: var(--surface); color: var(--ink); box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.14);
-        animation: m-sheet-in 380ms var(--ease-sheet) both;
-    }
-    .mobile-search-dialog::before { content: ""; display: block; width: 38px; height: 5px; margin: 0 auto 8px; border-radius: 3px; background: var(--ink-4); opacity: 0.45; }
-    .mobile-search-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .mobile-search-dialog h2 { margin: 0; font-size: 17px; }
-    .mobile-search-dialog h3 { margin: 18px 0 6px; font-size: 13px; color: var(--ink-4); }
-    .mobile-search-dialog button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 48px; padding: 10px 12px; border: 0; border-radius: 14px; background: transparent; color: inherit; font: inherit; text-align: left; transition: background 180ms ease; }
-    .mobile-search-dialog header button { width: 40px; height: 40px; min-height: 40px; padding: 0; justify-content: center; flex: none; border-radius: 50%; }
-    .mobile-search-dialog button[aria-checked="true"] { background: var(--fill); }
-    .mobile-search-dialog button[aria-checked="true"] .icon { color: var(--m-accent); }
-    .mobile-search-dialog button span { flex: 1; min-width: 0; }
-    .mobile-search-dialog b { font-size: 15px; }
-    .mobile-search-dialog small { display: block; margin-top: 4px; font-size: 12.5px; line-height: 1.45; color: var(--ink-4); overflow-wrap: anywhere; }
-    .mobile-search-dialog .icon { display: block; flex: none; }
-    .mobile-search-note { font-size: 13px; color: var(--ink-4); }
+    /* A ride's menu and the account card, as iOS's menus: a large rounded card, 17pt rows 48 high with the icon at the
+       end, a hairline between groups */
+    .ride-menu { width: 250px; padding: 6px; border-radius: var(--m-r-card); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 14px 44px rgba(0, 0, 0, 0.2); }
+    .ride-menu button { flex-direction: row-reverse; justify-content: space-between; height: 48px; padding: 0 16px; border-radius: var(--m-r-inner); font-size: var(--m-fs-body); }
+    .ride-menu button .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); color: var(--ink-2); }
+    .ride-menu button:active { background: var(--fill); }
+    .ride-menu button.danger:active { background: var(--danger-fill); }
+    .ride-menu hr { margin: 4px 10px; height: 0.5px; background: var(--m-separator); }
+    .account-card { padding: 20px 16px 14px; border-radius: var(--m-r-card); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 14px 44px rgba(0, 0, 0, 0.2); }
+    .ac-who b { font-size: var(--m-fs-body); }
+    .ac-who span { font-size: var(--m-fs-sub); }
+    .ac-warn { font-size: var(--m-fs-note); }
+    .ac-manage { height: 40px; padding: 0 18px; border-radius: 20px; font-size: var(--m-fs-sub); }
+    .ac-links { padding: 6px; }
+    .ac-links button { height: 48px; padding: 0 14px; border-radius: var(--m-r-inner); font-size: var(--m-fs-body); }
+    .ac-links button:active { background: var(--fill); }
+    .ac-links .icon, .ac-foot .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); }
+    .ac-foot button { height: 44px; border-radius: 22px; font-size: var(--m-fs-sub); }
 
-    /* Calm: no glows or shimmer on a phone */
+    /* A sheet (PhoneSheet: search options, the map), as Claude's model picker: 10px off the screen's sides and bottom,
+       corners concentric with the screen's, grey under white cards, over a screen dimmed a little. Never full screen. */
+    .phone-sheet-backdrop {
+        position: fixed; left: 0; right: 0; z-index: 100; background: rgba(0, 0, 0, 0.2);
+        animation: m-fade 240ms ease both; transition: opacity 280ms ease;
+    }
+    .phone-sheet-backdrop[data-leaving] { opacity: 0; }       /* still takes taps while it goes: none falls through to the map */
+    .phone-sheet {
+        position: absolute; left: 10px; right: 10px; bottom: 10px; max-height: calc(100% - env(safe-area-inset-top, 0px) - 24px);
+        display: flex; flex-direction: column; overflow: hidden; outline: none;
+        border-radius: var(--m-r-sheet); background: var(--m-ground); color: var(--ink);
+        box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 12px 48px rgba(0, 0, 0, 0.22);
+        animation: phone-sheet-in 440ms var(--ease-sheet) both; transition: transform 280ms var(--ease-sheet);
+    }
+    .phone-sheet[data-leaving] { transform: translateY(calc(100% + 24px)); }
+    .phone-sheet-head { position: relative; flex: none; display: grid; place-items: center; height: 76px; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .phone-sheet-grip { position: absolute; top: 7px; left: calc(50% - 18px); width: 36px; height: 5px; border-radius: 3px; background: var(--ink-5); opacity: 0.55; }
+    .phone-sheet-head h2 { margin: 6px 0 0; font-size: var(--m-fs-body); font-weight: 600; letter-spacing: -0.015em; }
+    .phone-sheet-x .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); }
+    .phone-row > .icon { width: var(--m-icon-xs); height: var(--m-icon-xs); }
+    .phone-row[aria-checked] > .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); color: var(--m-accent); }
+    .phone-sheet-x {
+        position: absolute; left: 14px; top: 20px; width: 44px; height: 44px; padding: 0; display: grid; place-items: center;
+        border: 0; border-radius: 50%; background: var(--surface); color: var(--ink-2); -webkit-tap-highlight-color: transparent;
+        box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.04), 0 2px 10px rgba(0, 0, 0, 0.10); transition: transform 160ms ease;
+    }
+    .phone-sheet-x:active { transform: scale(0.92); }
+    .phone-sheet-body {
+        flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+        padding: 2px 14px max(16px, calc(env(safe-area-inset-bottom, 0px) - 6px)); animation: m-fade 220ms ease both;
+    }
+    .phone-group + .phone-group { margin-top: 14px; }
+    .phone-card { background: var(--surface); border-radius: var(--m-r-card); overflow: hidden; }
+    .phone-row {
+        position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 12px 18px;
+        border: 0; background: transparent; color: inherit; font: inherit; text-align: left; -webkit-tap-highlight-color: transparent;
+        transition: background 150ms ease;
+    }
+    .phone-row + .phone-row::before { content: ""; position: absolute; top: 0; left: 18px; right: 0; height: 0.5px; background: var(--m-separator); }
+    button.phone-row:active:not(:disabled) { background: var(--fill); }
+    /* Location is off (LocationBlocked): what it means, the numbered steps in a card, Try again under them */
+    .loc-blocked-lead { margin: 0 8px 14px; font-size: 15px; line-height: 1.4; color: var(--ink-2); text-align: center; }
+    .loc-steps { margin: 0; padding: 0; list-style: none; }
+    .loc-steps .phone-row { align-items: flex-start; gap: 14px; }
+    .loc-step-n {
+        flex: none; width: 26px; height: 26px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center;
+        background: var(--m-accent); color: #fff; font-size: 14px; font-weight: 650;
+    }
+    .loc-blocked-actions { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; }
+    .loc-blocked-actions button {
+        height: 52px; border: 0; border-radius: var(--m-r-card); font: inherit; font-size: 17px; font-weight: 600;
+        touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+        transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+    .loc-blocked-actions button:active { transform: scale(0.97); }
+    .loc-retry { background: var(--solid); color: var(--on-solid); }
+    .loc-later { background: transparent; color: var(--ink-2); }
+    .phone-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .phone-row-text b { font-size: 17px; font-weight: 500; line-height: 1.3; letter-spacing: -0.015em; }
+    .phone-row-text small { font-size: 14px; line-height: 1.35; color: var(--ink-4); }
+    .phone-row-value { flex: none; font-size: 17px; color: var(--ink-4); }
+    .phone-row > .icon { flex: none; color: var(--ink-4); }
+    .phone-row[aria-checked="true"] > .icon { color: var(--ink); }
+    .phone-row .toggle i { width: 51px; height: 31px; }
+    .phone-row .toggle i::after { width: 27px; height: 27px; top: 2px; left: 2px; }
+    .phone-row .toggle[aria-checked="true"] i::after { transform: translateX(20px); }
+    .phone-note { margin: 8px 18px 0; font-size: 13px; line-height: 1.4; color: var(--ink-4); }
+
+    /* The conversation in iOS's sizes (the computer's are a step smaller): what is read at 17, what is secondary at 15, notes
+       at 13; every control a capsule at least 40 high; bubbles and cards concentric with the card */
+    .mobile-sheet .convo-text { gap: 14px; font-size: var(--m-fs-body); line-height: var(--m-lh-body); letter-spacing: -0.012em; }
+    .mobile-sheet .ask { max-width: 84%; padding: 10px 16px; border-radius: 22px; font-size: var(--m-fs-body); line-height: var(--m-lh-body); }
+    .mobile-sheet .ask-photo { border-radius: var(--m-r-inner); }
+    .mobile-sheet .msg-user:not(:first-child) { margin-top: 6px; }
+    .mobile-sheet .msg-actions { gap: 4px; margin: 4px 0 0 -10px; }
+    .mobile-sheet .msg-user .msg-actions { margin: 4px -10px 0 0; }
+    .mobile-sheet .msg-actions button { width: 40px; height: 40px; border-radius: 50%; color: var(--ink-4); }
+    .mobile-sheet .msg-actions button .icon { width: var(--m-icon-sm); height: var(--m-icon-sm); }
+    .mobile-sheet .msg-actions button:active { background: var(--fill); }
+    /* the thinking reads at the conversation's own size, only greyer */
+    .mobile-sheet .think-head { gap: 8px; min-height: 36px; padding: 4px 0; font-size: var(--m-fs-body); line-height: var(--m-lh-body); font-weight: 500; color: var(--ink-3); }
+    .mobile-sheet .think-head .icon { width: var(--m-icon-xs); height: var(--m-icon-xs); }
+    .mobile-sheet .think-head .spinner { width: 18px; height: 18px; }
+    .mobile-sheet .think-body ol { gap: 8px; padding-left: 14px; font-size: var(--m-fs-body); line-height: var(--m-lh-body); }
+    .mobile-sheet .think-body small { font-size: var(--m-fs-body); }
+    .mobile-sheet .answer.working { gap: 9px; font-size: var(--m-fs-body); }
+    .mobile-sheet .scores { max-width: none; gap: 4px; font-size: var(--m-fs-body); line-height: var(--m-lh-body); }
+    .mobile-sheet .recap { font-size: var(--m-fs-body); line-height: var(--m-lh-body); }
+    .mobile-sheet .guide, .mobile-sheet .next { font-size: var(--m-fs-body); line-height: var(--m-lh-body); }
+    .mobile-sheet .next { padding: 14px 16px 15px; border-radius: var(--m-r-card); column-gap: 12px; }
+    .mobile-sheet .next-title { font-size: var(--m-fs-body); line-height: 24px; }
+    .mobile-sheet .note { font-size: inherit; }
+    .mobile-sheet .note-tip { font-size: var(--m-fs-note); border-radius: 10px; padding: 6px 10px; }
+    .mobile-sheet .md h1, .mobile-sheet .md h2, .mobile-sheet .md h3, .mobile-sheet .md h4 { font-size: var(--m-fs-body); }
+    .mobile-sheet .md code { font-size: var(--m-fs-sub); }
+    .mobile-sheet .md > * { margin-bottom: 12px; }
+    .mobile-sheet .md ul, .mobile-sheet .md ol { padding-left: 22px; }
+    .mobile-sheet .md li { margin: 5px 0; }
+    .mobile-sheet .advice b, .mobile-sheet .memory-card b { font-size: var(--m-fs-note); }
+    .mobile-sheet .advice small, .mobile-sheet .memory-card small { font-size: var(--m-fs-note); }
+    .mobile-sheet .memory-card { padding: 12px 16px; border-radius: var(--m-r-inner); font-size: var(--m-fs-sub); }
+    .mobile-sheet .sources { font-size: var(--m-fs-note); }
+    .mobile-sheet .sources summary { min-height: 32px; display: flex; align-items: center; }
+    .mobile-sheet .choice-actions { gap: 8px; }
+    .mobile-sheet .pill {
+        height: 40px; padding: 0 18px; border-radius: 20px; font-size: var(--m-fs-sub); font-weight: 600;
+    }
+    .mobile-sheet .pill.go { height: 46px; padding: 0 22px; border-radius: 23px; font-size: 16px; }
+    /* a choice answers the finger at once: it goes down and darkens while pressed, before what it starts */
+    .mobile-sheet .pill { transition: transform 90ms var(--press), filter 90ms ease; }
+    .mobile-sheet .pill:active:not(:disabled) { transform: scale(0.94); filter: brightness(0.88); transition-duration: 0ms; }
+    /* the home screen's message box: as round as the phone's others */
+    .home .home-search:not([data-list]) .composer { border-radius: 25px; }
+    /* "Back to start" reads like the points' own words */
+    .rp-back-label { font-size: 16px; color: var(--ink-2); }
+    .mobile-sheet .loop-length output { font-size: var(--m-fs-sub); }
+    .mobile-sheet .lineage-row { gap: 6px; font-size: var(--m-fs-note); }
+    .mobile-sheet .lineage-arrow { font-size: var(--m-fs-min); }
+    .mobile-sheet .lineage-chip { height: 32px; padding: 0 14px; border-radius: 16px; font-size: 14px; }
+    .mobile-sheet .lineage-prompt { padding: 10px 14px; border-radius: var(--m-r-inner); font-size: var(--m-fs-sub); }
+    .mobile-sheet .version-tag { min-height: 56px; gap: 12px; padding: 10px 14px 10px 12px; border-radius: var(--m-r-card); }
+    .mobile-sheet .version-n { height: 28px; padding: 0 11px; border-radius: 14px; font-size: 14px; }
+    .mobile-sheet .version-said { font-size: 16px; }
+    .mobile-sheet .version-from { font-size: var(--m-fs-note); }
+    .mobile-sheet .version-go .icon { width: var(--m-icon-xs); height: var(--m-icon-xs); }
+    .mobile-sheet .viewing-note { padding: 12px 16px; border-radius: var(--m-r-inner); font-size: var(--m-fs-sub); }
+    .mobile-sheet .viewing-note small { font-size: var(--m-fs-note); }
+    .mobile-sheet .text-button { min-height: 32px; }
+    .mobile-sheet .ask-photo, .mobile-sheet .attachment img { border-radius: var(--m-r-inner); }
+
+    /* The conversation's colours: no brand blue, as the assistants' apps: ink on white (white on ink in the dark) for what
+       is pressed, chosen or sent; the only colour is the light's own arc (.sheet-glow), on the dot that says something
+       is new. The ride's points and the map keep theirs. */
+    .mobile-sheet { --m-accent: var(--solid); }
+    .mobile-sheet .sheet-footer .send:is(:not(:disabled), [data-running]), .app[data-mobile] .mobile-sheet .route-list .mobile-route-choose[aria-pressed="true"] { color: var(--on-solid); }
+    .mobile-sheet .sheet-news-dot { background: conic-gradient(from 200deg, #5b7cff, #a98bff, #f27fc0, #ff8a3d, #5b7cff); opacity: 1; }
+    .mobile-sheet .next-ico circle { stroke: var(--ink-3); }
+    .mobile-sheet .version-tag[aria-pressed="true"] { background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); }
+    .mobile-sheet .version-from b { color: var(--ink); }
+    .mobile-sheet .viewing-note { background: var(--fill); box-shadow: none; }
+
+    /* Calm on a phone: no glows round the panel; the heatmap, the routes and the thinking line move as on a computer */
     .home .catch { display: none; }
-    .app[data-mobile] :is(.shimmer, .route-heat, .rp-chip)::after,
-    .app[data-mobile] :is(.shimmer, .route-heat, .rp-chip), .app[data-mobile] .side-new svg { animation: none !important; }
+    .app[data-mobile] .rp-chip::after, .app[data-mobile] .side-new svg { animation: none !important; }      /* the fields' own motion: Motion, below */
     .app[data-mobile] .composer-shell::before, .app[data-mobile] .composer-shell::after { animation: none; }
     .home-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
@@ -2517,6 +3159,7 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     }
 }
 @keyframes m-sheet-in { from { transform: translateY(100%); } }
+@keyframes phone-sheet-in { from { transform: translateY(calc(100% + 24px)); } }
 /* The strip behind the phone's status bar: the map runs under it (above); where Safari still fills it with a colour (the
    page's background), that colour is the map's own rather than the grey behind a loading map */
 @media (max-width: 600px) {
@@ -2537,17 +3180,234 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .info-close:active { transform: scale(0.92); }
     .info-main { width: calc(100% - 40px); padding: 24px 0 calc(env(safe-area-inset-bottom, 0px) + 48px); }
 }
+/* Contact (data-art): straight on the home screen's landscape, moving (InfoBackdrop), in the theme's ink; no cards,
+   no bar behind the top. A soft wash of the page's colour from the top keeps the type clear and lets the landscape show
+   below. The address is set a little larger than the text, the team a little smaller. */
+@media all {
+    .info-art { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background: url(/home-landscape.jpg) center / cover no-repeat; }
+    :root[data-theme="dark"] .info-art { background-image: url(/home-landscape-dark.jpg); }
+    .info-art video { width: 100%; height: 100%; object-fit: cover; object-position: 42% 50%; display: block; }
+    .info-art::after {
+        content: ""; position: absolute; inset: 0;
+        background: linear-gradient(180deg, color-mix(in srgb, var(--home) 78%, transparent) 0%, color-mix(in srgb, var(--home) 46%, transparent) 42%, transparent 72%);
+    }
+    .info-page[data-art] .info-top { z-index: 2; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .info-page[data-art] .info-main { position: relative; z-index: 1; padding-top: 36px; }
+    .info-page[data-art] .info-top nav a { background: none; }
+    .info-page[data-art] .info-top nav a[aria-current="page"] { font-weight: 600; }
+    .info-page[data-art] .info-close {
+        border-radius: 50%; background: color-mix(in srgb, var(--surface) 58%, transparent); box-shadow: var(--hairline);
+        -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6);
+    }
+    .info-page[data-art] .info-main h1 { margin-bottom: 14px; font-size: 42px; letter-spacing: -0.034em; }
+    .info-page[data-art] .info-lead { margin-bottom: 44px; font-size: 17px; line-height: 1.47; color: var(--ink-2); letter-spacing: -0.008em; }
+    .info-page[data-art] .info-main section { margin-bottom: 40px; }
+    .info-page[data-art] .info-main h2 { margin-bottom: 6px; font-size: 21px; letter-spacing: -0.022em; }
+    .info-page[data-art] .info-main p { color: var(--ink-2); }
+    .info-page[data-art] .info-mail {
+        display: inline-block; margin-top: 2px; padding: 0; border-radius: 0; background: none; box-shadow: none;
+        font-size: 21px; font-weight: 550; letter-spacing: -0.016em;
+        text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 6px;
+        text-decoration-color: color-mix(in srgb, var(--ink) 28%, transparent);
+    }
+    .info-page[data-art] section:has(.info-team) h2 { margin-bottom: 2px; font-size: 15px; letter-spacing: -0.01em; }
+    .info-page[data-art] section:has(.info-team) p { margin-bottom: 10px; font-size: 13.5px; color: var(--ink-3); }
+    .info-page[data-art] .info-team { grid-template-columns: 1fr 1fr; gap: 6px 16px; }
+    .info-page[data-art] .info-team li { padding: 0; border-radius: 0; background: none; box-shadow: none; font-size: 15px; font-weight: 500; color: var(--ink-2); }
+    /* the text comes in once, rising a little, part after part */
+    .info-page[data-art] .info-main > * { animation: info-in 640ms var(--press) both; }
+    .info-page[data-art] .info-main > :nth-child(2) { animation-delay: 50ms; }
+    .info-page[data-art] .info-main > :nth-child(3) { animation-delay: 100ms; }
+    .info-page[data-art] .info-main > :nth-child(n + 4) { animation-delay: 150ms; }
+}
+/* Contact on a computer: the landscape centred, the title larger, the team on one line */
+@media (min-width: 601px) {
+    .info-art video { object-position: 50% 50%; }
+    .info-page[data-art] .info-main { padding-top: 64px; }
+    .info-page[data-art] .info-main h1 { font-size: 56px; letter-spacing: -0.04em; }
+    .info-page[data-art] .info-lead { font-size: 19px; }
+    .info-page[data-art] .info-mail { font-size: 24px; }
+    .info-page[data-art] .info-team { grid-template-columns: repeat(4, max-content); gap: 6px 36px; }
+    .info-page[data-art] .info-mail:hover { background: none; text-decoration-color: var(--ink); }
+}
+/* Contact, any size: one rhythm on an 8px grid. Every line of text has a fixed height whatever its size (running text and
+   names 28px, the lead 30px, headings and the address 32px), and the gaps are few and fixed: 12 under a heading or between
+   lines of names, 16 between a paragraph and what follows, 56 between sections. "Write to us", "The team" and "Advisors"
+   are headings of one level. */
+.info-page[data-art] .info-lead { margin: 0 0 56px; line-height: 30px; }
+.info-page[data-art] .info-main section { margin: 0 0 56px; }
+.info-page[data-art] .info-main :is(section, section:has(.info-team)) h2 { margin: 0 0 12px; font-size: 22px; line-height: 32px; letter-spacing: -0.022em; }
+.info-page[data-art] .info-main :is(section, section:has(.info-team)) p { margin: 0 0 16px; font-size: 16px; line-height: 28px; color: var(--ink-2); }
+.info-page[data-art] .info-main .info-mail { margin: 0; line-height: 32px; }
+.info-page[data-art] .info-team { gap: 12px 20px; }
+.info-page[data-art] .info-team li { font-size: 17px; line-height: 28px; font-weight: 550; color: var(--ink); }
+/* the address and, beside it, a small capsule that copies it (a tick and "Copied" for a moment after) */
+.info-mail-row { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.info-copy {
+    display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px 0 11px; border: 0; border-radius: 17px;
+    background: var(--fill); color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 550; cursor: pointer;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation; user-select: none; -webkit-user-select: none;
+    transition: background 150ms ease, color 150ms ease, transform 160ms var(--press);
+}
+.info-copy:active { transform: scale(0.95); }
+.info-copy[data-copied] { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .info-copy:hover { background: color-mix(in srgb, var(--fill) 70%, var(--ink) 8%); color: var(--ink); } }
+@media (max-width: 600px) { .info-copy { height: 36px; border-radius: 18px; font-size: 15px; } }
+/* the school: shield | HARVARD over a hairline and the school | the course, all in one ink (--ink-2), the dividers fainter */
+.info-page[data-art] .info-main .info-school {
+    display: flex; align-items: center; gap: 24px; margin-top: 72px; padding-top: 40px; border-top: 1px solid var(--line); color: var(--ink-2);
+}
+.info-school-shield {
+    flex: none; width: 54px; aspect-ratio: 154 / 179; background: currentColor;
+    -webkit-mask: url(/seas-shield.png) center / contain no-repeat; mask: url(/seas-shield.png) center / contain no-repeat;
+}
+.info-school-rule { flex: none; align-self: stretch; width: 1px; background: currentColor; opacity: 0.25; }
+.info-school-names { display: grid; gap: 8px; }
+.info-school-harvard { padding-bottom: 8px; border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    font-size: 15px; font-weight: 600; letter-spacing: 0.28em; text-transform: uppercase; line-height: 1; }
+.info-school-seas { font-size: 13.5px; line-height: 18px; }
+.info-school-course { font-size: 17px; font-weight: 550; line-height: 22px; letter-spacing: -0.01em; }
+@media (max-width: 600px) {
+    .info-page[data-art] .info-main .info-school { gap: 14px; }
+    .info-school-shield { width: 40px; }
+    .info-school-harvard { font-size: 13px; }
+    .info-school-seas { font-size: 12px; }
+    .info-school-course { font-size: 14px; }
+}
+@media (min-width: 601px) {
+    .info-page[data-art] .info-main :is(section, section:has(.info-team)) h2 { font-size: 24px; }
+    .info-page[data-art] .info-team li { font-size: 18px; }
+    .info-page[data-art] .info-team { gap: 10px 40px; }
+}
+@keyframes info-in { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { .info-page[data-art] .info-main > * { animation: none; } }
+/* Motion on the phone: springs, in transform, translate, scale and opacity only (no layout, no blur), so they cost the
+   compositor alone. A button goes down at once (the press curve) and comes back with a small bounce when let go, as on
+   iOS; small things that appear pop in (--spring-pop), larger ones settle with a lighter bounce (--spring-bounce). The
+   conversation's card and its message box keep their own motion. */
+@media (max-width: 600px) {
+    /* pressed and let go */
+    .app[data-mobile] .map-corner .ctl-square {
+        transition: transform var(--spring-pop-dur) var(--spring-pop), background 180ms ease, opacity 200ms ease,
+            scale var(--spring-bounce-dur) var(--spring-bounce), translate var(--spring-bounce-dur) var(--spring-bounce);
+    }
+    .app[data-mobile] .map-corner .ctl-square:active {
+        transition-duration: 110ms, 180ms, 200ms, var(--spring-bounce-dur), var(--spring-bounce-dur);
+        transition-timing-function: var(--press), ease, ease, var(--spring-bounce), var(--spring-bounce);
+    }
+    /* stepping down under the list (and back), the top one first */
+    .app[data-mobile] .map-corner .ctl-square:nth-child(2) { transition-delay: 0s, 0s, 0s, 0s, 35ms; }
+    .app[data-mobile] .map-corner .ctl-square:nth-child(3) { transition-delay: 0s, 0s, 0s, 0s, 70ms; }
+    .app[data-mobile] .map-corner .ctl-square:nth-child(n+4) { transition-delay: 0s, 0s, 0s, 0s, 105ms; }
+    .app[data-mobile] .menu-button { transition: opacity 240ms ease, transform var(--spring-pop-dur) var(--spring-pop); }
+    .app[data-mobile] .menu-button:active { transition-duration: 240ms, 110ms; transition-timing-function: ease, var(--press); }
+    .app[data-mobile] .route-picker :is(.rp-add, .rp-clear, .rp-unfold), .rp-list-foot button, .mobile-point-actions button, .sheet-latest[data-shown] {
+        transition: background-color 180ms ease, opacity 180ms ease, transform var(--spring-pop-dur) var(--spring-pop);
+    }
+    .app[data-mobile] .route-picker :is(.rp-add, .rp-clear, .rp-unfold):active, .rp-list-foot button:active, .mobile-point-actions button:active, .sheet-latest[data-shown]:active {
+        transition-duration: 180ms, 180ms, 110ms; transition-timing-function: ease, ease, var(--press);
+    }
+    .app[data-mobile] .route-list li { transition: border-color 220ms ease, box-shadow 220ms ease, transform var(--spring-pop-dur) var(--spring-pop); }
+    .app[data-mobile] .route-list li:active { transition-duration: 220ms, 220ms, 110ms; transition-timing-function: ease, ease, var(--press); }
+    .app[data-mobile] .route-list .mobile-route-choose { transition: background 200ms ease, color 200ms ease, transform var(--spring-pop-dur) var(--spring-pop); }
+    .app[data-mobile] .route-list .mobile-route-choose:active { transform: scale(0.96); transition-duration: 200ms, 200ms, 110ms; transition-timing-function: ease, ease, var(--press); }
+
+    /* a point's field, picked: it springs open (the row's width in the strip, with a small overshoot) and swells back from
+       a touch smaller, its mark popping in, as the ✓ on a chosen route */
+    .app[data-mobile] .rp-strip:not([data-sorting]) .rp-chip {
+        transition: flex-grow var(--spring-bounce-dur) var(--spring-bounce), transform 220ms var(--press), background-color 150ms ease, box-shadow 150ms ease;
+    }
+    .app[data-mobile] .rp-chip { animation: m-chip-in var(--spring-pop-dur) var(--spring-pop) backwards; }
+    .app[data-mobile] .rp-chip:is([data-editing], [data-armed]) { animation: m-chip-in var(--spring-pop-dur) var(--spring-pop) backwards, m-pick var(--spring-pop-dur) var(--spring-pop); }
+    .app[data-mobile] .rp-chip:is([data-editing], [data-armed]) .rp-badge { animation: m-badge var(--spring-pop-dur) var(--spring-pop); }
+    .app[data-mobile] .rp-strip > .rp-chip:nth-child(2) { animation-delay: 25ms; }
+    .app[data-mobile] .rp-strip > .rp-chip:nth-child(3) { animation-delay: 50ms; }
+    .app[data-mobile] .rp-strip > .rp-chip:nth-child(4) { animation-delay: 75ms; }
+    .app[data-mobile] .rp-strip > .rp-chip:nth-child(n+5) { animation-delay: 100ms; }
+    /* unfolded, the lines drop in one after another under the row they came from (and fold back into it as above) */
+    .app[data-mobile] .route-picker[data-list] .rp-strip { animation: none; }
+    .app[data-mobile] .route-picker[data-list] .rp-chip { animation: m-row var(--spring-bounce-dur) var(--spring-bounce) backwards; }
+    .app[data-mobile] .route-picker[data-list] .rp-chip:is([data-editing], [data-armed]) {
+        animation: m-row var(--spring-bounce-dur) var(--spring-bounce) backwards, m-pick var(--spring-pop-dur) var(--spring-pop);
+    }
+    .app[data-mobile] .route-picker[data-list] .rp-strip > .rp-chip:nth-child(2) { animation-delay: 35ms; }
+    .app[data-mobile] .route-picker[data-list] .rp-strip > .rp-chip:nth-child(3) { animation-delay: 70ms; }
+    .app[data-mobile] .route-picker[data-list] .rp-strip > .rp-chip:nth-child(4) { animation-delay: 105ms; }
+    .app[data-mobile] .route-picker[data-list] .rp-strip > .rp-chip:nth-child(n+5) { animation-delay: 140ms; }
+    .rp-list-foot { animation: m-row var(--spring-bounce-dur) var(--spring-bounce) 110ms backwards; }
+
+    /* the route cards come in from the side and settle; the chosen one swells back from a touch smaller */
+    .app[data-mobile] .route-list li { animation: m-card var(--spring-bounce-dur) var(--spring-bounce) both; }
+    .app[data-mobile] .route-list li:has(> button[aria-pressed="true"]) {
+        animation: m-card var(--spring-bounce-dur) var(--spring-bounce) both, m-pick var(--spring-pop-dur) var(--spring-pop);
+    }
+    .app[data-mobile] .route-list .mobile-route-choose[aria-pressed="true"] { animation: m-badge-soft var(--spring-pop-dur) var(--spring-pop); }
+}
+@keyframes m-chip-in { from { opacity: 0; scale: 0.88; } }
+@keyframes m-row { from { opacity: 0; translate: 0 -12px; scale: 0.96; } }
+@keyframes m-pick { from { scale: 0.96; } }
+@keyframes m-badge { from { scale: 0.45; } }
+@keyframes m-badge-soft { from { scale: 0.9; } }
+@media (max-width: 600px) and (prefers-reduced-motion: reduce) {
+    .app[data-mobile] :is(.rp-chip, .rp-badge, .route-list li, .route-list .mobile-route-choose), .rp-list-foot { animation: none !important; }
+    .app[data-mobile] .map-corner .ctl-square { transition: background 180ms ease, opacity 200ms ease; }
+    .hold-tip { transform: translateX(-50%); transition: opacity 140ms ease; }
+}
+
 @media (max-width: 600px) and (prefers-reduced-motion: reduce) {
     .app[data-mobile] { --sheet-dur: 1ms; }
-    .mobile-sheet .convo-text > *, .app[data-mobile] .route-list li, .mobile-search-dialog, .mobile-search-backdrop,
-    .app[data-points-expanded] .mobile-points-editor, .mobile-point-actions, .mobile-stop-chips { animation: none; }
+    .mobile-sheet .convo-text > *, .app[data-mobile] .route-list li, .phone-sheet, .phone-sheet-backdrop, .phone-sheet-body,
+    .mobile-point-actions, .app[data-mobile] .rp-list, .app[data-mobile] .route-picker :is(.rp-add, .rp-clear),
+    .mobile-sheet[data-typing] .sheet-footer :is(.attach, .composer-tools, .send) { animation: none; }
+    .app[data-mobile] :is(.stage, .stage-shadow), .app[data-mobile] .drawer-dim { transition-duration: 1ms; }
 }
 
 @media (max-width: 600px) {
-    .app[data-mobile] .route-list li > button { width: 100%; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-    .app[data-mobile] .route-list li > button:first-child .mobile-route-why { white-space: normal; overflow: visible; font-size: 13px; line-height: 1.5; color: var(--ink-4); }
+    .app[data-mobile] .route-list li > button { width: 100%; border: 0; border-radius: var(--m-r-inner); background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+    .app[data-mobile] .route-list li > button:first-child .mobile-route-why { margin-top: 4px; white-space: normal; overflow: visible; font-size: var(--m-fs-sub); line-height: 1.4; color: var(--ink-3); }
 }
 
 @media (max-width: 600px) {
     :root[data-tour-step="routes"] .mobile-route-choose { visibility: hidden; }
+
+    /* The tour on a phone (Tutorial mobile): the card runs the width of the screen, docked at the bottom, at the top or beside
+       its part (never over what the step is about), with the corners of the phone's other cards, in the app's own neutral
+       colours (no accent). Parts are lit as on a computer: what to tap is lit by itself, nothing drawn round it */
+    .tour-safe { position: fixed; top: 0; left: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
+        padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+    .tour[data-phone] .tour-card { width: calc(100vw - 24px); border-radius: var(--m-r-card); box-shadow: var(--m-shadow); }
+    .tour[data-phone] .tour-in { padding: 14px 18px 14px; }
+    .tour[data-phone] .tour-title { margin: 6px 0 4px; font-size: 19px; }
+    .tour[data-phone] .tour-body { font-size: var(--m-fs-sub, 15px); line-height: 1.45; }
+    .tour[data-phone] .tour-foot { margin-top: 12px; }
+    .tour[data-phone] :is(.tour-go, .tour-do) { height: 44px; padding: 0 20px; border-radius: 22px; font-size: 16px; }
+    .tour[data-phone] .tour-skip { min-height: 44px; font-size: 16px; }
+    .tour[data-phone] .tour-compare { margin-top: 12px; border-radius: var(--m-r-inner); }
+    .tour[data-phone] .tour-tray { margin-top: 12px; }
+    .tour[data-phone] .tour-photo { border-radius: var(--m-r-inner); }
+    .tour[data-phone] .tour-progress i, .tour[data-phone] .tour-bar[data-strong] .tour-bar-track b { background: var(--solid); }
+    /* the photo over the message box: the box rises to take it (no colour of its own) */
+    :root[data-tour-step] .sheet-footer .composer { transition: background 200ms ease, box-shadow 200ms ease, transform 200ms var(--press); }
+    :root[data-tour-drop] .sheet-footer .composer { transform: scale(1.02); box-shadow: 0 0 0 1.5px var(--ring), var(--m-shadow); }
+    /* the drawer takes the focus itself when it opens (Sidebar): no ring round it */
+    .app[data-mobile] #sidebar:focus { outline: none; }
+    /* the tour keeps what is to be tapped in view itself: no "to the newest" button over it */
+    :root[data-tour-step] .sheet-latest { display: none; }
+    /* once a question or a change is sent, the conversation can be scrolled to read the answer (lib/tutorial.mjs sentPress),
+       but nothing in it pressed */
+    :root:is([data-tour-step="ask"], [data-tour-step="refine"]) .mobile-sheet .convo :is(button, a, [role="button"], input, label) { pointer-events: none; }
 }
+
+/* Late phone overrides: rules above this point set for a computer that would otherwise win by coming later */
+@media (max-width: 600px) {
+    .settings-dialog .set-photo > span { font-size: var(--m-fs-note, 13px); line-height: 1.35; }
+    /* the rider stands out as on a phone's own map: a larger dot, a longer beam for the way they face */
+    .app[data-mobile] .me-dot { width: 20px; height: 20px; margin: -10px 0 0 -10px; }
+    .app[data-mobile] .me-beam::before { width: 56px; height: 36px; margin-left: -28px; top: -4px; }
+}
+
+@media (prefers-reduced-motion: reduce) { .heat-key, .heat-key * { transition-duration: 0s !important; transition-delay: 0s !important; } }
+
+/* The phone's top line while the heatmap comes in: what is happening, and under it where to turn the heatmap off */
+.status-lines { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.heat-tip { font-size: 13px; font-weight: 550; opacity: 0.92; }

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import React from 'react';
+import * as signInWait from '../src/lib/sign-in-wait.mjs';
 
 const require = createRequire(import.meta.url);
 const { transformSync } = require('next/dist/build/swc');
@@ -58,6 +59,7 @@ function providerHarness(options = {}) {
         'firebase/auth': {
             beforeAuthStateChanged: (_, callback) => { before = callback; return () => {}; },
             onIdTokenChanged: (_, callback) => { token = callback; return () => {}; },
+            getRedirectResult: async () => { if (options.redirectError) throw options.redirectError; return null; },
             signInAnonymously: async () => { calls.guest++; await change({ uid: 'guest', isAnonymous: true }); },
             signOut: async () => change(null),
             reload: async user => { calls.reload++; await options.reload?.(user); },
@@ -163,6 +165,91 @@ test('Google entry uses popup sign-in, links guests, and switches only when expl
     assert.deepEqual(calls, ['sign-in', 'link:guest', 'sign-in']);
 });
 
+test('sign-in runs through the site itself over https, and phones go to Google and back instead of a popup', async () => {
+    const auth = { currentUser: null };
+    const calls = [];
+    let config;
+    const iphone = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 CriOS/143.0 Mobile/15E148 Safari/604.1', maxTouchPoints: 5 };
+    const desktop = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/143.0 Safari/537.36', maxTouchPoints: 0 };
+    const load = (location, navigator) => loadComponent('../src/lib/firebase.js', {
+        'firebase/app': { getApps: () => [], initializeApp: options => { config = options; return 'app'; } },
+        'firebase/auth': {
+            getAuth: () => auth,
+            GoogleAuthProvider: class { setCustomParameters() {} },
+            signInWithPopup: async () => { calls.push('popup'); },
+            linkWithPopup: async user => { calls.push('link-popup:' + user.uid); },
+            signInWithRedirect: async () => { calls.push('redirect'); },
+            linkWithRedirect: async user => { calls.push('link-redirect:' + user.uid); },
+        },
+    }, { window: { location }, navigator });
+    const site = { protocol: 'https:', host: 'cycleur.example.run.app' };
+    const lib = load(site, iphone);
+    assert.equal(lib.authDomainFor(site, 'project.firebaseapp.com'), 'cycleur.example.run.app');
+    assert.equal(lib.authDomainFor({ protocol: 'http:', host: 'localhost:3000' }, 'project.firebaseapp.com'), 'project.firebaseapp.com');
+    assert.equal(lib.signsInByRedirect(site, iphone), true);
+    assert.equal(lib.signsInByRedirect(site, desktop), false);
+    assert.equal(lib.signsInByRedirect({ protocol: 'http:', host: '192.168.1.5:3340' }, iphone), false);
+    // An iPad asking for the desktop site still counts as a tablet
+    assert.equal(lib.signsInByRedirect(site, { userAgent: desktop.userAgent.replace('Chrome/143.0 ', ''), maxTouchPoints: 5 }), true);
+
+    // On the phone: pending saves are written first, then the page leaves for Google; a guest is linked
+    await lib.googleSignIn(false, async () => { calls.push('flush'); });
+    assert.equal(config.authDomain, 'cycleur.example.run.app');
+    auth.currentUser = { uid: 'guest', isAnonymous: true };
+    await lib.googleSignIn(false, async () => { calls.push('flush'); });
+    await lib.googleSignIn(true);
+    assert.deepEqual(calls, ['flush', 'redirect', 'flush', 'link-redirect:guest', 'redirect']);
+
+    // On a computer the popup stays, and nothing is flushed (it would delay the popup past the click)
+    calls.length = 0; auth.currentUser = null;
+    await load(site, desktop).googleSignIn(false, async () => { calls.push('flush'); });
+    assert.deepEqual(calls, ['popup']);
+});
+
+test('a Google sign-in that hangs keeps guest, map and email usable, then gives its button back', async () => {
+    const slots = [];
+    let cursor = 0;
+    const hooks = { ...React, useState(initial) {
+        const i = cursor++;
+        if (!(i in slots)) slots[i] = initial;
+        return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
+    } };
+    const { default: Entry } = loadComponent('../src/components/AuthCallout.jsx', {
+        react: hooks,
+        './AuthProvider': { useAuth: () => ({ user: null, ready: true, busy: false, refreshUser: async () => {}, openAccount() {} }) },
+        './icons': { Icon: 'Icon' },
+        '@/lib/firebase': { googleSignIn: () => new Promise(() => {}) },   // a popup tab that never comes back
+        '@/lib/auth-errors.mjs': { messageFor: error => error.code },
+        '@/lib/sign-in-wait.mjs': { waitForSignIn: attempt => signInWait.waitForSignIn(attempt, { doc: null, view: null, wait: 5 }) },
+    });
+    const render = () => { cursor = 0; return Entry({ onGuest() {}, onExplore() {} }); };
+    const signingIn = render().props.children[0].props.children[0].props.onClick();
+    const [row, email] = render().props.children;
+    assert.equal(row.props.children[0].props.disabled, true);
+    assert.deepEqual(row.props.children.slice(1).map(b => b.props.disabled), [false, false]);
+    assert.equal(email.props.disabled, false);
+    await signingIn;
+    const after = render();
+    assert.equal(after.props.children[0].props.children[0].props.disabled, false);
+    assert.equal(after.props.children[3].props.children, signInWait.STUCK);
+});
+
+test('coming back from a failed Google sign-in by redirect opens the dialog with the reason, once', async () => {
+    const failure = Object.assign(new Error('linked elsewhere'), { code: 'auth/credential-already-in-use' });
+    const app = providerHarness({ redirectError: failure });
+    app.render();
+    await app.change({ uid: 'guest', isAnonymous: true });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    let view = app.render();
+    assert.equal(view.modal.type, 'AuthModal');
+    assert.equal(view.modal.props.failure, 'Sign-in failed');
+    view.modal.props.onClose();
+    view = app.render();
+    assert.equal(view.modal, false);
+    view.context.openAccount();
+    assert.equal(app.render().modal.props.failure, '');
+});
+
 
 test('sign-out waits for pending ride saves before cancelling the account scope', async () => {
     const app = providerHarness();
@@ -223,6 +310,7 @@ test('sidebar deletion needs confirmation and targets only the chosen conversati
         './AuthProvider': { useAuth: () => ({ user: { uid: 'owner' }, openAccount() {} }) },
         './icons': { Icon: 'Icon' }, './Wordmark': 'Wordmark', './AccountMenu': 'AccountMenu',
         './Avatar': { default: 'Avatar', displayName: () => 'Owner' }, './LegalDialog': 'LegalDialog', './SettingsDialog': 'SettingsDialog',
+        './mapStyle': { MAP_ATTRIBUTION: 'Map credits' },
     });
     const removed = [];
     const props = { rides: [{ id: 'ride-1', text: 'Quiet roads' }, { id: 'ride-2', text: 'Waterfront' }],
@@ -308,6 +396,7 @@ test('compact homepage entry has three actions and hides for every authenticated
         './AuthProvider': { useAuth: () => context }, './icons': { Icon: 'Icon' },
         '@/lib/firebase': { googleSignIn: async () => calls.push('google') },
         '@/lib/auth-errors.mjs': { messageFor: () => 'Failed' },
+        '@/lib/sign-in-wait.mjs': signInWait,
     });
     const props = { onGuest: () => calls.push('guest'), onExplore: () => calls.push('map') };
     const entry = Entry(props);

@@ -22,14 +22,23 @@ function loadMenu({ open = false } = {}) {
         first = false;                                  // the menu's first state is `open`
         return [true, () => {}];
     } };
-    const imports = { react, './icons': { Icon: () => null } };
+    const imports = { react, './icons': { Icon: () => null }, './PhoneSheet': { default: () => null, PhoneGroup: () => null, PhoneRow: () => null } };
     const loaded = { exports: {} };
     new Function('require', 'module', 'exports', code)(name => imports[name] ?? require(name), loaded, loaded.exports);
     return loaded.exports;
 }
 
-const props = { limits: { detour: 1, km: 10 }, onLimits() {}, source: 'precomputed', onSource() {}, gpu: { configured: false },
-    effort: 'medium', onEffort() {} };
+const props = { limits: { detour: 1, km: 10 }, onLimits() {}, source: 'precomputed', onSource() {}, gpu: { configured: false } };
+
+test('live scores have no effort to choose (always all 6 GPUs): the pill says when they are on', () => {
+    const { default: SearchMenu } = loadMenu({ open: true });
+    const gpu = { configured: true, on: true, gpus: 6, left: 5400 };
+    const html = renderToStaticMarkup(React.createElement(SearchMenu, { ...props, source: 'live', gpu }));
+    assert.doesNotMatch(html, /Effort|Medium|Extra/);
+    assert.match(html, /Live · 6 GPUs/);
+    const off = renderToStaticMarkup(React.createElement(SearchMenu, { ...props, source: 'live', gpu: { ...gpu, on: false } }));
+    assert.match(off, /<span>Live<\/span>/);
+});
 
 test('the menu has no route mode (one search for every ride): no Routes row, and the pill names the range and the scores', () => {
     for (const liveScores of [true, false]) {
@@ -41,6 +50,7 @@ test('the menu has no route mode (one search for every ride): no Routes row, and
     }
     const { default: SearchMenu } = loadMenu();
     assert.match(renderToStaticMarkup(React.createElement(SearchMenu, props)), /aria-label="Search: Wide, Precomputed"/);
+    assert.match(renderToStaticMarkup(React.createElement(SearchMenu, { ...props, liveScores: false })), /aria-label="Search: Wide, Standard"/);
 });
 
 test('the route search sends no route mode', () => {

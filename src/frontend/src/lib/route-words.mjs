@@ -58,9 +58,12 @@ function lengthWords(route, base) {
 
 // Why this route is offered, in one sentence. base: the shortest route (the original, when an earlier route is changed;
 // for a loop, the plain loop: the loop planned without the wish, versions.mjs isLoopResult).
-export function whyRoute(route, base, weights = [], { refine = false, loop = false } = {}) {
+// hideBase: the base is not shown (a loop of a length), so the sentence says what the route has, not its length
+// against the base
+export function whyRoute(route, base, weights = [], { refine = false, loop = false, hideBase = false } = {}) {
     if (route.kind === 'shortest' || !base) return refine ? 'Your route as it was.' : loop ? 'The loop as it would be without your wish.' : 'The most direct way.';
     const better = gains(route, base, weights).slice(0, 2).map(g => phrase(g.dimension, g.more));
+    if (hideBase) return better.length ? `${capital(both(better))}.` : 'Another way round.';
     const length = lengthWords(route, base);
     if (!better.length) return length ? `Different streets, ${length} riding.` : 'Different streets, about as long.';
     return `${capital(both(better))}${length ? `, for ${length} riding` : ', about as long'}.`;
@@ -68,8 +71,11 @@ export function whyRoute(route, base, weights = [], { refine = false, loop = fal
 
 // The details under a route opened in the list: its length and time against the base, and how the qualities asked for
 // change along it, in words
-export function routeDetails(route, base, weights = [], { refine = false, loop = false } = {}) {
+// hideBase: the base is not shown (a loop of a length): how well the route fits the wish (its sentence already says what
+// it has more of)
+export function routeDetails(route, base, weights = [], { refine = false, loop = false, hideBase = false } = {}) {
     const lines = [];
+    if (hideBase && route.kind !== 'shortest') return [`Fits your wish: ${Math.round(route.match * 100)}%.`];
     const baseName = refine ? 'your route' : loop ? 'the plain loop' : 'the shortest';
     if (route.kind !== 'shortest' && base) {
         const d = route.distance_m - base.distance_m;

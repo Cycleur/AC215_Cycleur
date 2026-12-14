@@ -2,9 +2,11 @@
 // The left sidebar, full height and solid white like a chat app's: start a new ride, open an earlier ride (each ride
 // is one conversation), and at the bottom, under a thin line, the account and Settings. Collapsed, it narrows to a
 // rail of icons. Each ride has a "⋯" button (on hover, on the open ride, and while its menu is open) whose menu can
-// fork the ride or delete it.
+// fork the ride or delete it. On a phone the "⋯" shows on the open ride only, and a finger held on any ride opens its
+// menu, as on iOS.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import { useAuth } from './AuthProvider';
 import AccountMenu from './AccountMenu';
 import Avatar, { displayName } from './Avatar';
@@ -12,8 +14,11 @@ import { Icon } from './icons';
 import LegalDialog from './LegalDialog';
 import SettingsDialog from './SettingsDialog';
 import Wordmark from './Wordmark';
+import { MAP_ATTRIBUTION } from './mapStyle';
 
 const MENU_W = 196;
+const HOLD_MS = 450;        // a finger held this long on a ride opens its menu (phone)
+const HOLD_SLOP_PX = 8;     // ... unless it moved this far first (a scroll)
 
 // The menu of one ride, below its "⋯" button (above it near the bottom of the window)
 function RideMenu({ anchor, onFork, onDelete, onClose }) {
@@ -21,9 +26,9 @@ function RideMenu({ anchor, onFork, onDelete, onClose }) {
     const [place, setPlace] = useState(null);
     useLayoutEffect(() => {
         const rect = anchor.getBoundingClientRect();
-        const height = box.current?.offsetHeight || 90;
+        const height = box.current?.offsetHeight || 90, width = box.current?.offsetWidth || MENU_W;
         const below = rect.bottom + 4 + height < window.innerHeight - 8;
-        setPlace({ left: Math.min(rect.left - 6, window.innerWidth - MENU_W - 8), top: below ? rect.bottom + 4 : rect.top - height - 4, origin: below ? 'top left' : 'bottom left' });
+        setPlace({ left: Math.max(8, Math.min(rect.left - 6, window.innerWidth - width - 8)), top: below ? rect.bottom + 4 : rect.top - height - 4, origin: below ? 'top left' : 'bottom left' });
     }, [anchor]);
     useEffect(() => {
         box.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -84,7 +89,7 @@ function ConfirmDelete({ ride, onCancel, onConfirm }) {
 export default function Sidebar({
     open, onToggle, rides, currentId, onRestore, onPrefetch, onNewRide, basemap, setBasemap, labels, setLabels, theme, setTheme, scheme, setScheme, gradient,
     mapColours, setMapColours, routeColours, setRouteColours, onClearRides, onDeleteRide, onForkRide, onHome, memories = [], memoryError, onForget, onForgetAll,
-    trafficColours = true, setTrafficColours, mobile = false, mapDisplay = null, settingsRequest = 0,
+    trafficColours = true, setTrafficColours, mobile = false, mapDisplay = null, settingsRequest = 0, onTour = null,
 }) {
     const { user, openAccount, logout } = useAuth();
     const [settings, setSettings] = useState(false);     // false, or the section it opens at
@@ -103,6 +108,39 @@ export default function Sidebar({
     const closeLegal = useCallback(() => setLegal(null), []);
     const cancelDelete = useCallback(() => setConfirm(null), []);
 
+    // A finger held on a ride (phone): its menu opens under it, and the click that ends the touch does not open the ride
+    const hold = useRef(null);
+    const [pressing, setPressing] = useState(null);
+    const holdStart = (ride, event) => {
+        if (!mobile || event.pointerType === 'mouse') return;
+        clearTimeout(hold.current?.timer);
+        const anchor = event.currentTarget, h = { x: event.clientX, y: event.clientY, fired: false };
+        h.timer = setTimeout(() => {
+            h.fired = true;
+            setPressing(null);
+            navigator.vibrate?.(10);
+            setMenu({ ride, anchor });
+        }, HOLD_MS);
+        hold.current = h;
+        setPressing(ride.id);
+    };
+    const holdMove = event => {
+        const h = hold.current;
+        if (!h || h.fired || Math.hypot(event.clientX - h.x, event.clientY - h.y) <= HOLD_SLOP_PX) return;
+        clearTimeout(h.timer);
+        hold.current = null;
+        setPressing(null);
+    };
+    const holdEnd = () => {
+        const h = hold.current;
+        if (h && !h.fired) { clearTimeout(h.timer); hold.current = null; }
+        setPressing(null);
+    };
+    const openRide = ride => {
+        if (hold.current?.fired) { hold.current = null; return; }
+        onRestore(ride);
+    };
+
     // The menu belongs to a place in the list: scrolling the list closes it
     const list = useRef(null);
     const drawer = useRef(null);
@@ -110,13 +148,16 @@ export default function Sidebar({
         if (!mobile || !open) return undefined;
         const previous = document.activeElement;
         const items = () => [...drawer.current.querySelectorAll('button:not(:disabled)')];
-        items()[0]?.focus({ preventScroll: true });
+        // the focus goes into the drawer itself, not onto its first button: a tap that opened it shows no focus ring
+        // (iOS draws the keyboard's ring on a button focused this way); Tab still steps through its buttons
+        drawer.current?.focus({ preventScroll: true });
         const key = e => {
             if (document.querySelector('.dialog-backdrop, .account-card, .ride-menu')) return;
             if (e.key === 'Escape') { e.preventDefault(); onToggle(); }
             if (e.key !== 'Tab') return;
             const buttons = items(), first = buttons[0], last = buttons[buttons.length - 1];
-            if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+            if (document.activeElement === drawer.current) { e.preventDefault(); (e.shiftKey ? last : first)?.focus(); }
+            else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
             else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
         };
         document.addEventListener('keydown', key);
@@ -130,7 +171,7 @@ export default function Sidebar({
     }, [menu, closeMenu]);
 
     return (
-        <nav ref={drawer} id="sidebar" className="sidebar" aria-label="Rides" inert={mobile && !open || undefined}>
+        <nav ref={drawer} id="sidebar" className="sidebar" aria-label="Rides" tabIndex={mobile ? -1 : undefined} inert={mobile && !open || undefined}>
             <div className="side-top">
                 <button type="button" className="side-brand" onClick={onHome} aria-label="Cycleur home" title="Home">
                     <Wordmark height={21} />
@@ -152,7 +193,10 @@ export default function Sidebar({
                         return (
                             <li key={ride.id} className="side-ride-row" data-current={current || undefined} data-menu={opened || undefined}>
                                 <button type="button" className={current ? 'side-ride on' : 'side-ride'} aria-current={current || undefined}
-                                    disabled={deletingId === ride.id} onClick={() => onRestore(ride)} title={ride.text}
+                                    disabled={deletingId === ride.id} onClick={() => openRide(ride)} title={ride.text}
+                                    data-pressing={pressing === ride.id || undefined}
+                                    onPointerDown={e => holdStart(ride, e)} onPointerMove={holdMove} onPointerUp={holdEnd} onPointerCancel={holdEnd}
+                                    onContextMenu={e => { if (mobile) e.preventDefault(); }}
                                     onPointerEnter={() => onPrefetch?.(ride)} onPointerLeave={() => onPrefetch?.(null)} onFocus={() => onPrefetch?.(ride)}>
                                     <span>{ride.text}</span>
                                 </button>
@@ -176,6 +220,22 @@ export default function Sidebar({
                 <button type="button" className="side-item" aria-haspopup="dialog" aria-expanded={!!settings} onClick={() => setSettings(true)} title="Settings">
                     <Icon name="gear" /><span>Settings</span>
                 </button>
+                {/* the phone has no Help button on the map: the tour is started from here */}
+                {mobile && onTour && (
+                    <button type="button" className="side-item side-tour" onClick={onTour} title="Take The Tour">
+                        <Icon name="help" /><span>Take The Tour</span>
+                    </button>
+                )}
+                {/* the phone has no Help menu: Contact is here too, under the tour */}
+                {mobile && (
+                    <Link href="/contact" className="side-item side-contact" title="Contact">
+                        <Icon name="mail" /><span>Contact</span>
+                    </Link>
+                )}
+                {/* the phone keeps the map's credits here, at the bottom, instead of on the map (where the ride card covered them) */}
+                {mobile && (basemap === 'street'
+                    ? <p className="side-credits" dangerouslySetInnerHTML={{ __html: `Map: ${MAP_ATTRIBUTION}` }} />
+                    : <p className="side-credits">Map: Imagery © Esri</p>)}
             </div>
 
             {menu && (

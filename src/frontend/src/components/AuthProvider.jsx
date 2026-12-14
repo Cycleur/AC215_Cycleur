@@ -1,6 +1,6 @@
 ﻿'use client';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { beforeAuthStateChanged, deleteUser, onIdTokenChanged, reload, signInAnonymously, signOut } from 'firebase/auth';
+import { beforeAuthStateChanged, deleteUser, getRedirectResult, onIdTokenChanged, reload, signInAnonymously, signOut } from 'firebase/auth';
 import { firebaseAuth, reauthenticateUser } from '@/lib/firebase';
 import DataService from '@/services/DataService';
 import { resetAuthSession } from '@/lib/auth-session.mjs';
@@ -22,6 +22,7 @@ export default function AuthProvider({ children }) {
     const [session, setSession] = useState(0);
     const [visitorText, setVisitorText] = useState('');
     const [entry, setEntry] = useState(null);
+    const [returnFailure, setReturnFailure] = useState('');   // why a sign-in by redirect (phones) failed, for the dialog
     const uid = useRef(null);
     const guestJob = useRef(null);
     const historyFlush = useRef(null);
@@ -56,6 +57,9 @@ export default function AuthProvider({ children }) {
                     }
                 });
             });
+            // Back from Google's page (phones sign in by redirect, lib/firebase.js): a successful sign-in has already
+            // arrived above; a failed sign-in or guest upgrade is told in the account dialog, as a popup's failure is.
+            getRedirectResult(auth).catch(error => { setReturnFailure(messageFor(error, auth.currentUser?.isAnonymous)); setModal(true); });
         } catch { setError('Could not initialize sign-in. Check the Firebase web configuration.'); setReady(true); }
         return () => { stopBefore?.(); stopToken?.(); resetAuthSession(); };
     }, []);
@@ -120,6 +124,8 @@ export default function AuthProvider({ children }) {
     return <AuthContext.Provider value={{ user, ready, busy, error, entry: entry || (visitorText ? { view: 'home', text: visitorText } : null), deleting, removeAccount, registerHistoryFlush, consumeEntry: () => { setEntry(null); setVisitorText(''); },
         // openAccount(): sign in (or the account); 'manage': the account's details; 'switch': sign in to another account
         openAccount: mode => setModal(typeof mode === 'string' ? mode : true),
+        // Pending ride saves, written before the page leaves for Google's sign-in page (phones)
+        flushHistory: () => historyFlush.current?.(),
         refreshUser: async () => {
             const current = firebaseAuth().currentUser;
             if (current) await current.getIdToken(true); // Linking must refresh the provider/verification claims.
@@ -130,7 +136,8 @@ export default function AuthProvider({ children }) {
             : <main key={`visitor:${session}`} className="app" data-view="home" inert={modal || undefined}>
                 <HomeScreen open value={visitorText} onChange={setVisitorText} onStart={enterGuest} onExplore={() => enterGuest(visitorText.trim())} />
             </main>}
-        {modal && <AuthModal key={`modal:${user?.uid || 'signed-out'}:${session}`} start={typeof modal === 'string' ? modal : undefined} onClose={() => setModal(false)} />}
+        {modal && <AuthModal key={`modal:${user?.uid || 'signed-out'}:${session}`} start={typeof modal === 'string' ? modal : undefined} failure={returnFailure}
+            onClose={() => { setModal(false); setReturnFailure(''); }} />}
     </AuthContext.Provider>;
 }
 function AccountScope({ children, blocked }) { return <div inert={blocked || undefined}>{children}</div>; }

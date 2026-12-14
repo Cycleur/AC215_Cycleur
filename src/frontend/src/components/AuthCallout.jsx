@@ -4,6 +4,7 @@ import { Icon } from './icons';
 import { useAuth } from './AuthProvider';
 import { googleSignIn } from '@/lib/firebase';
 import { messageFor } from '@/lib/auth-errors.mjs';
+import { waitForSignIn } from '@/lib/sign-in-wait.mjs';
 
 export default function AuthCallout({ onGuest, onExplore }) {
     const { user, ready, busy, error, openAccount, refreshUser } = useAuth();
@@ -12,14 +13,16 @@ export default function AuthCallout({ onGuest, onExplore }) {
     if (user || !ready) return null;
     async function google() {
         setSigningIn(true); setFailure('');
-        try { await googleSignIn(); await refreshUser(); }
+        // Given up after a while (a sign-in tab that never comes back), the button returns and can be tried again
+        try { await waitForSignIn(googleSignIn().then(() => refreshUser())); }
         catch (error) { setFailure(messageFor(error, user?.isAnonymous)); }
         finally { setSigningIn(false); }
     }
-    const disabled = !ready || busy || signingIn;
+    // A Google sign-in under way holds only its own button: guest, the map and email stay open while it waits
+    const disabled = !ready || busy;
     return <div className="home-auth" aria-label="Sign in or explore Cycleur" aria-busy={busy || signingIn}>
         <div className="home-auth-actions">
-            <button type="button" className="home-auth-google" disabled={disabled} onClick={google}>
+            <button type="button" className="home-auth-google" disabled={disabled || signingIn} onClick={google}>
                 <span className="home-auth-google-icon"><img src="/google-g.png" width="18" height="18" alt="" /></span>
                 <span>Continue with Google</span>
             </button>

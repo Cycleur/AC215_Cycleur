@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
     LOOP_MAX_KM, LOOP_MIN_KM, MAX_VIA, NEW_RIDE_POINTS, NO_POINTS, addStop, backToStart, effective, needsLength, getPoint, hasLength, isComplete, placesOf, reachM, reachOf, removeStop, rideFields,
-    movePoint, orderOf, sameRide, setLoop, setPoint, swapPoints, viaId, viaIndex, withDefaults,
+    movePoint, namePoint, orderOf, sameRide, setLoop, setPoint, swapPoints, viaId, viaIndex, withDefaults,
 } from '../src/lib/ride-points.mjs';
 
 const A = { lat: 42.35, lng: -71.1, name: 'A' }, B = { lat: 42.36, lng: -71.07 }, C = { lat: 42.34, lng: -71.09 }, D = { lat: 42.37, lng: -71.05 };
@@ -167,4 +167,17 @@ test('back to the start has no length until one is chosen', () => {
     const through = setPoint(p, viaId(0), C);           // a place to pass: it sets the length, none is asked for
     assert.equal(needsLength(through), false);
     assert.deepEqual(rideFields(through), { origin: { lat: 42.35, lon: -71.1 }, via: [{ lat: 42.34, lon: -71.09 }] });
+});
+
+test('a tapped point takes its name once it is known, wherever it is now; a named or moved one is left alone', () => {
+    const ride = { ...NO_POINTS, origin: A, via: [B], destination: C };
+    const named = namePoint(ride, { lat: B.lat, lng: B.lng }, 'Lobby 7');
+    assert.equal(named.via[0].name, 'Lobby 7');
+    assert.equal(named.origin, A);
+    assert.ok(sameRide(named, ride));
+    const moved = movePoint(ride, 1, 2);            // B is the destination now
+    assert.equal(namePoint(moved, B, 'Lobby 7').destination.name, 'Lobby 7');
+    assert.equal(namePoint(ride, D, 'Elsewhere'), ride);           // not there any more: the same object
+    assert.equal(namePoint(ride, A, 'Other'), ride);               // already named
+    assert.equal(namePoint(null, A, 'X'), null);
 });

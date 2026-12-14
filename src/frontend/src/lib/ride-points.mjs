@@ -32,6 +32,20 @@ export function setPoint(points, id, point) {
     return { ...points, via };
 }
 
+// A point tapped on the map gets its name once it is known (the API's reverse lookup): every unnamed point at those
+// coordinates is named; the same object back when there is none (it was moved or cleared meanwhile)
+export function namePoint(points, at, name) {
+    if (!points || !at || !name) return points;
+    let changed = false;
+    const fix = p => {
+        if (!p || p.name || !samePoint(p, at)) return p;
+        changed = true;
+        return { ...p, name };
+    };
+    const next = { ...points, origin: fix(points.origin), destination: fix(points.destination), via: (points.via || []).map(fix) };
+    return changed ? next : points;
+}
+
 export const addStop = points => (points.via.length >= MAX_VIA ? points : { ...points, via: [...points.via, null] });
 export const removeStop = (points, i) => ({ ...points, via: points.via.filter((_, j) => j !== i) });
 const clampKm = km => Math.min(LOOP_MAX_KM, Math.max(LOOP_MIN_KM, Math.round(km)));

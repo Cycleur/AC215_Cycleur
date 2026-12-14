@@ -9,6 +9,7 @@ import { Rows } from './MapCorner';
 import { NO_SCORE, ROUTE_KINDS, ROUTE_LABELS, ROUTE_LINES, SCHEMES, makeScale } from './palette';
 import { Toggle } from './SettingsDialog';
 import { TRAFFIC_COLORS, TRAFFIC_LABELS } from '@/lib/traffic.mjs';
+import { statesToCome } from '@/lib/areas.mjs';
 
 export const BASEMAPS = [
     ['satellite', 'Satellite', 'Aerial photos'],
@@ -33,22 +34,43 @@ function MapStyle({ basemap, onPick }) {
     );
 }
 
-// The areas we cover, by name; the one the middle of the map is in has a check mark
+// The areas we cover, by name; the one the middle of the map is in has a check mark. Under them, every other state, locked:
+// pressed, one says it is still being built.
 function Areas({ areas, here, onPick }) {
+    const [asked, setAsked] = useState(null);       // the locked state last pressed
     if (!areas.length) return <p className="mb-empty"><Spinner />Loading the areas we cover…</p>;
     const sorted = [...areas].sort((a, b) => (a.name || a.region_id).localeCompare(b.name || b.region_id));
+    const toCome = statesToCome(areas);
     return (
-        <ul className="mb-options" role="listbox" aria-label="Areas we cover">
-            {sorted.map(area => (
-                <li key={area.region_id}>
-                    <button type="button" role="option" aria-selected={here === area.region_id} className={here === area.region_id ? 'on' : ''}
-                        onClick={() => onPick(area)}>
-                        <span><b>{area.name || area.region_id}</b></span>
-                        {here === area.region_id && <Icon name="check" size={16} />}
-                    </button>
-                </li>
-            ))}
-        </ul>
+        <>
+            <ul className="mb-options" role="listbox" aria-label="Areas we cover">
+                {sorted.map(area => (
+                    <li key={area.region_id}>
+                        <button type="button" role="option" aria-selected={here === area.region_id} className={here === area.region_id ? 'on' : ''}
+                            onClick={() => onPick(area)}>
+                            <span><b>{area.name || area.region_id}</b></span>
+                            {here === area.region_id && <Icon name="check" size={16} />}
+                        </button>
+                    </li>
+                ))}
+            </ul>
+            {toCome.length > 0 && (
+                <section className="mb-soon" aria-label="Coming soon">
+                    <h3>Coming soon</h3>
+                    <ul className="mb-options">
+                        {toCome.map(([code, name]) => (
+                            <li key={code}>
+                                <button type="button" className="locked" aria-disabled="true" data-asked={asked === code || undefined}
+                                    onClick={() => setAsked(code)}>
+                                    <span><b>{name}</b>{asked === code && <small role="status">Still in development: coming soon</small>}</span>
+                                    <Icon name="lock" size={15} />
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+        </>
     );
 }
 
@@ -167,9 +189,11 @@ export default function MapBar({ basemap, setBasemap, layers, onLayer, heat, sch
         ['layers', 'layers', 'Layers', 'Layers'],
         ['heat', 'hex', 'Heatmaps', 'Heatmaps'],
     ];
+    // a phone has none of these: its map style and heatmap are in the layers sheet (MapOptions)
+    if (mobile) return null;
     return (
         <div className="map-bar" ref={bar}>
-            {menus.filter(([id]) => !mobile || id === 'areas').map(([id, icon, label, name]) => (
+            {menus.map(([id, icon, label, name]) => (
                 <button key={id} type="button" className={`ctl-button mb-button mb-${id}-button${open?.id === id ? ' on' : ''}`}
                     aria-expanded={open?.id === id} aria-controls={`mb-${id}`} aria-haspopup="dialog" aria-label={id === 'style' ? `Map style: ${label}` : name}
                     onClick={e => toggle(id, e)}>

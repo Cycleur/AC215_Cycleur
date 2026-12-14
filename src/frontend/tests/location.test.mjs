@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    boxAround, compassOf, courseOf, failureOf, fixOf, nearestTurn, normaliseDeg, pickHeading, turned,
+    blockedSteps, boxAround, browserOf, compassOf, courseOf, deviceOf, failureOf, failureText, FAILURE_TEXT, fixOf, IOS_DENIED_TEXT, nearestTurn,
+    normaliseDeg, pickHeading, turned,
 } from '../src/lib/location.mjs';
 
 test('degrees wrap into 0..360 and anything else is null', () => {
@@ -70,6 +71,33 @@ test('why a position request failed', () => {
     assert.equal(failureOf({ code: 2 }), 'unavailable');
     assert.equal(failureOf({ code: 3 }), 'timeout');
     assert.equal(failureOf(null), 'unavailable');
+});
+
+test('an iPhone or iPad told no is shown where the Settings switch is; other devices and failures keep their text', () => {
+    const iphone = deviceOf({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) Version/19.1 Mobile/15E148 Safari/604.1' });
+    const ipad = deviceOf({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/19.1 Safari/605.1.15', maxTouchPoints: 5 });
+    const android = deviceOf({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 10) Chrome/143.0 Mobile Safari/537.36' });
+    const mac = deviceOf({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/19.1 Safari/605.1.15', maxTouchPoints: 0 });
+    assert.deepEqual([iphone, ipad, android, mac], [
+        { ios: true, handheld: true }, { ios: true, handheld: true }, { ios: false, handheld: true }, { ios: false, handheld: false }]);
+    assert.equal(failureText('denied', iphone), IOS_DENIED_TEXT);
+    assert.equal(failureText('denied', android), FAILURE_TEXT.denied);
+    assert.equal(failureText('timeout', iphone), FAILURE_TEXT.timeout);
+    assert.equal(failureText('denied'), FAILURE_TEXT.denied);
+});
+
+test('a refused position is turned back on where this browser keeps its switch', () => {
+    const ua = s => ({ userAgent: `Mozilla/5.0 (${s}` });
+    assert.equal(browserOf(ua('iPhone; CPU iPhone OS 19_1 like Mac OS X) Version/19.1 Mobile/15E148 Safari/604.1')), 'safari');
+    assert.equal(browserOf(ua('iPhone; CPU iPhone OS 19_1 like Mac OS X) CriOS/143.0 Mobile/15E148 Safari/604.1')), 'chrome');
+    assert.equal(browserOf(ua('iPhone; CPU iPhone OS 19_1 like Mac OS X) FxiOS/150.0 Mobile/15E148 Safari/605.1.15')), 'ios');
+    assert.equal(browserOf(ua('Linux; Android 16; Pixel 10) Chrome/143.0 Mobile Safari/537.36')), 'android');
+    const safari = blockedSteps('safari');
+    assert.equal(safari.length, 3);
+    assert.match(safari[1].name, /Safari Websites/);
+    assert.match(blockedSteps('chrome')[1].name, /Chrome/);
+    assert.match(blockedSteps('android')[0].hint, /Location › Allow/);
+    for (const b of ['safari', 'chrome', 'ios', 'android']) assert.ok(blockedSteps(b).every(s => s.name && s.hint));
 });
 
 test('the box the map flies to is centred on the rider and about 500 m across', () => {

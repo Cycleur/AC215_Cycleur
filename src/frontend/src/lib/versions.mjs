@@ -12,6 +12,10 @@ export const REFINE_LABELS = { shortest: 'Original', efficient: 'Small change', 
 // option may well be shorter
 export const isLoopResult = result => !!result?.planned_with?.loop_m;
 export const PLAIN_LOOP = 'Plain loop';
+// A loop's routes without its plain loop (only the loops found for the wish are shown), unless the plain loop is all there
+// is; a changed route keeps its original. The same array when nothing is left out.
+export const withoutPlainLoop = result => (isLoopResult(result) && !result.refine && result.routes.some(r => r.kind !== 'shortest')
+    ? result.routes.filter(r => r.kind !== 'shortest') : result.routes);
 
 // The names of a result's routes: a changed ride's own, else the planner's (palette ROUTE_LABELS), with a loop's first
 // option called the Plain loop

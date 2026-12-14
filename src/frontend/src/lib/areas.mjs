@@ -42,3 +42,23 @@ export function searchArea(areas, point) {
     if (area) return { regionIds: [area.region_id], near: { lat: point.lat, lng: point.lng } };
     return { regionIds: areas.map(a => a.region_id), near: null };
 }
+
+// Every US state (and DC), by postal code. The Areas menu lists the ones no area covers yet, locked: still being built.
+export const US_STATES = [
+    ['al', 'Alabama'], ['ak', 'Alaska'], ['az', 'Arizona'], ['ar', 'Arkansas'], ['ca', 'California'], ['co', 'Colorado'],
+    ['ct', 'Connecticut'], ['de', 'Delaware'], ['dc', 'District of Columbia'], ['fl', 'Florida'], ['ga', 'Georgia'],
+    ['hi', 'Hawaii'], ['id', 'Idaho'], ['il', 'Illinois'], ['in', 'Indiana'], ['ia', 'Iowa'], ['ks', 'Kansas'],
+    ['ky', 'Kentucky'], ['la', 'Louisiana'], ['me', 'Maine'], ['md', 'Maryland'], ['ma', 'Massachusetts'], ['mi', 'Michigan'],
+    ['mn', 'Minnesota'], ['ms', 'Mississippi'], ['mo', 'Missouri'], ['mt', 'Montana'], ['ne', 'Nebraska'], ['nv', 'Nevada'],
+    ['nh', 'New Hampshire'], ['nj', 'New Jersey'], ['nm', 'New Mexico'], ['ny', 'New York'], ['nc', 'North Carolina'],
+    ['nd', 'North Dakota'], ['oh', 'Ohio'], ['ok', 'Oklahoma'], ['or', 'Oregon'], ['pa', 'Pennsylvania'], ['ri', 'Rhode Island'],
+    ['sc', 'South Carolina'], ['sd', 'South Dakota'], ['tn', 'Tennessee'], ['tx', 'Texas'], ['ut', 'Utah'], ['vt', 'Vermont'],
+    ['va', 'Virginia'], ['wa', 'Washington'], ['wv', 'West Virginia'], ['wi', 'Wisconsin'], ['wy', 'Wyoming'],
+];
+
+// The states no area covers yet ([code, name], A to Z): neither an area's own state (state_xx) nor named as one
+export function statesToCome(areas) {
+    const ids = new Set(areas.map(a => a.region_id));
+    const names = new Set(areas.map(a => String(a.name || '').trim().toLowerCase()));
+    return US_STATES.filter(([code, name]) => !ids.has(`state_${code}`) && !names.has(name.toLowerCase()));
+}

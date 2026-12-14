@@ -1,26 +1,26 @@
 'use client';
-// The GPU warm-up for live demos (the API's gpu_warm.py). Live scores are computed by the GPUs that happen to be up,
-// usually one (a new one takes about 40 s to start); warming keeps all of them up, so live scores use them all at once,
-// and the server lets them go after 5 minutes without a ride request. Warming needs the demo password.
-// The status is read every 15 s while `active` (live scores chosen); `configured` is false where the server has no
-// warm-up (local development).
+// The GPU switch for live demos (the API's gpu_warm.py): on, all 6 GPUs stay up, so live scores use them all at once,
+// and the server lets them go 1.5 hours after they were turned on (or when turned off). Only the switch turns them off:
+// changing the scores keeps them on. Turning on (and off from another tab) needs the demo password.
+// The status is read once where the deployment has live scores (`enabled`), then every 15 s while `watching` (live
+// scores chosen) or while on; `configured` is false where the server has no switch (local development).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import DataService from '@/services/DataService';
 
-export default function useGpuWarm(active) {
+export default function useGpuWarm(enabled, watching) {
     const [gpu, setGpu] = useState(null);           // the server's status, and when it was read (at)
     const [now, setNow] = useState(() => Date.now());
-    const password = useRef('');                    // the password that warmed them in this tab: turning off needs no retyping
+    const password = useRef('');                    // the password that turned them on in this tab: turning off needs no retyping
+    const on = !!gpu?.on;
 
+    const refresh = useCallback(() => DataService.GpuStatus().then(s => setGpu({ ...s, at: Date.now() })).catch(() => {}), []);
+    useEffect(() => { if (enabled) refresh(); }, [enabled, refresh]);
     useEffect(() => {
-        if (!active) return undefined;
-        let alive = true;
-        const load = () => DataService.GpuStatus().then(s => { if (alive) setGpu({ ...s, at: Date.now() }); }).catch(() => {});
-        load();
-        const poll = setInterval(load, 15000);
+        if (!enabled || !(watching || on)) return undefined;
+        const poll = setInterval(refresh, 15000);
         const second = setInterval(() => setNow(Date.now()), 1000);
-        return () => { alive = false; clearInterval(poll); clearInterval(second); };
-    }, [active]);
+        return () => { clearInterval(poll); clearInterval(second); };
+    }, [enabled, watching, on, refresh]);
 
     // Rejects with the server's message (wrong password, too many tries) and its status
     const warm = useCallback(async pass => {
@@ -29,24 +29,19 @@ export default function useGpuWarm(active) {
         setGpu({ ...s, at: Date.now() });
     }, []);
 
-    // Back to the GPUs that happen to be up, at once when they were warmed here; otherwise the server lets them go by
-    // itself (5 minutes without a ride request). Never asks for the password.
-    const off = useCallback(async () => {
-        if (!password.current) return false;
-        try {
-            const s = await DataService.GpuOff(password.current);
-            setGpu({ ...s, at: Date.now() });
-            return true;
-        } catch {
-            return false;
-        }
+    // Off at once. With no password (none typed in this tab) it rejects with need: 'password', so the page asks for one.
+    const off = useCallback(async pass => {
+        const use = pass || password.current;
+        if (!use) throw Object.assign(new Error('Password needed'), { need: 'password' });
+        const s = await DataService.GpuOff(use);
+        password.current = use;
+        setGpu({ ...s, at: Date.now() });
     }, []);
 
-    const on = !!gpu?.on;
     return {
         configured: !!gpu?.configured, on, gpus: gpu?.gpus ?? 6,
         left: on ? Math.max(0, (gpu.off_in_s ?? 0) - Math.floor((now - gpu.at) / 1000)) : 0,
         starting: on && !!gpu.starting && now - gpu.at < 60000,
-        warm, off,
+        warm, off, refresh,
     };
 }

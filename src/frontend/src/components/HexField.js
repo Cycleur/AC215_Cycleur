@@ -3,19 +3,20 @@
 //
 //   scan    every cell that will be predicted appears as frosted glass, rippling out from the shortest route, with a band
 //           of light sweeping outward over it. A "front" travels outward from the route as predictions come back; the
-//           predicted cells it passes turn into their colours. The colours are not poured out in one smooth wave: they
-//           come in batches, a tick at a time, patch by patch (each patch of cells, an H3 parent, is a little ahead or
-//           behind the others), so the coloured edge is ragged and grows outward the way a computation fills in, never
+//           predicted cells it passes turn into their colours. The front moves on every frame, but not as one even ring:
+//           patch by patch (each patch of cells, an H3 parent, is a little ahead or behind the others), so the coloured
+//           edge is ragged and grows outward the way a computation fills in, never
 //           faster than MIN_REVEAL seconds across. Each cell clicks in with a quick lift and a brief light.
 //           Live colours are measured against the cells scored so far, so a coloured cell can change: it blends into its
 //           new colour, in a wave outward from the route.
 //   settle  the routes are in: the front finishes, then the cells fade away from the outside in.
-//   shown / hidden   the heatmap toggle: cells come in batch by batch from the route outward (the same ragged order), and
+//   shown / hidden   the heatmap toggle: cells come in one after another from the route outward (the same ragged order), and
 //           fade from the outside in.
 import L from 'leaflet';
 import { cellToBoundary, cellToLatLng, cellToParent, getResolution } from 'h3-js';
 import { spring, settleTime, reducedMotion } from './spring';
 import { matchColor } from './palette';
+import { groupLook, mergeLevel } from '@/lib/hex-merge.mjs';
 
 const COLOR_ALPHA = 0.66;
 // Each coloured cell has a thin white edge, which sets the cells apart up close. Zoomed out the cells shrink but the
@@ -30,10 +31,10 @@ const FADE_TIME = WAVE_SPREAD + settleTime(1, 0.45);
 const RECOLOR_SPREAD = 0.35;     // seconds between the nearest and the farthest cell when colours change
 const RECOLOR_RESPONSE = 0.5;    // the blend from the old colour to the new one (a spring without overshoot)
 const RECOLOR_TIME = RECOLOR_SPREAD + settleTime(1, RECOLOR_RESPONSE);
-// The colours coming in: the front is let out in ticks of TICK_MIN..TICK_MAX ms, takes at least MIN_REVEAL seconds to cross
+// The colours coming in: the front (let out every frame: a tick of 0 ms) takes at least MIN_REVEAL seconds to cross
 // the field, and each cell is put PATCH_JAG (its patch) and CELL_JAG (its own) cell sizes ahead or behind, which makes the edge ragged
-const TICK_MIN = 70, TICK_MAX = 160, MIN_REVEAL = 2.6, PATCH_JAG = 3.2, CELL_JAG = 0.9;
-const SHOW_SPREAD = 0.75, SHOW_STEP = 0.09;      // the toggle: seconds from the nearest to the farthest batch, and between batches
+const TICK_MIN = 0, TICK_MAX = 0, MIN_REVEAL = 2.6, PATCH_JAG = 3.2, CELL_JAG = 0.9;
+const SHOW_SPREAD = 0.9;         // the toggle: seconds from the nearest cell to the farthest, each on its own (no batches)
 const SHOW_TIME = SHOW_SPREAD + settleTime(1, 0.2);
 
 // A steady number in 0..1 for an H3 index (FNV-1a), so a cell and its patch keep their place from one scan to the next
@@ -70,6 +71,8 @@ export const HexField = L.Renderer.extend({
         this._nextTick = 0;
         this._line = null;
         this._mode = 'off';
+        this._groups = new Map();       // the phone, zoomed out: level -> Map(parent id -> parent) (see _groupsAt)
+        this._groupsFresh = {};
         this._tick = this._tick.bind(this);
         // While the map is dragged the canvas moves with it; redraw now and then to fill in cells beyond its margin
         this._dragUpdate = L.Util.throttle(this._update, 120, this);
@@ -152,6 +155,8 @@ export const HexField = L.Renderer.extend({
         this._line = null;
         this._mode = 'off';
         this._cellM = null;
+        this._groups = new Map();
+        this._groupsFresh = {};
         if (scan?.route?.length) {
             this._lat0 = scan.route[0][0];
             this._kx = 111320 * Math.cos((this._lat0 * Math.PI) / 180);
@@ -168,6 +173,7 @@ export const HexField = L.Renderer.extend({
         if (this._cellM === null) {                    // the size of a cell (centre to corner), from the first one
             const kx = 111320 * Math.cos((lat * Math.PI) / 180);
             this._cellM = Math.hypot((ring[0][1] - lng) * kx, (ring[0][0] - lat) * KY) || 100;
+            this._res = getResolution(id);
         }
         const patch = cellToParent(id, Math.max(0, getResolution(id) - 2));
         const jag = ((hash(patch) - 0.5) * PATCH_JAG + (hash(id) - 0.5) * CELL_JAG) * this._cellM;
@@ -206,6 +212,7 @@ export const HexField = L.Renderer.extend({
             }
         }
         if (added) this._resort();
+        this._groupsFresh = {};
         this._kick();
     },
 
@@ -223,6 +230,7 @@ export const HexField = L.Renderer.extend({
         if (!colorFor || colorFor === this.options.colorFor) return;
         this.options.colorFor = colorFor;
         for (const cell of this._cells.values()) if (cell.arrive !== null) cell.color = colorFor(cell.value);
+        this._groupsFresh = {};
         if (!this._raf && this._map) this._draw(performance.now());
     },
 
@@ -278,7 +286,7 @@ export const HexField = L.Renderer.extend({
         const mode = this._mode;
         if (mode === 'scan' || mode === 'settle') {
             // The front (in the ragged distances) heads for the farthest cell that is back, never faster than MIN_REVEAL
-            // seconds across; what is drawn only catches up with it at each tick, so the colours come in batches
+            // seconds across; what is drawn follows it at each tick (every frame), so the colours flow in
             const n = this._sortedJ.length;
             const target = mode === 'settle' ? this._maxJ : this._arrived ? this._sortedJ[Math.min(this._arrived, n) - 1] : 0;
             const pace = (this._maxJ / MIN_REVEAL) * dt;
@@ -334,12 +342,11 @@ export const HexField = L.Renderer.extend({
             if (cx < -60 || cy < -60 || cx > this._w + 60 || cy > this._h + 60) continue;
             const dn = cell.d / this._maxD;
 
-            // How visible the whole cell is: hiding as a wave from the outside in; showing in batches, the ragged order outward
+            // How visible the whole cell is: hiding as a wave from the outside in; showing as a wave outward, in the ragged order
             let visible = 1, lift = 1;
             if (mode === 'fade') visible = 1 - spring(t - this._fadeStart / 1000 - (1 - dn) * WAVE_SPREAD, 1, 0.45);
             else if (mode === 'shown') {
-                const batch = Math.ceil(((cell.dj / this._maxJ) * SHOW_SPREAD) / SHOW_STEP) * SHOW_STEP;
-                const s = t - this._showStart / 1000 - batch;
+                const s = t - this._showStart / 1000 - (cell.dj / this._maxJ) * SHOW_SPREAD;
                 visible = spring(s, 1, 0.2);
                 lift = 0.78 + 0.22 * spring(s, 0.7, 0.28);
             }
@@ -398,26 +405,64 @@ export const HexField = L.Renderer.extend({
         return moving;
     },
 
-    // Mobile paints once per data/view change, without cell springs or a scan loop.
+    // Mobile paints once per data/view change, without cell springs or a scan loop. Only what is near the screen is
+    // projected and drawn; with more than MAX_DRAWN cells there (a long ride seen whole), their parents are drawn instead
+    // (hex-merge.mjs), so a phone never fills tens of thousands of shapes at once.
     _drawStatic() {
         const active = ['scan', 'shown'].includes(this._mode) && this._cells.size > 0;
         this._hold(active);
         if (!active) return false;
         const ctx = this._ctx, zoom = this._map.getZoom(), origin = this._map.getPixelOrigin();
         const ox = -origin.x - this._bounds.min.x, oy = -origin.y - this._bounds.min.y;
+        const view = this._map.getBounds().pad(0.3);          // a little beyond the screen, as the canvas is
+        const s = view.getSouth(), n = view.getNorth(), w = view.getWest(), e = view.getEast();
+        const near = ({ center: [lat, lng] }) => lat >= s && lat <= n && lng >= w && lng <= e;
+        let seen = 0;
+        for (const cell of this._cells.values()) if (near(cell)) seen++;
+        const level = mergeLevel(seen);
         ctx.setTransform(this._dpr, 0, 0, this._dpr, 0, 0);
         ctx.clearRect(0, 0, this._w, this._h);
-        for (const cell of this._cells.values()) {
-            if (cell.z !== zoom) this._project(cell, zoom);
-            const x = cell.proj[0] + ox, y = cell.proj[1] + oy;
+        for (const shape of level ? this._groupsAt(level) : this._cells.values()) {
+            if (!near(shape)) continue;
+            if (shape.z !== zoom) this._project(shape, zoom);
+            const x = shape.proj[0] + ox, y = shape.proj[1] + oy;
             if (x < -60 || y < -60 || x > this._w + 60 || y > this._h + 60) continue;
-            this._path(ctx, cell, ox, oy, 1);
-            ctx.globalAlpha = cell.color ? COLOR_ALPHA : 0.12;
-            ctx.fillStyle = cell.color || '#ffffff';
+            this._path(ctx, shape, ox, oy, 1);
+            ctx.globalAlpha = shape.color ? COLOR_ALPHA * (shape.cover ?? 1) : 0.12;
+            ctx.fillStyle = shape.color || '#ffffff';
             ctx.fill();
         }
         ctx.globalAlpha = 1;
         return false;
+    },
+
+    // The parents `level` steps up of every cell, each with its look (groupLook), made again after the cells or their
+    // colours change. A parent keeps its outline and projection from one making to the next.
+    _groupsAt(level) {
+        let groups = this._groups.get(level);
+        if (!groups) { groups = new Map(); this._groups.set(level, groups); }
+        if (this._groupsFresh[level]) return groups.values();
+        for (const g of groups.values()) { g.count = 0; g.arrived = 0; g.n = 0; g.sum = 0; }
+        const res = this._res - level;
+        for (const cell of this._cells.values()) {
+            const parents = cell.parents || (cell.parents = []);
+            const id = parents[level] || (parents[level] = cellToParent(cell.id, res));
+            let g = groups.get(id);
+            if (!g) {
+                g = { id, ring: cellToBoundary(id), center: cellToLatLng(id), count: 0, arrived: 0, n: 0, sum: 0, color: null, cover: 1, proj: null, z: null };
+                groups.set(id, g);
+            }
+            g.count++;
+            if (cell.arrive === null) continue;
+            g.arrived++;
+            if (typeof cell.value === 'number') { g.n++; g.sum += cell.value; }
+        }
+        for (const [id, g] of groups) {
+            if (!g.count) { groups.delete(id); continue; }
+            Object.assign(g, groupLook(g, level, this.options.colorFor));
+        }
+        this._groupsFresh[level] = true;
+        return groups.values();
     },
 
     _project(cell, zoom) {

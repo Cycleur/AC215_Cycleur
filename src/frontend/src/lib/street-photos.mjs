@@ -8,13 +8,14 @@ export function pickShots(spots, photos, max = SHOTS_MAX) {
     const shots = [];
     for (let i = 0; i < (spots || []).length && shots.length < max; i++) {
         const photo = photos?.[i];
-        if (photo) shots.push({ lat: spots[i].lat, lng: spots[i].lon, match: spots[i].match, along_m: spots[i].along_m, photo });
+        // facing: the way to what the rider asked for beside the road (the water, the trees), or null: a panorama opens turned there
+        if (photo) shots.push({ lat: spots[i].lat, lng: spots[i].lon, match: spots[i].match, along_m: spots[i].along_m, facing: spots[i].facing ?? null, photo });
     }
     return shots;
 }
 
 /** The places to ask photos for: what the API's /street-photos takes. */
-export const askPlacesOf = spots => (spots || []).map(s => ({ lat: s.lat, lon: s.lon }));
+export const askPlacesOf = spots => (spots || []).map(s => (typeof s.facing === 'number' ? { lat: s.lat, lon: s.lon, facing: s.facing } : { lat: s.lat, lon: s.lon }));
 
 /** A key that tells two routes apart, so photos are asked for once per route. */
 export const routeId = (regionId, route) => `${regionId}:${route.kind}:${route.distance_m}:${route.geometry.coordinates.length}`;

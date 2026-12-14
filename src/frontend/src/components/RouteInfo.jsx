@@ -15,7 +15,8 @@ const DROP_MS = 240;          // after the card has sprung out, the check flows 
 // pinned: clicked (the actions are available); delay: ms before it appears (lets the routes grow first).
 // label: the route's name, when it is not the planner's (a changed ride: "Original", "Small change", ...)
 // actionLabel: what the check does, when it is not choosing the route (on an earlier version: use that version again)
-export default function RouteInfo({ route, label, show, point, pinned, chosen, delay = 0, actionLabel, onChoose }) {
+// detour: show how much longer than the base it is (not for a loop of a length, whose plain loop is not shown)
+export default function RouteInfo({ route, label, show, point, pinned, chosen, delay = 0, actionLabel, onChoose, detour = true }) {
     const [mounted, setMounted] = useState(show);
     const [open, setOpen] = useState(false);            // the check is out (a moment after the card is pinned)
     const colours = useRouteColours().ui;
@@ -53,7 +54,7 @@ export default function RouteInfo({ route, label, show, point, pinned, chosen, d
                     <span className="ri-label">
                         <i className="ri-swatch" />
                         <strong>{name}</strong>
-                        <span className="ri-meta">{(route.distance_m / 1000).toFixed(1)} km{route.kind !== 'shortest' && ` · ${route.detour < 0 ? '−' : '+'}${Math.abs(Math.round(route.detour * 100))}%`} · {Math.round(route.match * 100)}%</span>
+                        <span className="ri-meta">{(route.distance_m / 1000).toFixed(1)} km{detour && route.kind !== 'shortest' && ` · ${route.detour < 0 ? '−' : '+'}${Math.abs(Math.round(route.detour * 100))}%`} · {Math.round(route.match * 100)}%</span>
                         {chosen && <span className="ri-state chosen" title="Chosen"><Icon name="check" size={14} /></span>}
                     </span>
                     {pinned && (

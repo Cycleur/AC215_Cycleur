@@ -6,6 +6,8 @@
 // ↑/↓ pick one, Enter or a click starts it, Esc closes the list.
 // Each time the scanning light fades out in the distance, the box catches it (catchLight.js).
 // Top right, as on Google's home page: About and Contact, and the rider's picture, which opens the account card (or Sign in).
+// About (How Cycleur works, lib/about.mjs) only on a computer and where the deployment offers it (`about`: Cloud Run); it
+// opens in a tab of its own.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from './AuthProvider';
@@ -19,6 +21,7 @@ import HomeLandscape from './HomeLandscape';
 import { Icon } from './icons';
 import Wordmark from './Wordmark';
 import usePhone from '@/hooks/usePhone';
+import { ABOUT_HREF, warmAbout } from '@/lib/about.mjs';
 
 const IDEAS = ['Quiet streets under big trees', 'Along the water, away from traffic', 'Wide, calm roads through parks'];
 
@@ -33,7 +36,7 @@ function CatchLayer({ kind }) {
     );
 }
 
-export default function Home({ open, value, onChange, onStart, onExplore }) {
+export default function Home({ open, value, onChange, onStart, onExplore, about = false }) {
     const phone = usePhone();
     const { user, openAccount, logout } = useAuth();
     const [account, setAccount] = useState(false);
@@ -129,7 +132,9 @@ export default function Home({ open, value, onChange, onStart, onExplore }) {
         <section className="home" data-open={open} aria-label="Start a ride" inert={!open || undefined}>
             <HomeLandscape running={open} videoRef={video} />
             <nav className="home-top" aria-label="Cycleur">
-                <Link href="/about">About</Link>
+                {about && !phone && (
+                    <a href={ABOUT_HREF} onPointerEnter={warmAbout} onFocus={warmAbout}>About</a>
+                )}
                 <Link href="/contact">Contact</Link>
                 {user ? (
                     <button type="button" ref={accountButton} className="home-avatar" aria-haspopup="dialog" aria-expanded={account}

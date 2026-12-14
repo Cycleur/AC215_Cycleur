@@ -67,6 +67,10 @@ export const loopRange = km => `about ${km} km (${Math.round(km * (1 - LOOP_SLAC
 export function shortestGuide(distanceM, loop) {
     return `${loop ? 'The loop' : 'The shortest route'} is ${(distanceM / 1000).toFixed(1)} km.`;
 }
+// ... a loop of a length: the plain loop is not shown, so the guide is the length chosen and what comes next is the
+// description (nextStep with s.loopKm)
+export const loopGuide = km => `A loop of ${loopRange(km)}, back to your start.`;
+export const LOOP_DESCRIBE = "Now tell me what you'd like the loop to ride past, or add a photo, and I'll find the loops that fit it best.";
 
 // ---------- A question that needs a route (the weather, the sunset, ...) asked while none is ticked (③④) ----------
 
@@ -125,7 +129,7 @@ export function nextStep(s) {
                     : 'You can still move the points, or add to what you asked for.',
                 ...(kept ? [s.phone ? `Then choose one, and I'll answer ${kept} for it.` : `Then tick one, and I'll answer ${kept} for it.`] : [])];
         }
-        return ['Tell me what you\'d like to ride past, or add a photo, and I\'ll plan a few routes.',
+        return [s.loopKm ? LOOP_DESCRIBE : 'Tell me what you\'d like to ride past, or add a photo, and I\'ll plan a few routes.',
             ...(kept ? [s.phone ? `Then choose one, and I'll answer ${kept} for it.` : `Then tick one, and I'll answer ${kept} for it.`] : [])];
     }
     if (s.stage === 'routes') {

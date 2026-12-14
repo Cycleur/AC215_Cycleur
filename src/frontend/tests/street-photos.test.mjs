@@ -10,7 +10,8 @@ test('the best places that have a photo are shown, in the order of the fit', () 
     const photos = [null, photo('b'), null, photo('d'), photo('e')];
     const shots = pickShots(spots, photos);
     assert.deepEqual(shots.map(s => s.photo.id), ['b', 'd', 'e']);
-    assert.deepEqual(shots[0], { lat: 42.01, lng: -71.01, match: 0.9, along_m: 300, photo: photo('b') });
+    assert.deepEqual(shots[0], { lat: 42.01, lng: -71.01, match: 0.9, along_m: 300, facing: null, photo: photo('b') });
+    assert.equal(pickShots([{ ...spot(0), facing: 95 }], [photo('a')])[0].facing, 95);     // a panorama opens turned there
 });
 
 test('at most three, fewer when the photos run out, none without spots or photos', () => {
@@ -25,8 +26,10 @@ test('at most three, fewer when the photos run out, none without spots or photos
     assert.deepEqual(pickShots(spots, null), []);
 });
 
-test('the request carries lat and lon of each spot, nothing else', () => {
+test('the request carries lat and lon of each spot, and its facing when it has one', () => {
     assert.deepEqual(askPlacesOf([spot(1)]), [{ lat: 42.01, lon: -71.01 }]);
+    assert.deepEqual(askPlacesOf([{ ...spot(1), facing: 0 }, { ...spot(2), facing: null }]),
+        [{ lat: 42.01, lon: -71.01, facing: 0 }, { lat: 42.02, lon: -71.02 }]);
     assert.deepEqual(askPlacesOf(undefined), []);
 });
 

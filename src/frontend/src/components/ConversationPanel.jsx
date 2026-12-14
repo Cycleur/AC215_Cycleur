@@ -11,7 +11,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Icon, Spinner } from './icons';
 import { ROUTE_LABELS } from './palette';
-import { askedOf, isLoopResult, labelsFor, lineage, originLabel, promptOf, recap, restoreNote } from '@/lib/versions.mjs';
+import { askedOf, isLoopResult, labelsFor, lineage, originLabel, promptOf, recap, restoreNote, withoutPlainLoop } from '@/lib/versions.mjs';
 import { LOOP_ASK, LOOP_LENGTH_ASK, LOOP_PICKS, LOOP_PRESETS, TICK_TEXT, loopRange } from '@/lib/conversation.mjs';
 import { LOOP_DEFAULT_KM, LOOP_MAX_KM, LOOP_MIN_KM, hasLength } from '@/lib/ride-points.mjs';
 import { rideTime, routeDetails, whyRoute } from '@/lib/route-words.mjs';
@@ -36,10 +36,14 @@ function wishes(weights) {
 
 // The thinking steps so far, each with a stable key so a line keeps its place while its text updates
 // loop: a loop of a length (no place to pass), whose first route is the plain loop rather than the shortest ride
-function thinkingSteps({ plan, understood, progress, expand, result, running, photo, loop = false }) {
+// hidePlain: the plain loop is not shown (a loop of a length): only the places around the start are told
+function thinkingSteps({ plan, understood, progress, expand, result, running, photo, loop = false, hidePlain = false }) {
     const steps = [];
     const refine = result?.refine;
-    if (plan && !refine) steps.push({ key: 'plan', text: `Found ${loop ? 'a plain loop' : 'the shortest route'}: ${km(plan.shortest.distance_m)} on bike-friendly roads, with ${plan.cells.length} places around it to look at.` });
+    if (plan && !refine) {
+        steps.push({ key: 'plan', text: loop && hidePlain ? `Found ${plan.cells.length} places around your start to look at.`
+            : `Found ${loop ? 'a plain loop' : 'the shortest route'}: ${km(plan.shortest.distance_m)} on bike-friendly roads, with ${plan.cells.length} places around it to look at.` });
+    }
     if (understood) {
         const weights = [...(understood.weights || [])].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight));
         steps.push({
@@ -62,10 +66,10 @@ function thinkingSteps({ plan, understood, progress, expand, result, running, ph
     }
     if (understood && progress.total > 0) {
         const busy = running && progress.done < progress.total;
-        steps.push({ key: 'scan', text: `Reading the satellite images of every place around the route: ${Math.min(progress.done, progress.total)} of ${progress.total}.`, live: busy });
+        steps.push({ key: 'scan', text: `Reading the satellite images of every place around ${loop && hidePlain ? 'your start' : 'the route'}: ${Math.min(progress.done, progress.total)} of ${progress.total}.`, live: busy });
     }
     if (expand) steps.push({ key: 'wider', text: `Looking further, allowing routes up to ${pct(expand.max_detour)} longer to find more options.` });
-    if (result) steps.push({ key: 'compare', text: `Compared ${result.candidates.length} candidate routes and kept ${result.routes.length} that differ.` });
+    if (result) steps.push({ key: 'compare', text: `Compared ${result.candidates.length} candidate routes and kept ${(hidePlain ? withoutPlainLoop(result) : result.routes).length} that differ.` });
     else if (running && understood && progress.total > 0 && progress.done >= progress.total) steps.push({ key: 'compare', text: 'Weighing length against how well each road fits…', live: true });
     return steps;
 }
@@ -181,24 +185,39 @@ function Result({ result, selected, chosen, onSelect, onChoose, mobile = false, 
     const refine = result.refine;
     const shortest = result.routes.find(r => r.kind === 'shortest');
     const loop = isLoopResult(result);           // its first route is the plain loop, not the shortest ride
+    // A loop of a length: the plain loop is not shown (withoutPlainLoop), so the routes are told by what they pass, not by
+    // how they differ from it
+    const routes = withoutPlainLoop(result);
+    const plainHidden = routes !== result.routes;
     const noBetter = !refine && result.weights.length > 0 && !result.improved;
     const colours = useRouteColours().ui;
     const [open, setOpen] = useState(null);
     useEffect(() => { setOpen(null); }, [result]);
+    // On a phone the cards are side by side: the selected one (a tap on it, or on its line on the map) slides to the middle
+    const cards = useRef(null);
+    useEffect(() => {
+        const list = cards.current, card = list?.querySelector(`li[data-kind="${selected}"]`);
+        if (!mobile || !card) return;
+        const box = list.getBoundingClientRect(), at = card.getBoundingClientRect();
+        const left = list.scrollLeft + at.left - box.left - (list.clientWidth - at.width) / 2;
+        list.scrollTo({ left: Math.max(0, left), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }, [selected, mobile]);
     let i = 0;
     const rise = () => ({ '--i': i++ });
-    const why = r => whyRoute(r, shortest, result.weights, { refine: !!refine, loop });
+    const why = r => whyRoute(r, shortest, result.weights, { refine: !!refine, loop, hideBase: plainHidden });
 
     const options = result.routes.length - 1;
     const lead = refine
         ? `I changed your route${options > 1 ? ' two ways: a small change and a bigger one' : ''}.`
-        : `I found ${result.routes.length} route${result.routes.length > 1 ? 's' : ''}.`;
+        : plainHidden ? `I found ${routes.length} loop${routes.length > 1 ? 's' : ''} for you.`
+            : `I found ${result.routes.length} route${result.routes.length > 1 ? 's' : ''}.`;
     const unsupported = refine?.unsupported?.length ? `I cannot change ${list(refine.unsupported)} yet, only the scenery and the length, so I left that out.` : '';
-    const nothingBetter = noBetter ? `No route a little longer fits your ride better than the ${loop ? 'plain loop' : 'shortest one'}, so the others simply take different streets.` : '';
+    const nothingBetter = !noBetter ? '' : plainHidden ? 'None of them fits your ride much better than a plain loop would, so they simply take different streets.'
+        : `No route a little longer fits your ride better than the ${loop ? 'plain loop' : 'shortest one'}, so the others simply take different streets.`;
     const recapped = recap(points, result);
     const plain = [
         recapped, lead, unsupported, nothingBetter,
-        ...result.routes.map(r => `${labels[r.kind]}: ${km(r.distance_m)} · ${rideTime(r.distance_m)}. ${why(r)}`),
+        ...routes.map(r => `${labels[r.kind]}: ${km(r.distance_m)} · ${rideTime(r.distance_m)}. ${why(r)}`),
     ].filter(Boolean).join('\n');
 
     return (
@@ -207,12 +226,12 @@ function Result({ result, selected, chosen, onSelect, onChoose, mobile = false, 
             <p className="rise" style={rise()}>{lead}</p>
             {unsupported && <p className="rise" style={rise()}>{unsupported}</p>}
             {nothingBetter && <p className="rise" style={rise()}>{nothingBetter}</p>}
-            <ul className="route-list rise" style={rise()}>
-                {result.routes.map(r => {
+            <ul className="route-list rise" style={rise()} ref={cards}>
+                {routes.map(r => {
                     if (mobile) return <li key={r.kind} data-kind={r.kind} data-selected={r.kind === selected || undefined}>
                         <button type="button" aria-pressed={r.kind === selected} onClick={() => onSelect(r.kind)}>
                             <span className={r.kind === 'shortest' ? 'route-name dashed' : 'route-name'} style={{ '--c': colours[r.kind] }}>{labels[r.kind]}</span>
-                            <span>{km(r.distance_m)} / {rideTime(r.distance_m)}</span>
+                            <span>{km(r.distance_m)} · {rideTime(r.distance_m)}</span>
                             <span className="mobile-route-why">{why(r)}</span>
                         </button>
                         {onChoose && <button type="button" className="mobile-route-choose" aria-pressed={chosen === r.kind}
@@ -233,7 +252,7 @@ function Result({ result, selected, chosen, onSelect, onChoose, mobile = false, 
                                 </span>
                                 <span className="route-why">{why(r)}</span>
                                 <span className="route-details" aria-hidden={!isOpen}>
-                                    <span>{routeDetails(r, shortest, result.weights, { refine: !!refine, loop }).map(line => <span key={line}>{line}</span>)}</span>
+                                    <span>{routeDetails(r, shortest, result.weights, { refine: !!refine, loop, hideBase: plainHidden }).map(line => <span key={line}>{line}</span>)}</span>
                                 </span>
                             </button>
                             {onChoose && (
@@ -322,7 +341,7 @@ function Asked({ text, image, onQuote, actions = true }) {
 
 // A change to the routes on the map while none is ticked: plan a new set with it, or tick a route and change that one. The
 // buttons are on the last message only (choice: {id, ticking}); an older card keeps its words.
-function Choice({ message, choice, onPlan, onTick }) {
+function Choice({ message, choice, onPlan, onTick, findRoutes }) {
     const live = choice?.id === message.id;
     return (
         <div className="answer msg choice">
@@ -330,7 +349,7 @@ function Choice({ message, choice, onPlan, onTick }) {
             {live && !choice.ticking && (
                 <div className="choice-actions rise" style={{ '--i': 1 }}>
                     <button type="button" className="pill" onClick={() => onPlan(message)}>Plan a new set</button>
-                    <button type="button" className="pill" onClick={() => onTick(message)}>Tick a route</button>
+                    <button type="button" className="pill" onClick={() => { onTick(message); findRoutes?.(); }}>Tick a route</button>
                 </div>
             )}
             {live && choice.ticking && (
@@ -340,18 +359,18 @@ function Choice({ message, choice, onPlan, onTick }) {
     );
 }
 
-// A ride back to the start with no place to pass, as soon as it is set: a place to pass (recommended), or a loop of a length? The card
+// A ride back to the start with no place to pass, as soon as it is set: a place to pass, or a loop of a length (two equal answers)? The card
 // stays live while the loop has no stop, so the other answer can still be picked (loop: the live cards and their actions).
 function LoopAsk({ message, loop }) {
     const live = loop?.askId === message.id;
     return (
         <div className="answer msg setup">
             <p className="guide rise">{LOOP_ASK}</p>
-            <div className="choice-actions rise" style={{ '--i': 1 }}>
+            <div className="choice-actions loop-ask rise" style={{ '--i': 1 }}>
                 {Object.entries(LOOP_PICKS).map(([how, label]) => (
-                    <button key={how} type="button" className={how === 'stop' ? 'pill recommended' : 'pill'} disabled={!live}
+                    <button key={how} type="button" className="pill" disabled={!live}
                         aria-pressed={message.picked === how} onClick={() => loop.onPick(how)}>
-                        {label}{how === 'stop' && <small>Recommended</small>}
+                        {label}
                     </button>
                 ))}
             </div>
@@ -414,9 +433,20 @@ function NextStep({ next, action = null, compact = false }) {
     );
 }
 
-function Message({ message, onRetry, onQuote, pending, latest, memories = [], onRemember, choice, onPlanChange, onTickChange, loop }) {
+function Message({ message, onRetry, onQuote, pending, latest, memories = [], onRemember, choice, onPlanChange, onTickChange, loop, findRoutes }) {
     if (message.role === 'user') return <Asked text={message.text} image={message.image} onQuote={onQuote} actions={!message.setup} />;
-    if (message.choice) return <Choice message={message} choice={choice} onPlan={onPlanChange} onTick={onTickChange} />;
+    if (message.choice) return <Choice message={message} choice={choice} onPlan={onPlanChange} onTick={onTickChange} findRoutes={findRoutes} />;
+    // a question kept until a route is ticked, with routes on the map: on a phone, a button up to their cards
+    if (message.kept && findRoutes && latest) {
+        return (
+            <div className="answer msg choice">
+                <p className="rise">{message.text}</p>
+                <div className="choice-actions rise" style={{ '--i': 1 }}>
+                    <button type="button" className="pill" onClick={findRoutes}>Choose a route</button>
+                </div>
+            </div>
+        );
+    }
     if (message.loop === 'ask') return <LoopAsk message={message} loop={loop} />;
     if (message.loop === 'length') return <LoopLength message={message} loop={loop} />;
     // the app's own fixed replies (while the points are set up; a question kept until a route is ticked): plain text
@@ -562,6 +592,12 @@ export default function ConversationPanel({
     const restoredFrom = result && current?.origin?.kind === 'restore' ? versionOf(current.origin.from)?.n : null;
     const scroll = useRef(null);
     const followBottom = useRef(true);
+    const lastTop = useRef(0);
+    const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // On a phone, the route cards of the routes on the map, brought into view (a reply saying none is ticked yet)
+    const findRoutes = mobile && result && !chosen ? () => {
+        scroll.current?.querySelector('.result .route-list')?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    } : null;
     // Light inside the panel's edges while the app works, as on a phone with Siri (global.css .convo-glow): glow 'on'
     // rises from the bottom and runs round the edges, 'settle' swells once and fades; each new pulse (a route
     // chosen) sends the wash and the band once more
@@ -576,7 +612,7 @@ export default function ConversationPanel({
     const described = !!(asked || askedImage);     // words, a photo, or both
     const currentTag = described && current && versions.length > 1;   // the newest version's line starts its turn
     const steps = thinkingSteps({ plan, understood, progress, expand, result, running, photo: askedImage ? (asked ? 'with words' : 'only') : null,
-        loop: !!points && hasLength(points) });
+        loop: !!points && hasLength(points), hidePlain: true });
     const seconds = thinking?.end ? Math.max(1, Math.round((thinking.end - thinking.start) / 1000)) : 0;
 
     // Trying the light outside the panel (as round the message box); ?glow=inside in the address brings back the light
@@ -602,6 +638,29 @@ export default function ConversationPanel({
         if (mobile && el.closest('[data-settling]')) return;
         el.scrollTo({ top: el.scrollHeight, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     }, [messages.length, pending, !!result, steps.length, advisorSteps.length, open, said, viewedId, history.length, mobile]);
+    // While the app works, its thinking grows in place (a step's figures, the weather table) without a new line: the newest
+    // line stays in view as it grows, unless the rider has scrolled up to read (followBottom: cleared by a scroll up, set
+    // again near the bottom; the app's own scrolls go down, so they never clear it)
+    const working = running || !!pending;
+    useEffect(() => {
+        const el = scroll.current, inner = el?.firstElementChild;
+        if (!working || !el || !inner || typeof ResizeObserver === 'undefined') return undefined;
+        let last = inner.offsetHeight;
+        const watch = new ResizeObserver(() => {
+            const h = inner.offsetHeight, grew = h > last;
+            last = h;
+            if (!grew || !followBottom.current || (mobile && el.closest('[data-settling]'))) return;
+            el.scrollTo({ top: el.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
+        });
+        watch.observe(inner);
+        return () => watch.disconnect();
+    }, [working, mobile]);
+    const onScroll = e => {
+        const el = e.currentTarget, top = el.scrollTop;
+        if (el.scrollHeight - top - el.clientHeight < 100) followBottom.current = true;
+        else if (top < lastTop.current - 2) followBottom.current = false;
+        lastTop.current = top;
+    };
     // A ride opened from the list starts at its newest line, put there before it is drawn (not scrolled down to)
     const shownRide = useRef(rideId);
     useLayoutEffect(() => {
@@ -630,14 +689,15 @@ export default function ConversationPanel({
                 <Icon name="close" size={16} />
             </button>
             {!mobile && <span className="convo-glow" data-glow={glow} aria-hidden="true"><GlowLayers /></span>}
-            {flash ? <span key={flash} className="convo-flash" aria-hidden="true"><GlowLayers /></span> : null}
-            <div className="convo-scroll" ref={scroll} onClickCapture={holdPlace}
-                onScroll={mobile ? e => { const el = e.currentTarget; followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; } : undefined}>
+            {/* not while the working light is up: a tick that starts work (a kept question, a change waiting for a tick) lights
+                it up the same way, and the two full-panel lights at once repaint every frame and stutter */}
+            {flash && glow === 'off' ? <span key={flash} className="convo-flash" aria-hidden="true"><GlowLayers /></span> : null}
+            <div className="convo-scroll" ref={scroll} onClickCapture={holdPlace} onScroll={onScroll}>
                 <div className="convo-text" role="log" aria-live="polite" aria-relevant="additions">
                     {history.map(m => [tagFor(m), <Message key={m.id} message={restoredText(m)} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember} />,
                         noteAfter === m.id ? note : null])}
                     {history.length > 0 && !currentTag && (described || messages.length > 0 || guide || phase === 'planning') && <hr className="turn-break" />}
-                    {phase === 'planning' && <p className="answer working rise" role="status"><Spinner /><span className="shimmer">Finding the shortest route…</span></p>}
+                    {phase === 'planning' && <p className="answer working rise" role="status"><Spinner /><span className="shimmer">{points && hasLength(points) ? 'Getting your loop ready…' : 'Finding the shortest route…'}</span></p>}
                     {guide && <p className="answer guide rise">{guide}</p>}
                     {currentTag && <VersionTag version={current} nameOf={nameOf} shown={!viewing} onView={viewFrom('tag')}
                         summary={quoted(asked?.trim() || askedImage ? { text: asked?.trim() || '', photo: !!askedImage } : null)} />}
@@ -648,7 +708,7 @@ export default function ConversationPanel({
                     {failure && <p className="answer error rise" role="alert">{failure}</p>}
                     {mobileVersion && <section className="mobile-version-routes" aria-label="Routes in the viewed version">
                         <p>Preview this version, then choose a route to use it again.</p>
-                        <ul className="route-list">{mobileVersion.result.routes.map(r => <li key={r.kind}>
+                        <ul className="route-list">{withoutPlainLoop(mobileVersion.result).map(r => <li key={r.kind}>
                             <button type="button" aria-pressed={mobileVersion.selected === r.kind} onClick={() => mobileVersion.onSelect(r.kind)}>
                                 <span>{labelsFor(mobileVersion.result, ROUTE_LABELS)[r.kind]}</span><span>{km(r.distance_m)} · {pct(r.match)} match</span>
                             </button>
@@ -660,7 +720,7 @@ export default function ConversationPanel({
                     {messages.map((m, i) => (
                         <Message key={m.id} message={m} onRetry={onRetry} onQuote={onQuote} pending={pending} memories={memories} onRemember={onRemember}
                             latest={i === messages.length - 1 && m.role === 'assistant' && !pending}
-                            choice={choice} onPlanChange={onPlanChange} onTickChange={onTickChange} loop={loop} />
+                            choice={choice} onPlanChange={onPlanChange} onTickChange={onTickChange} loop={loop} findRoutes={findRoutes} />
                     ))}
                     {pending && (advisorSteps.length > 0
                         ? <Thinking running steps={advisorSteps} seconds={0} />

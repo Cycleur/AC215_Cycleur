@@ -3,12 +3,12 @@
 // from. Plain text on the map (white on the dark imagery, dark on the light maps); a click opens a menu upwards.
 //   Range                     Close / Balanced / Wide: how much longer than the shortest route the options may be (a
 //                             side panel like Routes, each with its exact limits; keys 1 2 3 while the menu is open)
-//   Effort                    live scores only: Medium (the GPUs that are up) or Extra (warm up all of them, password)
-//   Scores                    Precomputed (made in advance, fast) or Live (by the model, now); hidden where the
-//                             deployment has no live scores (liveScores false, GKE)
+//   Scores                    Precomputed (made in advance, fast) or Live (by the model on all 6 GPUs, now: choosing it
+//                             while they are off asks for the password; their switch is in Help); hidden where the
+//                             deployment has no live scores (liveScores false, GKE), which names its only kind Standard
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Icon } from './icons';
+import PhoneSheet, { PhoneGroup, PhoneRow } from './PhoneSheet';
 
 // Each search: a share of the shortest route and at most so many km longer (the smaller wins; the API allows 10 km)
 export const TIERS = [
@@ -21,26 +21,27 @@ export const tierOf = limits => TIERS.find(t => t.detour === limits?.detour && t
 
 const SOURCES = [
     ['precomputed', 'Precomputed', 'Scored in advance. Fast.'],
-    ['live', 'Live', 'Scored as you ask. Slower.'],
+    ['live', 'Live', 'Scored as you ask, on 6 GPUs. Slower.'],
 ];
-const EFFORTS = [['medium', 'Medium'], ['extra', 'Extra']];
+// Scores made in advance: Precomputed beside Live, Standard where they are the only kind (GKE)
+const fixedName = liveScores => (liveScores ? 'Precomputed' : 'Standard');
 const SIDE_W = 236;                 // the side panel's width: it opens on the right of the menu where it fits, else on the left
 
-const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+// m:ss, or h:mm:ss from an hour (the GPUs stay on for 1.5 hours)
+const clock = s => (s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}` : `${Math.floor(s / 60)}`)
+    + `:${String(s % 60).padStart(2, '0')}`;
 
 // limits / onLimits({detour, km}); source / onSource; gpu: useGpuWarm();
-// effort ('medium' | 'extra') / onEffort;
 // liveScores: whether the deployment offers live scores at all
-export default function SearchMenu({ limits, onLimits, source, onSource, gpu, effort, onEffort, liveScores = true, mobile = false }) {
+export default function SearchMenu({ limits, onLimits, source, onSource, gpu, liveScores = true, mobile = false }) {
     const [open, setOpen] = useState(false);
-    const [side, setSide] = useState(null);         // {kind: 'range' | 'effort' | 'source', bottom}
+    const [side, setSide] = useState(null);         // {kind: 'range' | 'source', bottom}
     const [left, setLeft] = useState(false);        // no room on the right of the menu: the side panel opens on its left
     const box = useRef(null);
     const menu = useRef(null);
     const trigger = useRef(null);
     const tier = tierOf(limits) || TIERS[TIERS.length - 1];
     const live = source === 'live';
-    const showEffort = live && gpu.configured;
     const close = useCallback(() => setOpen(false), []);
 
     useEffect(() => {
@@ -78,17 +79,16 @@ export default function SearchMenu({ limits, onLimits, source, onSource, gpu, ef
     }
     function pick(t) { onLimits({ detour: t.detour, km: t.km }); setOpen(false); }
 
-    const effortName = effort === 'extra' ? 'Extra' : 'Medium';
-    const detail = live ? `Live · ${effortName}` : 'Precomputed';
+    const detail = live ? (gpu.on ? `Live · ${gpu.gpus} GPUs` : 'Live') : fixedName(liveScores);
 
     return (
         <div className="search-menu" ref={box}>
             <button ref={trigger} type="button" className="search-pill" aria-haspopup={mobile ? 'dialog' : 'menu'} aria-expanded={open} onClick={() => setOpen(o => !o)}
                 aria-label={`Search: ${tier.name}, ${detail}`} title={mobile ? `${tier.name} · ${detail}` : undefined}>
-                {mobile ? <Icon name="sliders" size={19} /> : <><b>{tier.name}</b><span>{detail}</span></>}
+                <b>{tier.name}</b><span>{detail}</span>{mobile && <Icon name="chevronDown" size={14} />}
             </button>
-            {open && mobile && <MobileSearchDialog anchorRef={trigger} onClose={close} tier={tier} onPick={pick} live={live} liveScores={liveScores}
-                onSource={onSource} showEffort={showEffort} effort={effort} onEffort={onEffort} gpu={gpu} />}
+            {open && mobile && <MobileSearchDialog anchorRef={trigger} onClose={close} tier={tier} onLimits={onLimits} live={live} liveScores={liveScores}
+                onSource={onSource} gpu={gpu} />}
             {open && !mobile && (
                 <div className="sm-menu" ref={menu} role="menu" aria-label="Search">
                     <button type="button" className="sm-item sm-sub" aria-haspopup="menu" aria-expanded={side?.kind === 'range'}
@@ -96,15 +96,6 @@ export default function SearchMenu({ limits, onLimits, source, onSource, gpu, ef
                         <span>Range</span><small>{tier.name}</small><Icon name="chevron" size={14} />
                     </button>
                     {liveScores && <hr />}
-                    {showEffort && (
-                        <>
-                            <button type="button" className="sm-item sm-sub" aria-haspopup="menu" aria-expanded={side?.kind === 'effort'}
-                                onMouseEnter={e => show('effort', e.currentTarget)} onClick={e => show('effort', e.currentTarget)}>
-                                <span>Effort</span><small>{effortName}</small><Icon name="chevron" size={14} />
-                            </button>
-                            <hr />
-                        </>
-                    )}
                     {liveScores && (
                         <button type="button" className="sm-item sm-sub" aria-haspopup="menu" aria-expanded={side?.kind === 'source'}
                             onMouseEnter={e => show('source', e.currentTarget)} onClick={e => show('source', e.currentTarget)}>
@@ -127,27 +118,13 @@ export default function SearchMenu({ limits, onLimits, source, onSource, gpu, ef
                                     ))}
                                 </>
                             )}
-                            {side.kind === 'effort' && (
-                                <>
-                                    <p className="sm-note">More GPUs: faster live scores, higher cost.</p>
-                                    {EFFORTS.map(([id, name]) => (
-                                        <button key={id} type="button" role="menuitemradio" aria-checked={effort === id} className="sm-item"
-                                            onClick={() => { onEffort(id); setOpen(false); }}>
-                                            <span>{name}</span>
-                                            {id === 'medium' && <em>Recommended</em>}
-                                            {id === 'extra' && <small>{gpu.on ? (gpu.starting ? `Starting ${gpu.gpus}…` : `${gpu.gpus} on · ${clock(gpu.left)}`) : `${gpu.gpus} GPUs · password`}</small>}
-                                            {effort === id && <Icon name="check" size={16} />}
-                                        </button>
-                                    ))}
-                                </>
-                            )}
                             {side.kind === 'source' && (
                                 <>
                                     <p className="sm-note">Where the scores of the places come from.</p>
                                     {SOURCES.map(([id, name, note]) => (
                                         <button key={id} type="button" role="menuitemradio" aria-checked={source === id} className="sm-item sm-two"
                                             onClick={() => { onSource(id); setOpen(false); }}>
-                                            <span>{name}<small>{note}</small></span>
+                                            <span>{name}<small>{id === 'live' && gpu.on ? `${gpu.gpus} GPUs on \u00b7 ${clock(gpu.left)} left` : note}</small></span>
                                             {source === id && <Icon name="check" size={16} />}
                                         </button>
                                     ))}
@@ -161,60 +138,33 @@ export default function SearchMenu({ limits, onLimits, source, onSource, gpu, ef
     );
 }
 
-// A single-column portal keeps the phone menu out of the sheet's clipping and
-// avoids desktop-style submenus extending beyond a narrow viewport.
-function MobileSearchDialog({ anchorRef, onClose, tier, onPick, live, liveScores, onSource, showEffort, effort, onEffort, gpu }) {
-    const box = useRef(null);
-    const [viewport, setViewport] = useState({ height: 0, top: 0 });
-    useEffect(() => {
-        const previous = anchorRef.current || document.activeElement;
-        const vv = window.visualViewport;
-        const measure = () => setViewport({ height: vv?.height || window.innerHeight, top: vv?.offsetTop || 0 });
-        measure();
-        box.current.querySelector('button')?.focus({ preventScroll: true });
-        const key = e => {
-            if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-            if (e.key !== 'Tab') return;
-            const buttons = [...box.current.querySelectorAll('button:not(:disabled)')];
-            const first = buttons[0], last = buttons.at(-1);
-            if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-            else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-        };
-        document.addEventListener('keydown', key);
-        vv?.addEventListener('resize', measure); vv?.addEventListener('scroll', measure);
-        window.addEventListener('resize', measure);
-        return () => {
-            document.removeEventListener('keydown', key);
-            vv?.removeEventListener('resize', measure); vv?.removeEventListener('scroll', measure);
-            window.removeEventListener('resize', measure);
-            previous?.focus?.({ preventScroll: true });
-        };
-    }, [onClose, anchorRef]);
-    return createPortal(
-        <div className="mobile-search-backdrop" style={{ top: viewport.top, height: viewport.height || '100dvh' }}
-            onPointerDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-            <section ref={box} className="mobile-search-dialog" role="dialog" aria-modal="true" aria-labelledby="mobile-search-title">
-                <header><h2 id="mobile-search-title">Ride preferences</h2><button type="button" aria-label="Close ride preferences" onClick={onClose}><Icon name="close" /></button></header>
-                <div role="radiogroup" aria-label="Search range">
-                    <h3>Search range</h3>
-                    {TIERS.map(t => <button key={t.id} type="button" role="radio" aria-checked={t.id === tier.id} onClick={() => onPick(t)}>
-                        <span><b>{t.name}</b><small>Up to +{Math.round(t.detour * 100)}% or +{t.km} km. {t.note}</small></span>
-                        {t.id === tier.id && <Icon name="check" size={18} />}
-                    </button>)}
-                </div>
-                {liveScores ? <div role="radiogroup" aria-label="Scores">
-                    <h3>Scores</h3>
-                    {SOURCES.map(([id, name, note]) => <button key={id} type="button" role="radio" aria-checked={(live ? 'live' : 'precomputed') === id}
-                        onClick={() => { onSource(id); onClose(); }}><span><b>{name}</b><small>{note}</small></span>
-                        {(live ? 'live' : 'precomputed') === id && <Icon name="check" size={18} />}</button>)}
-                </div> : <p className="mobile-search-note">Scores: Precomputed</p>}
-                {showEffort && <div role="radiogroup" aria-label="Effort"><h3>Effort</h3>
-                    {EFFORTS.map(([id, name]) => <button key={id} type="button" role="radio" aria-checked={effort === id}
-                        onClick={() => { onEffort(id); onClose(); }}><span><b>{name}</b>
-                            <small>{id === 'medium' ? 'Recommended' : gpu.on ? `${gpu.gpus} GPUs on` : `${gpu.gpus} GPUs · password`}</small></span>
-                        {effort === id && <Icon name="check" size={18} />}</button>)}
-                </div>}
-            </section>
-        </div>, document.body,
+// On a phone: a sheet as Claude's model picker is (PhoneSheet): the range in one card, a check on the one in use; the
+// scores a row in cards of their own, opening a page of their own. A choice made
+// closes it.
+function MobileSearchDialog({ anchorRef, onClose, tier, onLimits, live, liveScores, onSource, gpu }) {
+    const [page, setPage] = useState(null);     // null (the range) or 'scores'
+    const source = live ? 'live' : 'precomputed';
+    const title = page === 'scores' ? 'Scores' : 'Search';
+    return (
+        <PhoneSheet title={title} onClose={onClose} onBack={page ? () => setPage(null) : null} trigger={anchorRef}>
+            {close => (page === 'scores' ? (
+                <PhoneGroup label="Scores" note="Where the scores of the places along your ride come from.">
+                    {SOURCES.map(([id, name, note]) => (
+                        <PhoneRow key={id} role="radio" name={name} hint={id === 'live' && gpu.on ? `${gpu.gpus} GPUs on \u00b7 ${clock(gpu.left)} left` : note}
+                            checked={source === id} onClick={() => { onSource(id); close(); }} />
+                    ))}
+                </PhoneGroup>
+            ) : (<>
+                <PhoneGroup label="Search range">
+                    {TIERS.map(t => (
+                        <PhoneRow key={t.id} role="radio" name={t.name} hint={`Up to +${Math.round(t.detour * 100)}% or +${t.km} km. ${t.note}`}
+                            checked={t.id === tier.id} onClick={() => { onLimits({ detour: t.detour, km: t.km }); close(); }} />
+                    ))}
+                </PhoneGroup>
+                {liveScores
+                    ? <PhoneGroup><PhoneRow name="Scores" value={live ? 'Live' : 'Precomputed'} onClick={() => setPage('scores')} /></PhoneGroup>
+                    : <PhoneGroup><PhoneRow name="Scores" end={<span className="phone-row-value">{fixedName(false)}</span>} /></PhoneGroup>}
+            </>))}
+        </PhoneSheet>
     );
 }

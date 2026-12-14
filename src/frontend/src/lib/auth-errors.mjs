@@ -5,6 +5,7 @@ export function messageFor(error, guest) {
     return ({ 'auth/invalid-credential': 'Email or password is incorrect.', 'auth/invalid-email': 'Enter a valid email address.',
         'auth/weak-password': 'Use a password with at least 6 characters.', 'auth/popup-closed-by-user': 'Google sign-in was closed.',
         'auth/popup-blocked': 'Allow popups for Google sign-in.', 'auth/too-many-requests': 'Too many attempts. Please try again later.',
+        'cycleur/sign-in-stuck': 'Google sign-in did not finish. You can try again.',
         'auth/requires-recent-login': 'Please confirm your sign-in again before deleting your account.',
         'auth/user-mismatch': 'Choose the Google account you are currently signed in with.',
         'auth/network-request-failed': 'Check your connection and try again.',

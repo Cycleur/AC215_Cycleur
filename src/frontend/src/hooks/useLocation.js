@@ -59,8 +59,13 @@ export default function useLocation() {
         allowed.then(answer => { if (answer === 'granted' && watch.current !== null && !compass.current) listenToCompass(); });
     }, [listenToCompass]);
 
+    // Returns true when it only asked for the compass (the position was already coming): that tap was for the compass
     const start = useCallback(() => {
-        if (watch.current !== null) { if (!compass.current) askCompass(); return; }
+        if (watch.current !== null) {
+            if (compass.current) return false;
+            askCompass();
+            return true;
+        }
         if (!navigator.geolocation) { setStatus('unsupported'); return; }
         setStatus('asking');
         watch.current = navigator.geolocation.watchPosition(position => {
@@ -79,6 +84,7 @@ export default function useLocation() {
             setStatus(failureOf(error));
         }, WATCH);
         askCompass();
+        return false;
     }, [askCompass]);
 
     useEffect(() => () => {

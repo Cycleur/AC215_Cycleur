@@ -4,7 +4,8 @@
 export const MOVING_MPS = 1.0;          // at or above this speed the direction of travel is trusted over the compass
 export const MIN_TURN_DEG = 2;          // a heading that moves less than this is ignored (the compass jitters)
 export const FOCUS_BOX_M = 500;         // the box the map flies to when it centres on the rider
-export const CITY_BOX_M = 30000;        // the box the map opens on round the rider: about a city and its edges (Greater Boston)
+export const CITY_BOX_M = 30000;        // about a city and its edges (Greater Boston)
+export const OPEN_BOX_M = 700;          // the box the map opens on round the rider: a few streets, the buildings plain (as a maps app opens)
 
 const finite = x => typeof x === 'number' && Number.isFinite(x);
 
@@ -71,6 +72,45 @@ export const FAILURE_TEXT = {
     timeout: 'Finding your location is taking too long. Try again in the open.',
     unsupported: 'This browser cannot tell where you are.',
 };
+
+// iPhones and iPads keep the switch for websites in the Settings app, not in the browser, so they are told where it is
+export const IOS_DENIED_TEXT = 'Location is off for this site. On iPhone: Settings › Privacy & Security › Location Services, '
+    + 'then Safari Websites (or Chrome) › While Using the App, and try again.';
+
+// A phone or tablet, from the browser's navigator: {ios, handheld}
+export function deviceOf(navigator) {
+    const ua = navigator?.userAgent || '';
+    const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator?.maxTouchPoints > 1);
+    return { ios, handheld: ios || /Android/.test(ua) };
+}
+
+// Which phone browser, for where its location switch is: safari | chrome | ios (another browser on an iPhone) | android
+export function browserOf(navigator) {
+    const ua = navigator?.userAgent || '';
+    if (!deviceOf(navigator).ios) return 'android';
+    if (/CriOS/.test(ua)) return 'chrome';
+    return /FxiOS|EdgiOS|OPiOS|GSA\//.test(ua) ? 'ios' : 'safari';
+}
+
+// The steps to turn the position back on (a page cannot bring back the browser's own prompt once it was refused, nor open
+// the Settings app): [{name, hint}], in order
+const IOS_FIRST = { name: 'Open Settings › Privacy & Security › Location Services', hint: 'Turn Location Services on' };
+const PRECISE = 'Choose While Using the App, and turn on Precise Location';
+export function blockedSteps(browser) {
+    if (browser === 'android') return [
+        { name: 'Tap the icon left of the web address', hint: 'Permissions › Location › Allow' },
+        { name: 'Swipe down from the top of the screen', hint: 'Make sure Location is on' },
+    ];
+    if (browser === 'chrome') return [IOS_FIRST, { name: 'Scroll down to Chrome', hint: PRECISE }];
+    if (browser === 'ios') return [IOS_FIRST, { name: 'Scroll down to this browser', hint: PRECISE }];
+    return [IOS_FIRST, { name: 'Scroll down to Safari Websites', hint: PRECISE },
+        { name: 'Back here, tap aA in the address bar', hint: 'Website Settings › Location › Ask' }];
+}
+
+/** What to tell when the position could not be had: FAILURE_TEXT, with the Settings path on an iPhone or iPad. */
+export function failureText(status, device = {}) {
+    return status === 'denied' && device.ios ? IOS_DENIED_TEXT : FAILURE_TEXT[status];
+}
 
 const toRad = d => (d * Math.PI) / 180;
 

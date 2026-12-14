@@ -4,10 +4,12 @@
 // and the basemap's own colours (for the Map style, the colours chosen in Settings). It never covers the message box:
 // where the two would meet, the legend gets shorter and ends just above it.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Icon } from './icons';
+import { Icon, Spinner } from './icons';
+import useShowcase from '@/hooks/useShowcase';
 import { MAP_COLOURS } from './mapStyle';
 import { NO_SCORE, PIN_PATH, ROUTE_KINDS, ROUTE_LABELS, ROUTE_LINES } from './palette';
 import { TRAFFIC_COLORS, TRAFFIC_LABELS } from '@/lib/traffic.mjs';
+import { ABOUT_HREF, warmAbout } from '@/lib/about.mjs';
 
 const MAP_NAMES = { satellite: 'Satellite map', street: 'Street map', plain: 'Plain map' };   // the Satellite, Map and Plain styles
 
@@ -124,16 +126,70 @@ function Legend({ basemap, labels, mapColours, routeColours, gradient, onClose }
     );
 }
 
-// Help: where each item leads is filled in later (a page of the site, or an outside link). An item without a link only
-// closes the menu for now.
+// Help: pages of the site, each opened in a new tab so a ride being planned stays on the map. An item without a link
+// only closes the menu. About Cycleur (lib/about.mjs) comes first where the deployment offers it (`about`: Cloud Run).
 export const HELP_LINKS = [
-    { label: 'Help Center', href: '' },
-    { label: 'FAQ', href: '' },
-    null,                                   // a line between groups
-    { label: 'Contact Support', href: '' },
+    { label: 'Contact Support', href: '/contact' },
 ];
 
-function HelpMenu({ onClose, onTour }) {
+// Presentation mode (hooks/useShowcase.js): a switch of its own in Help. One press warms every service but the GPUs for
+// 3 hours (the GPUs have the Live mode switch below it); on, it says how long is left and what was warmed. area(): the middle
+// of the map and the area there ({region_id, lon, lat}, or {} when the map shows no area), whose roads and scores are warmed.
+const SHOWCASE_STEPS = { areas: 'Areas', map: 'Roads and scores here', knowledge: 'Knowledge base' };
+const stepText = step => {
+    const label = SHOWCASE_STEPS[step.name] || step.name;
+    if (!step.ok) return `${label} \u00b7 failed`;
+    return step.name === 'map' ? `${label} \u00b7 ${/tiles$/.test(step.detail) ? step.detail : 'no area in view'}` : label;
+};
+const hours = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+
+function ShowcaseRow({ area }) {
+    const show = useShowcase();
+    const press = () => (show.on ? show.turnOff() : show.turnOn(area() || {}));
+    const note = show.error ? show.error
+        : show.warming ? 'Warming up the API, map data and knowledge base…'
+        : show.on ? `On \u00b7 ${hours(show.left)} left`
+        : 'Keeps the API, knowledge base and this area\u2019s map data warm for 3 hours. Not the GPUs: Live mode below keeps those on.';
+    return (
+        <div className="help-showcase">
+            <button type="button" role="menuitemcheckbox" aria-checked={show.on} disabled={show.busy} onClick={press}>
+                <span>Presentation mode</span>
+                {show.warming ? <Spinner /> : <span className="toggle" aria-hidden="true"><i /></span>}
+            </button>
+            <p className={show.error ? 'help-note error' : 'help-note'} aria-live="polite">{note}</p>
+            {show.on && !show.warming && show.steps.length > 0 && (
+                <ul className="help-steps">
+                    {show.steps.map(step => (
+                        <li key={step.name} data-ok={step.ok}>
+                            <Icon name={step.ok ? 'check' : 'close'} size={12} />{stepText(step)}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+}
+
+// Live mode (hooks/useGpuWarm.js): all 6 GPUs on for 1.5 hours, whichever scores are chosen, until turned off here. The
+// password is typed into the message box, so turning it on (or off from another tab) closes the menu.
+function GpuRow({ gpu, onClose }) {
+    const { refresh } = gpu;
+    useEffect(() => { refresh(); }, [refresh]);
+    const press = async () => { if (await gpu.onToggle()) onClose(); };    // true: the message box asks for the password
+    const note = gpu.on ? (gpu.starting ? `Starting ${gpu.gpus} GPUs\u2026` : `${gpu.gpus} GPUs on \u00b7 ${hours(gpu.left)} left`)
+        : `Keeps all ${gpu.gpus} GPUs on for 1.5 hours, so live scores never wait for one to start. About $8.50 an hour. Password.`;
+    return (
+        <div className="help-showcase">
+            <button type="button" role="menuitemcheckbox" aria-checked={gpu.on} onClick={press}>
+                <span>Live mode</span>
+                <span className="toggle" aria-hidden="true"><i /></span>
+            </button>
+            <p className="help-note" aria-live="polite">{note}</p>
+        </div>
+    );
+}
+
+function HelpMenu({ onClose, onTour, showcase, gpu, about }) {
     const box = useRef(null);
     useEffect(() => { box.current?.querySelector('a, button')?.focus({ preventScroll: true }); }, []);
     return (
@@ -141,8 +197,16 @@ function HelpMenu({ onClose, onTour }) {
             {/* one clip for the dark header and the white below it, so no white shows round the header's corners */}
             <div className="help-card">
                 <div className="help-head">Cycleur Help</div>
-                {onTour && <button type="button" role="menuitem" onClick={() => { onClose(); onTour(); }}>Take the tour</button>}
+                {onTour && <button type="button" role="menuitem" onClick={() => { onClose(); onTour(); }}>Take The Tour</button>}
                 {onTour && <hr />}
+                {showcase && <ShowcaseRow area={showcase} />}
+                {showcase && <hr />}
+                {gpu && <GpuRow gpu={gpu} onClose={onClose} />}
+                {gpu && <hr />}
+                {about && (
+                    <a role="menuitem" href={ABOUT_HREF} onClick={onClose}
+                        onPointerEnter={warmAbout} onFocus={warmAbout}>About Cycleur</a>
+                )}
                 {HELP_LINKS.map((item, i) => {
                     if (!item) return <hr key={`line-${i}`} />;
                     return item.href
@@ -154,13 +218,49 @@ function HelpMenu({ onClose, onTour }) {
     );
 }
 
+// On a phone, the key to the heatmap's colours. Folded, a round button like the others: a ball with the colours turning
+// round its middle, good at the top and poor at the bottom. Pressed, it opens downwards into a column: a thumb up over the
+// colour scale, a thumb down under it; pressed again, it folds. The first time it comes up it opens for a moment, so it is
+// seen to open.
+function PhoneHeatKey({ on, colours, ends }) {
+    const [open, setOpen] = useState(false);
+    const seen = useRef(false);
+    useEffect(() => {
+        if (!on || seen.current) return undefined;
+        seen.current = true;
+        setOpen(true);
+        const fold = setTimeout(() => setOpen(false), 2600);
+        return () => { clearTimeout(fold); setOpen(false); };
+    }, [on]);
+    const { good, q1, mid, q3, poor } = colours;
+    const deep = `color-mix(in srgb, ${mid} 84%, black)`;   // the ball's sides: a little deeper than the scale's middle
+    const style = {
+        '--key-good': `color-mix(in srgb, ${good} 88%, black)`, '--key-poor': `color-mix(in srgb, ${poor} 88%, black)`,
+        '--key-bar': `linear-gradient(to bottom, ${good}, ${q1}, ${mid}, ${q3}, ${poor})`,
+        '--key-ball': `conic-gradient(${good} 0deg, ${q1} 50deg, ${deep} 90deg, ${q3} 130deg, ${poor} 180deg, ${q3} 230deg, ${deep} 270deg, ${q1} 310deg, ${good} 360deg)`,
+    };
+    return (
+        <button type="button" className="ctl-square heat-key" data-open={open || undefined} data-off={!on || undefined} style={style}
+            aria-expanded={open} aria-hidden={!on} tabIndex={on ? 0 : -1} onClick={() => setOpen(o => !o)}
+            aria-label={`Heatmap colours: ${ends[1]} at the top, ${ends[0]} at the bottom`} title="Heatmap colours">
+            <span className="heat-key-ball" aria-hidden="true" />
+            <span className="heat-key-scale" aria-hidden="true"><Icon name="thumbUp" size={18} /><i /><Icon name="thumbDown" size={18} /></span>
+        </button>
+    );
+}
+
 // locate: {status, onPress} for My location (status from hooks/useLocation.js: 'on' shows the rider, 'asking' waits for the
 // browser); without it the button is left out. photos: {on, onToggle} while a route has street photos: a quick switch for
 // them (the same as the Street photos layer), so they can be put away when they cover the route; null hides it. On a phone
 // it is always there (the page passes it with or without photos): off means no photos, not no button.
 // mobile: a phone keeps the map clear: a layers button (it opens Settings › Map display, where the layers and the heatmap
 // are switched), the street-photo switch and My location. Pinching zooms; the legend and help are left out.
-export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate, photos, onTour, mobile = false, onLayers }) {
+// showcase: () => {region_id, lon, lat} of the middle of the map, for presentation mode in Help (without it there is none)
+// gpu: useGpuWarm() and onToggle, for the Live mode switch in Help (without it there is none)
+// about: Help offers About Cycleur (Cloud Run; not on Kubernetes)
+// heatKey: on a phone, {on, colours: {good, q1, mid, q3, poor}, ends: [poor, good]}: the key to the heatmap's colours under
+// My location, while the heatmap or a coloured route is on the map (PhoneHeatKey)
+export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate, photos, onTour, showcase, gpu = null, about = false, mobile = false, onLayers, heatKey = null }) {
     const [open, setOpen] = useState(null);         // null | 'legend' | 'help'
     const corner = useRef(null);
     const toggle = which => setOpen(current => (current === which ? null : which));
@@ -205,13 +305,14 @@ export default function MapCorner({ basemap, labels, mapColours, routeColours, g
                     <Icon name="locate" size={18} />
                 </button>
             )}
+            {mobile && heatKey && <PhoneHeatKey {...heatKey} />}
             {!mobile && <>
             <div className="zoom-pair" role="group" aria-label="Zoom">
                 <button type="button" onClick={onZoomIn} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={18} /></button>
                 <button type="button" onClick={onZoomOut} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={18} /></button>
             </div>
             <div className="help-wrap">
-                {open === 'help' && <HelpMenu onClose={() => setOpen(null)} onTour={onTour} />}
+                {open === 'help' && <HelpMenu onClose={() => setOpen(null)} onTour={onTour} showcase={showcase} gpu={gpu} about={about} />}
                 <button type="button" className={open === 'help' ? 'ctl-button ctl-square help-button on' : 'ctl-button ctl-square help-button'}
                     aria-haspopup="menu" aria-expanded={open === 'help'} onClick={() => toggle('help')} aria-label="Help" title="Help">
                     <Icon name="help" size={19} />

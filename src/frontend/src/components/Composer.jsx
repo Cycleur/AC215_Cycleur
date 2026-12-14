@@ -55,7 +55,7 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
 
     return (
         <div className={['composer-shell', secret && 'secret', (secret || glow === 'on') && 'thinking', !secret && glow === 'settle' && 'settle',
-            rippling && 'activate', dropping && 'dropping'].filter(Boolean).join(' ')}
+            rippling && glow !== 'on' && 'activate', dropping && 'dropping'].filter(Boolean).join(' ')}
             onDragOver={takes ? e => { if (hasFiles(e)) { e.preventDefault(); setDropping(true); } } : undefined}
             onDragLeave={takes ? e => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); } : undefined}
             onDrop={takes ? e => {
@@ -65,7 +65,7 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
                 const file = firstImage(e.dataTransfer.files);
                 if (file) onAttach(file);
             } : undefined}>
-            {rippling ? <span key={rippling} className="ripple" aria-hidden="true" /> : null}
+            {rippling && glow !== 'on' ? <span key={rippling} className="ripple" aria-hidden="true" /> : null}
             {!simplified && <span className="glow glow-halo" aria-hidden="true" />}
             {secret ? (
                 <form className={secret.error ? 'composer failed' : 'composer'} onSubmit={e => { e.preventDefault(); if (pass && !secret.busy) onSecret(pass); }}>
@@ -123,8 +123,12 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
                         />
                     </div>
                     {tools && <div className="composer-tools">{tools}</div>}
-                    <button type="submit" className="send" aria-label="Send" disabled={!canSend}>
-                        {running ? <Spinner /> : <Icon name={simplified ? 'arrowUp' : 'enter'} size={simplified ? 18 : 20} />}
+                    {/* while the app works: a computer's turns its wheel; a phone's is a square in the round button (as the
+                        assistants' apps show it), the wheel turning in the news line above instead */}
+                    <button type="submit" className="send" aria-label={running ? 'Working' : 'Send'} disabled={!canSend}
+                        data-running={(simplified && running) || undefined}>
+                        {running ? (simplified ? <i className="send-stop" aria-hidden="true" /> : <Spinner />)
+                            : <Icon name={simplified ? 'arrowUp' : 'enter'} size={simplified ? 18 : 20} />}
                     </button>
                 </form>
             )}

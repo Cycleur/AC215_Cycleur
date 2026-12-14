@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEMO, TOUR, advance, indexOf, near, progressOf, sameWords, settle, shouldOffer, textOf } from '../src/lib/tutorial.mjs';
+import { DEMO, TOUR, advance, fillOf, forPhone, indexOf, near, progressOf, sameWords, settle, shouldOffer, textOf, tourWords, typingDelays } from '../src/lib/tutorial.mjs';
 
 const blank = { narrow: false, origin: false, stop: false, loop: false, km: null, photo: false, sent: false, progress: '', result: false,
     pinned: false, viewer: false, noShots: false, chosen: false, answered: false, refined: false, versions: 1, compare: null, tweak: null };
@@ -33,7 +33,7 @@ test('the fine-tune goes on by itself to what it changed, then to the versions',
     const refine = TOUR[indexOf('refine')];
     assert.match(refine.title, /Fine-tune/);
     assert.match(textOf(refine, blank, true), /Fine-tuning/);
-    const tweak = { ...compare, text: 'The fine-tune changed 2.1 km of your 39.8 km loop…' };
+    const tweak = { ...compare, text: 'The fine-tune changed 2.9 km of your 29.2 km loop…' };
     assert.equal(advance(indexOf('refine'), { ...blank, refined: true, tweak, versions: 2 }), indexOf('changed'));
     assert.equal(textOf(TOUR[indexOf('changed')], { ...blank, tweak }, false), tweak.text);
     assert.equal(TOUR[indexOf('changed')].compare, 'tweak');
@@ -111,4 +111,72 @@ test('a tap counts within 40 m of the place asked for', () => {
     assert.equal(near({ lat: DEMO.start.lat + 0.0002, lng: DEMO.start.lng }, DEMO.start), true);
     assert.equal(near({ lat: DEMO.start.lat + 0.002, lng: DEMO.start.lng }, DEMO.start), false);
     assert.equal(near(null, DEMO.start), false);
+});
+
+// ---- the phone's layout of the same steps
+const phone = id => forPhone(TOUR[indexOf(id)]);
+
+test('on a phone every step docks its card, and the steps on the map put the conversation away and dock at the bottom', () => {
+    for (const step of TOUR) assert.ok(['centre', 'top', 'bottom', 'above', 'below'].includes(forPhone(step).dock), step.id);
+    for (const id of ['start', 'stop', 'loop', 'shortest', 'compare', 'photos', 'changed']) {
+        assert.equal(phone(id).sheet, 'away', id);
+        assert.equal(phone(id).dock, 'bottom', id);
+    }
+    // the steps about the conversation open it half way and put the card above it; what they are about is lit by itself,
+    // as on a computer (a route's card, the button, the message box), and the answer, once in, with the whole conversation
+    for (const id of ['routes', 'tick', 'ask', 'refine', 'versions']) {
+        assert.equal(phone(id).sheet, 'half', id);
+        assert.equal(phone(id).dock, 'top', id);
+        assert.ok(!phone(id).spot.includes('.mobile-sheet'), id);
+    }
+    assert.deepEqual(phone('routes').spot, ['.route-list li[data-kind="preferred"]']);
+    assert.deepEqual(phone('ask').spot, ['.mobile-sheet .composer']);
+    // once the words are sent the whole conversation is lit, to read the answer as it comes
+    for (const id of ['ask', 'refine']) assert.deepEqual(phone(id).sentSpot, ['.mobile-sheet'], id);
+});
+
+test('the words are typed into the message box, on a phone and on a computer alike, with no choices on the card', () => {
+    for (const step of [TOUR[indexOf('describe')], phone('describe')]) assert.equal(fillOf(step), DEMO.text);
+    for (const step of [TOUR[indexOf('ask')], phone('ask')]) assert.equal(fillOf(step), DEMO.questions[0]);
+    for (const step of [TOUR[indexOf('refine')], phone('refine')]) assert.equal(fillOf(step), DEMO.refine);
+    for (const step of TOUR) assert.equal(step.chips, undefined, step.id);
+    // on a phone the message box is lit, and ↑ in it is what to tap
+    for (const id of ['describe', 'ask', 'refine']) {
+        assert.deepEqual(phone(id).press, ['.mobile-sheet .send'], id);
+        assert.deepEqual(phone(id).spot, ['.mobile-sheet .composer'], id);
+    }
+    // on a computer the message box is what can be pressed (Enter sends)
+    for (const id of ['describe', 'ask', 'refine']) assert.deepEqual(TOUR[indexOf(id)].open, ['.dock .composer'], id);
+});
+
+test('the tour types about 30 letters a second, a beat longer after a word, and the same way every time', () => {
+    const delays = typingDelays(DEMO.text);
+    assert.equal(delays.length, DEMO.text.length);
+    assert.equal(delays[0], 0);
+    assert.deepEqual(typingDelays(DEMO.text), delays);
+    const total = delays.reduce((a, b) => a + b, 0);
+    assert.ok(total > 1200 && total < 3000, `${total} ms`);
+    const after = DEMO.text.indexOf(' ') + 1;
+    assert.ok(delays[after] >= 54, 'after a space');
+});
+
+test('words the tour typed are known as its own, whole or part way; the rider\'s are not', () => {
+    assert.equal(tourWords(DEMO.text), true);
+    assert.equal(tourWords(DEMO.questions[0].slice(0, 12)), true);
+    assert.equal(tourWords(`${DEMO.refine}.`), true);
+    assert.equal(tourWords('Somewhere with hills'), false);
+    assert.equal(tourWords(''), false);
+});
+
+test('on a phone what can be pressed is what is lit, and the steps keep their place in the tour and their checks', () => {
+    for (const step of TOUR) {
+        const p = forPhone(step);
+        assert.deepEqual(p.open, p.press, step.id);
+        assert.equal(p.id, step.id);
+        assert.equal(p.kind, step.kind);
+        assert.equal(p.done, step.done);
+    }
+    assert.deepEqual(phone('tick').press, ['.route-list li[data-selected] .mobile-route-choose']);
+    assert.deepEqual(phone('routes').press, ['.route-list li[data-kind="preferred"] > button:first-child']);
+    assert.deepEqual(phone('finish').spot, ['.menu-button']);
 });
