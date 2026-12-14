@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cycleur 控制台</title>
+<style>
+  :root { --bg:#f6f7f5; --card:#fff; --ink:#1d2421; --mute:#6b746f; --line:#e4e7e3; --green:#2f7d4f; --amber:#b7791f; --red:#c0392b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"PingFang SC","Helvetica Neue",sans-serif; color:var(--ink); background:var(--bg); }
+  header { position:sticky; top:0; z-index:2; display:flex; align-items:center; gap:12px; padding:12px 24px; background:rgba(246,247,245,.92);
+           backdrop-filter:blur(12px); border-bottom:1px solid var(--line); }
+  h1 { font-size:16px; margin:0; letter-spacing:-.01em; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:#e7f2ea; color:var(--green); }
+  .grow { flex:1; }
+  .mute { color:var(--mute); }
+  button { font:inherit; border:1px solid var(--line); background:var(--card); border-radius:8px; padding:5px 12px; cursor:pointer; }
+  button:active { transform:scale(.97); }
+  td button { white-space:nowrap; }
+  main { max-width:1200px; margin:0 auto; padding:20px 24px 60px; display:grid; gap:16px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .tile, section { background:var(--card); border:1px solid var(--line); border-radius:12px; }
+  .tile { padding:14px 16px; }
+  .tile b { display:block; font-size:28px; font-weight:600; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+  section { padding:16px; }
+  h2 { font-size:14px; margin:0 0 10px; display:flex; gap:8px; align-items:baseline; }
+  h2 small { font-weight:400; color:var(--mute); }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:7px 8px; border-top:1px solid var(--line); vertical-align:top; }
+  th { font-weight:500; color:var(--mute); font-size:12px; border-top:0; }
+  td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  td.when { white-space:nowrap; color:var(--mute); }
+  .who { cursor:pointer; text-decoration:underline dotted var(--mute); text-underline-offset:3px; }
+  .q { white-space:pre-wrap; word-break:break-word; }
+  .answer { white-space:pre-wrap; background:#f3f6f4; border-radius:8px; padding:10px 12px; margin-top:6px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--green); margin-right:6px; }
+  .bad { color:var(--red); } .warn { color:var(--amber); } .ok { color:var(--green); }
+  .tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap; align-items:center; }
+  .tabs button[aria-pressed="true"] { background:var(--ink); color:#fff; border-color:var(--ink); }
+  input[type=search] { font:inherit; padding:5px 10px; border:1px solid var(--line); border-radius:8px; min-width:220px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:860px) { .two { grid-template-columns:1fr; } }
+  .errors { background:#fdf0ee; border:1px solid #f2c9c2; color:var(--red); border-radius:12px; padding:10px 14px; }
+  .empty { color:var(--mute); padding:10px 8px; }
+  footer { color:var(--mute); font-size:12px; text-align:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cycleur 控制台</h1><span class="tag">只读 · 只在本机</span>
+  <span class="grow"></span>
+  <span id="stamp" class="mute">加载中…</span>
+  <button id="refresh">刷新</button>
+</header>
+<main>
+  <div id="errors" class="errors" hidden></div>
+  <div class="tiles" id="tiles"></div>
+
+  <section>
+    <h2>现在在用 <small id="onlineNote"></small></h2>
+    <div id="online"></div>
+  </section>
+
+  <section>
+    <div class="tabs">
+      <button data-tab="questions" aria-pressed="true">顾问提问</button>
+      <button data-tab="wishes" aria-pressed="false">路线描述</button>
+      <button data-tab="accounts" aria-pressed="false">账户</button>
+      <span class="grow"></span>
+      <label id="guestsBox" hidden><input type="checkbox" id="guests"> 显示访客</label>
+      <input type="search" id="filter" placeholder="按邮箱、名字或内容筛选">
+    </div>
+    <div id="list"></div>
+  </section>
+
+  <div class="two">
+    <section><h2>服务快慢 <small id="trafficNote"></small></h2><div id="traffic"></div></section>
+    <section><h2>集群 <small>GKE · greenpath</small></h2><div id="cluster"></div></section>
+  </div>
+  <section>
+    <div class="tabs">
+      <h2 style="margin:0">每一次请求 <small id="recentNote">最近 60 分钟 · 绿色快、黄色偏慢、红色很慢或卡住</small></h2>
+      <span class="grow"></span>
+      <button data-order="new" aria-pressed="true">最新的在前</button>
+      <button data-order="slow" aria-pressed="false">最慢的在前</button>
+    </div>
+    <div id="recent"></div>
+  </section>
+  <footer id="footer"></footer>
+</main>
+<script>
+// Everything riders typed is shown with textContent only, never as HTML.
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const kid of kids) if (kid != null) node.append(kid);
+  return node;
+};
+let data = null, tab = "questions";
+
+const ago = (iso) => {
+  if (!iso) return "—";
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return "刚刚";
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)} 天前`;
+  return new Date(iso).toLocaleDateString();
+};
+const stamp = (iso) => {
+  const d = new Date(iso), p = (n) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const when = (iso) => el("td", { className: "when", title: iso ? new Date(iso).toLocaleString() : "" },
+  iso ? el("div", { textContent: stamp(iso), style: "color:var(--ink)" }) : "—",
+  iso ? el("div", { textContent: ago(iso), style: "font-size:12px" }) : null);
+const label = (p) => p.email || p.name || (p.guest ? `访客 ${p.uid.slice(0, 6)}` : p.uid.slice(0, 10));
+const who = (p) => el("td", {}, el("span", { className: "who", textContent: label(p), title: `点一下只看这个人 · ${p.uid}`,
+  onclick: () => { $("filter").value = p.uid; render(); } }));
+const secs = (ms) => ms == null ? "—" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+const table = (heads, rows, empty) => rows.length
+  ? el("table", {}, el("thead", {}, el("tr", {}, ...heads.map((h) => el("th", { textContent: h })))), el("tbody", {}, ...rows))
+  : el("div", { className: "empty", textContent: empty });
+const matches = (item) => {
+  const f = $("filter").value.trim().toLowerCase();
+  return !f || [item.uid, item.email, item.name, item.text].some((v) => (v || "").toLowerCase().includes(f));
+};
+
+function tiles(p) {
+  const registered = p.accounts.filter((a) => !a.guest).length;
+  const items = [
+    [p.online.length, `现在在用（${data.online_minutes} 分钟内）`],
+    [p.hour, "1 小时内用过"], [p.today, "24 小时内用过"],
+    [registered, `注册账户（另有访客 ${p.accounts.length - registered}）`],
+    [p.questions.length, "顾问提问（全部）"],
+  ];
+  $("tiles").replaceChildren(...items.map(([n, t]) => el("div", { className: "tile" }, el("b", { textContent: n }), el("span", { className: "mute", textContent: t }))));
+}
+
+function online(p) {
+  $("onlineNote").textContent = `${data.online_minutes} 分钟内有动作的人（只开着地图不操作的看不到）`;
+  $("online").replaceChildren(table(["谁", "最后在做", "时间"], p.online.map((o) =>
+    el("tr", {}, el("td", {}, el("span", { className: "dot" }), el("span", { className: "who", textContent: label(o),
+      onclick: () => { $("filter").value = o.uid; render(); } })), el("td", { textContent: o.what }), when(o.last_seen))),
+    "现在没人在用"));
+}
+
+async function showAnswer(q, cell, button) {
+  button.disabled = true; button.textContent = "读取中…";
+  try {
+    const r = await fetch(`/answer?uid=${encodeURIComponent(q.uid)}&ride=${encodeURIComponent(q.ride_id)}&turn=${encodeURIComponent(q.turn_id)}`);
+    const a = await r.json();
+    if (!r.ok) throw new Error(a.error || r.status);
+    const text = a.text == null ? "（没有回答：没答完或失败了）" : a.text + (a.seconds ? `\n\n— 用时 ${a.seconds} s` : "");
+    cell.append(el("div", { className: "answer", textContent: text }));
+    button.remove();
+  } catch (error) {
+    button.disabled = false; button.textContent = "重试";
+    cell.append(el("div", { className: "bad", textContent: String(error) }));
+  }
+}
+
+function list(p) {
+  $("guestsBox").hidden = tab !== "accounts";
+  const status = { completed: ["答了", "ok"], running: ["回答中", "warn"], failed: ["失败", "bad"] };
+  if (tab === "questions") {
+    const rows = p.questions.filter(matches).slice(0, 300).map((q) => {
+      const cell = el("td", {}, el("div", { className: "q", textContent: q.text }));
+      const [word, cls] = status[q.status] || [q.status || "—", "mute"];
+      const btn = q.status === "completed" ? el("button", { textContent: "看回答" }) : null;
+      if (btn) btn.onclick = () => showAnswer(q, cell, btn);
+      let took;
+      if (q.status === "running") {
+        const waited = Math.round((Date.now() - new Date(q.at)) / 1000);
+        took = el("td", { className: "num " + (waited > 60 ? "bad" : "warn"), textContent: `已等 ${dur(waited * 1000)}` });
+      } else {
+        const ms = q.updated && q.at ? new Date(q.updated) - new Date(q.at) : null;
+        took = el("td", { className: "num " + speed(ms, 8000, 20000), textContent: dur(ms) });
+      }
+      return el("tr", {}, when(q.at), who(q), cell, took, el("td", { className: "num " + cls, textContent: word }), el("td", {}, btn));
+    });
+    $("list").replaceChildren(table(["时间", "谁", "问题", "用时", "状态", ""], rows, "没有提问"));
+  } else if (tab === "wishes") {
+    const rows = p.wishes.filter(matches).slice(0, 300).map((w) =>
+      el("tr", {}, when(w.at), who(w), el("td", { className: "q", textContent: w.text })));
+    $("list").replaceChildren(table(["时间", "谁", "想要的路线"], rows, "没有路线描述"));
+  } else {
+    const how = (a) => a.guest ? "访客" : a.providers.map((x) => ({ "google.com": "Google", password: "邮箱密码" }[x] || x)).join(" + ");
+    const rows = p.accounts.filter((a) => (!a.guest || $("guests").checked) && matches(a)).map((a) =>
+      el("tr", {}, who(a), el("td", { textContent: how(a) + (a.disabled ? "（已停用）" : "") }), when(a.created), when(a.last_seen),
+        el("td", { className: "num", textContent: a.questions })));
+    $("list").replaceChildren(table(["谁", "登录方式", "注册", "最后活跃", "提问"], rows, "没有账户"));
+  }
+}
+
+const dur = (ms) => ms == null || ms < 0 ? "—" : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} 秒` : `${Math.floor(ms / 60000)} 分 ${Math.round(ms % 60000 / 1000)} 秒`;
+const speed = (ms, slow, stuck) => ms == null ? "" : ms > stuck ? "bad" : ms > slow ? "warn" : "ok";
+let order = "new";
+function recent(list) {
+  const limits = { "顾问回答": [8000, 20000], "规划路线": [15000, 40000], "微调路线": [15000, 40000] };
+  const rows = [...list].sort((a, b) => order === "slow" ? (b.ms || 0) - (a.ms || 0) : new Date(b.at) - new Date(a.at)).slice(0, 200)
+    .map((r) => {
+      const [slow, stuck] = limits[r.kind] || [5000, 20000];
+      const result = r.ok ? el("td", { className: "ok", textContent: "成功" })
+        : el("td", { className: "bad", textContent: `失败 ${r.status || ""} ${r.error || ""}`.trim() });
+      return el("tr", {}, when(r.at), el("td", { textContent: r.kind, title: r.path }),
+        el("td", { className: "num " + speed(r.ms, slow, stuck), textContent: dur(r.ms) }), result,
+        el("td", { className: "mute", textContent: `${r.where} · ${r.pod.split("-").slice(-2).join("-")}`, title: r.pod }));
+    });
+  $("recent").replaceChildren(table(["时间", "做什么", "后台用时", "结果", "在哪跑的"], rows, "这段时间没有请求"));
+}
+
+function traffic(t) {
+  $("trafficNote").textContent = `最近 ${data.traffic_minutes} 分钟`;
+  const where = Object.keys(t);
+  if (!where.length) return $("traffic").replaceChildren(el("div", { className: "empty", textContent: "这段时间没有规划路线或提问" }));
+  const cls = (ms, slow) => ms == null ? "" : ms > slow ? "warn" : "ok";
+  $("traffic").replaceChildren(...where.map((w) => {
+    const s = t[w];
+    const failed = s.failed.length ? el("div", { className: "mute", textContent: "出错的请求：" + s.failed.map(([k, n]) => `${k} ×${n}`).join("，") }) : null;
+    return el("div", {}, el("h2", { textContent: w }), table(["", "次数", "一半在多久内", "95% 在多久内", "失败"], [
+      el("tr", {}, el("td", { textContent: "规划路线" }), el("td", { className: "num", textContent: s.routes }),
+        el("td", { className: "num " + cls(s.route_p50_ms, 15000), textContent: secs(s.route_p50_ms) }),
+        el("td", { className: "num " + cls(s.route_p95_ms, 40000), textContent: secs(s.route_p95_ms) }),
+        el("td", { className: "num " + (s.route_failed ? "bad" : ""), textContent: s.route_failed })),
+      el("tr", {}, el("td", { textContent: "顾问回答" }), el("td", { className: "num", textContent: s.advisor }),
+        el("td", { className: "num " + cls(s.advisor_p50_ms, 8000), textContent: secs(s.advisor_p50_ms) }),
+        el("td", { className: "num " + cls(s.advisor_p95_ms, 20000), textContent: secs(s.advisor_p95_ms) }),
+        el("td", { className: "num " + (s.advisor_failed ? "bad" : ""), textContent: s.advisor_failed })),
+    ], ""), failed);
+  }));
+}
+
+function cluster(c) {
+  const head = el("div", { className: c.nodes_ready === c.nodes ? "ok" : "bad", textContent: `节点 ${c.nodes_ready}/${c.nodes} 正常` });
+  const rows = c.apps.map((a) => el("tr", {},
+    el("td", { textContent: a.name }),
+    el("td", { className: "num " + (a.ready === a.total ? "ok" : "bad"), textContent: `${a.ready}/${a.total}` + (a.pending ? `（${a.pending} 排队）` : "") }),
+    el("td", { className: "num " + (a.restarts ? "warn" : ""), textContent: a.restarts }),
+    el("td", { className: "num", textContent: c.metrics ? `${(a.cpu_m / 1000).toFixed(1)} 核` : "—" }),
+    el("td", { className: "num", textContent: c.metrics ? `${a.mem_max_mi} MiB` : "—" })));
+  $("cluster").replaceChildren(head, table(["服务", "就绪", "重启", "CPU 合计", "单个最大内存"], rows, "没有 pod"));
+}
+
+function render() {
+  if (!data) return;
+  const errs = Object.entries(data.errors || {});
+  $("errors").hidden = !errs.length;
+  $("errors").replaceChildren(...errs.map(([k, v]) => el("div", { textContent: `${{ people: "用户和提问", traffic: "服务快慢", cluster: "集群" }[k] || k} 读不到：${v}` })));
+  if (data.people) { tiles(data.people); online(data.people); list(data.people); }
+  if (data.traffic) traffic(data.traffic);
+  if (data.cluster) cluster(data.cluster);
+  if (data.recent) recent(data.recent);
+  $("stamp").textContent = `更新于 ${new Date(data.generated_at).toLocaleTimeString()}`;
+  $("footer").textContent = data.people ? `这次刷新读了 Firestore ${data.people.reads} 条记录。页面开着时每 2 分钟自动刷新，切到别的标签页就暂停。` : "";
+}
+
+async function load(fresh) {
+  $("refresh").disabled = true;
+  try {
+    const r = await fetch("/data" + (fresh ? "?fresh=1" : ""));
+    data = await r.json();
+    render();
+  } catch (error) {
+    $("stamp").textContent = "读取失败：" + error;
+  } finally {
+    $("refresh").disabled = false;
+  }
+}
+
+document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  render();
+});
+document.querySelectorAll("[data-order]").forEach((b) => b.onclick = () => {
+  order = b.dataset.order;
+  document.querySelectorAll("[data-order]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  render();
+});
+$("filter").oninput = render;
+$("guests").onchange = render;
+$("refresh").onclick = () => load(true);
+setInterval(() => { if (!document.hidden) load(false); }, 120000);
+setInterval(() => { if (data && !document.hidden) render(); }, 30000);  // keep "x 分钟前" current
+load(false);
+</script>
+</body>
+</html>

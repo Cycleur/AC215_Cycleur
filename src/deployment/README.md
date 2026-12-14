@@ -44,8 +44,13 @@ First time only: enable the Cloud Run Admin API and the Cloud Build API, create 
 
 Live scores use the GPUs that happen to be up (usually one: a new one needs about 40 s). In the app, Settings → Scores Live →
 GPUs → Warm up 6 (password `GPU_WARM_PASSWORD` from `.env`, passed to the API by `--deploy --service api`) sets the Model
-Service's service-level minimum to 6 (no new revision). It goes back to 0 after 5 minutes without a route request, or 2 hours
-at most; Cloud Run then stops the idle GPUs within a few minutes. See `api-service/api/gpu_warm.py`.
+Service's service-level minimum to 6 (no new revision). It goes back to 0 3 hours later (long enough for a talk), or when
+Medium or Precomputed is chosen; Cloud Run then stops the idle GPUs within a few minutes. See `api-service/api/gpu_warm.py`.
+
+Presentation mode (Help → Presentation mode, no password) warms every other service for 3 hours: the areas list, the roads
+and scores around the middle of the map, and the knowledge base (rag-service and its Chroma, about 21 s from cold). The
+every-minute check below asks the knowledge base again every 4 minutes while it is on, so Cloud Run keeps rag-service up;
+the check itself keeps the frontend and the API up. No Cloud Run setting is changed. See `api-service/api/showcase.py`.
 
 First time only, from the Mac (`P` = `GOOGLE_CLOUD_PROJECT`): let the API change the Model Service's minimum, and call the
 check every minute (Cloud Scheduler, through the public frontend; the check can only turn GPUs off):
@@ -87,6 +92,28 @@ enough). Without `ALERT_EMAIL` the script skips them.
 To follow one failure: open it in Recent Warnings & Errors, copy its `request_id`, and search Logs Explorer for
 `jsonPayload.request_id="…"`: the API, Model Service and RAG lines of that request appear together. A metric counts from
 the moment it is created, not backwards; with little traffic, look at the last 7 days.
+
+### Console: who uses it
+
+`console/` is a small read-only page for the team, on your own computer only (`http://localhost:8095`):
+
+```sh
+./console/console.sh            # from src/deployment, on your computer (not in the container); docker stop cycleur-console
+```
+
+| Panel | Read from |
+|---|---|
+| Using it now (something done in the last 15 minutes), the last hour, the last day | Firestore update times of rides and advisor questions, and Firebase sign-in and token refresh times |
+| Accounts (guests hidden unless ticked) | Firebase Auth; password hashes are dropped as they are read |
+| Every advisor question and route wish, by rider; the answer on request | Firestore `advisor_turns` and `rides`; an answer is one `messages` read |
+| Routes and advisor answers in the last hour: count, median and 95th percentile time, failures (GKE and Cloud Run) | Cloud Logging, the API's own lines |
+| Nodes, pods ready, restarts, CPU and memory | `kubectl` against the GKE control plane |
+
+It runs in the deployment image with your gcloud login (read-only mount) and `.local/kubeconfig`; the port is published
+on 127.0.0.1 only. It never calls the API or the pods that serve riders and makes only reads, so it does not slow a ride.
+Each refresh reads every user, ride and question document once (about 530 today, a few cents a day); the page refreshes
+every 2 minutes while it is in front. Riders' text is shown as text, never as HTML. It shows email addresses and
+everything riders asked: keep it on your computer and do not deploy it.
 
 ## Kubernetes on GKE
 
