@@ -77,6 +77,9 @@ def test_always_returns_the_shortest_route_and_three_different_options(toy, monk
     assert routes["preferred"]["match"] == max(r["match"] for r in routes.values()) > routes["shortest"]["match"]
     assert all(r["detour"] <= data["max_detour"] + 1e-9 for r in routes.values())
     assert routes["preferred"]["profile"] == {"tree_canopy": 0.9} and routes["shortest"]["profile"] == {"tree_canopy": 0.0}
+    # the land along each route, every dimension, for the advisor ("will I pass any grass?"): api/scenery.py
+    assert all(set(r["scenery"]) == set(DIMENSION_NAMES) for r in routes.values())
+    assert routes["preferred"]["scenery"]["tree_canopy"]["level"] > routes["shortest"]["scenery"]["tree_canopy"]["level"]
     assert data["geometry"] == routes["preferred"]["geometry"] and data["distance_m"] == 14.0   # single-route fields mirror the recommendation
     assert data["weights"][0]["dimension"] == "tree_canopy" and data["intensity"] == 1.0
     assert data["cells_scored"] == 8 and data["cells_without_score"] == 0 and not data["used_fallback"]
@@ -145,6 +148,7 @@ def test_without_text_nothing_is_parsed_or_predicted(toy, monkeypatch):
     monkeypatch.setattr(model_client, "predict", lambda tiles, on_batch=None: pytest.fail("the model must not be called"))
     data = client.post("/route", json={**BODY, "text": "  "}).json()
     assert [r["kind"] for r in data["routes"]] == ["shortest"] and data["recommended"] == "shortest" and data["weights"] == []
+    assert data["routes"][0]["scenery"] == {}           # nothing scored: the advisor says the land was not estimated
 
 
 # A photo of a place: a tiny JPEG is enough for the checks (preference_parser.read_image)

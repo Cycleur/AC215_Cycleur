@@ -15,7 +15,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from api import preference_parser, regions, ride_scores, road_graph, route_search, routing, score_cache, yardstick
+from api import preference_parser, regions, ride_scores, road_graph, route_search, routing, score_cache, sights, yardstick
 from api.logging import record_fields
 from api.routing import MIN_SCORED_SHARE, RouteGeometry, RoutePlanRequest, RouteResponse
 from api.schemas import DIMENSION_NAMES, Preference
@@ -146,9 +146,10 @@ def run(request: RefineRequest, emit) -> None:
         cell_mis[prep.cells] = result.mismatch
         edge_mis = route_search.edge_mismatch(graph, cell_mis)
     original = result.original
+    looks = sights.Sights(graph, prep.cells, X, weights, reference) if edge_mis is not None else None
 
     def option(kind, candidate):
-        return routing.route_option(graph, prep, X, cared, edge_mis, kind, candidate, original.length_m)
+        return routing.route_option(graph, prep, X, cared, edge_mis, kind, candidate, original.length_m, reference, looks)
 
     routes = [option("shortest", original)] + [option(kind, c) for kind, c in result.options.items()]
     chosen = next(r for r in routes if r.kind == result.recommended)

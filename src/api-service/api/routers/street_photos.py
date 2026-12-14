@@ -14,6 +14,7 @@ MAX_AROUND = 30
 class Place(BaseModel):
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
+    facing: float | None = Field(default=None, ge=0, lt=360, description="The route spot's facing: a photo that can show it is preferred")
 
 
 class PhotoQuery(BaseModel):
@@ -39,7 +40,7 @@ class Photos(BaseModel):
 @router.post("/street-photos", response_model=Photos)
 def photos(query: PhotoQuery):
     try:
-        found = street_photos.find_all([(p.lat, p.lon) for p in query.places])
+        found = street_photos.find_all([(p.lat, p.lon, p.facing) for p in query.places])
     except street_photos.PhotosUnavailable as error:
         raise HTTPException(503, str(error)) from error
     record_fields(places=len(query.places), photos=sum(p is not None for p in found))

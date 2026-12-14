@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from api.routing import Coordinate, RoadConditions, RouteKind
+from api.routing import Coordinate, RoadConditions, RouteKind, Scenery as RouteScenery
 from api.schemas import DimensionName
 
 MAX_HISTORY = 12           # messages: 6 turns
@@ -66,6 +66,11 @@ class Conditions(RoadConditions):
     model_config = ConfigDict(extra="forbid")
 
 
+class Scenery(RouteScenery):
+    model_config = ConfigDict(extra="forbid")
+    stretches: list[tuple[float, float]] = Field(default=[], max_length=3)
+
+
 class RouteSummary(Strict):
     kind: RouteKind
     distance_m: float = Field(ge=0)
@@ -74,6 +79,7 @@ class RouteSummary(Strict):
     alternative: bool = False
     profile: dict[DimensionName, float] = Field(default_factory=dict, max_length=5)
     conditions: Conditions | None = None      # what OpenStreetMap records about the streets of this route
+    scenery: dict[DimensionName, Scenery] = Field(default_factory=dict)   # the land along it, from satellite scores
 
 
 class Route(Strict):

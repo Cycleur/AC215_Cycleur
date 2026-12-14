@@ -233,3 +233,70 @@ def test_several_regions_are_searched_at_once_and_places_between_them_left_out(g
     assert box == {"low": {"latitude": 41.0, "longitude": -124.0}, "high": {"latitude": 49.0, "longitude": -70.0}}
     assert client.post("/geocode", json={"q": "park", "region_id": "east", "region_ids": ["east", "../etc"]}).status_code == 404
     assert client.post("/geocode", json={"q": "park", "region_id": "east", "region_ids": []}).status_code == 422
+
+
+# ---- A tapped point's name ----------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def naming(monkeypatch):
+    """Nearby Search and TomTom's reverse geocoding, faked: "nearby" is Google's places, "addresses" TomTom's."""
+    answer = {"nearby": [], "addresses": [], "google_status": 200, "tomtom_status": 200, "sent": []}
+
+    def respond(status, url, body):
+        return httpx.Response(status, json=body, request=httpx.Request("GET", url))
+
+    def post(url, json, timeout, headers):
+        answer["sent"].append(("google", url, json, headers))
+        return respond(answer["google_status"], url, {"places": answer["nearby"]})
+
+    def get(url, timeout, params=None, headers=None):
+        answer["sent"].append(("tomtom", url, params, headers))
+        return respond(answer["tomtom_status"], url, {"addresses": answer["addresses"]})
+
+    monkeypatch.setattr(geocode.httpx, "post", post)
+    monkeypatch.setattr(geocode.httpx, "get", get)
+    monkeypatch.setattr(geocode, "_google_headers", lambda fields: {"X-Goog-FieldMask": fields})
+    monkeypatch.delenv("TOMTOM_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_PLACES", raising=False)
+    geocode._named.cache_clear()
+    return answer
+
+
+def name(lat=42.3601, lon=-71.0942):
+    return client.post("/geocode/reverse", json={"lat": lat, "lon": lon})
+
+
+def test_a_tapped_point_is_named_by_the_nearest_place(naming):
+    naming["nearby"] = [{"displayName": {"text": "Lobby 7"}, "shortFormattedAddress": "77 Massachusetts Ave, Cambridge, MA 02139"}]
+    answer = name()
+    assert answer.status_code == 200
+    assert answer.json() == {"name": "Lobby 7", "detail": "77 Massachusetts Ave, Cambridge, MA"}
+    url, body = naming["sent"][0][1], naming["sent"][0][2]
+    assert url == geocode.NEARBY_URL and body["rankPreference"] == "DISTANCE"
+    assert body["locationRestriction"]["circle"]["radius"] == geocode.NAME_RADIUS_M
+
+
+def test_with_no_place_near_it_tomtom_names_the_street(naming, monkeypatch):
+    monkeypatch.setenv("TOMTOM_API_KEY", "test-key")
+    naming["addresses"] = [{"address": {"streetName": "Vassar Street", "municipality": "Cambridge", "freeformAddress": "Vassar Street, Cambridge, MA"}}]
+    assert name().json() == {"name": "Vassar Street", "detail": "Cambridge"}
+    assert [s[0] for s in naming["sent"]] == ["google", "tomtom"]
+
+
+def test_nothing_named_there_is_an_answer_and_cached(naming):
+    assert name().json() == {"name": None, "detail": ""}
+    name()
+    assert len(naming["sent"]) == 1      # the same spot again: from the cache
+
+
+def test_when_no_service_answers_the_point_stays_a_pin_and_is_asked_again(naming, capsys):
+    naming["google_status"] = 403
+    assert name().json() == {"name": None, "detail": ""}
+    name()
+    assert len(naming["sent"]) == 2      # a failure is not cached
+    assert "place_search_failed" in capsys.readouterr().out
+
+
+def test_a_point_off_the_globe_is_refused_without_a_lookup(naming):
+    assert name(lat=120).status_code == 422
+    assert naming["sent"] == []

@@ -475,6 +475,19 @@ def test_select_gives_fewer_options_when_there_are_not_enough_different_better_r
     assert route_search._select(g, shortest, [], 8.0, 0.5) == []
 
 
+def test_best_then_short_keeps_the_short_option_a_middle_one_would_shut_out():
+    # A ride through points: a route with one leg through a stretch often runs along a shorter option. Largest budget first,
+    # the middle budget takes such a route and the short option is shut out; best, then short, then middle keeps three.
+    g = fan_graph()
+    shortest = fan_route(0, match=.1)
+    best, short, middle, other_middle = fan_route(4, match=.9), fan_route(1, match=.5), fan_route(1, 2, match=.6), fan_route(2, match=.55)
+    short.length_m, middle.length_m = 9.5, 12.0           # within 20 % and 50 % of the detour (the overlap looks at the roads only)
+    improving = [best, short, middle, other_middle]
+    assert [c.length_m for c in route_search._select(g, shortest, improving, 8.0, 1.0)] == [16.0, 12.0]
+    chosen = route_search._select(g, shortest, improving, 8.0, 1.0, best_then_short=True)
+    assert [c.length_m for c in chosen] == [16.0, 9.5, 12.0] and chosen[2] is other_middle
+
+
 def test_overlap_measures_how_far_the_shorter_route_runs_along_the_other():
     g = fan_graph()
     p0, p4 = fan_route(0, match=0), fan_route(4, match=0)

@@ -89,16 +89,21 @@ def test_a_longer_way_allowed_gives_a_small_and_a_bigger_change(ride):
 
 def test_the_small_change_keeps_much_of_the_original_while_the_bigger_one_may_leave_it():
     from types import SimpleNamespace as Route
+    options_of = route_search.refine_options
     original = Route(match=0.50, length_m=10000)
     # (match, length, metres off the original): a near-new route that fits best, one that fits a little better than the
     # original but replaces nearly all of it, and two that keep most of it
-    best, swap, tweak, small = Route(match=0.70, length_m=10500), Route(match=0.62, length_m=9800), Route(match=0.56, length_m=10100), Route(match=0.52, length_m=10000)
+    best, swap, tweak, small = Route(match=0.70, length_m=10500), Route(match=0.62, length_m=9800), Route(match=0.56, length_m=10100), Route(match=0.53, length_m=10000)
     changed = {id(best): 10000, id(swap): 9600, id(tweak): 3000, id(small): 800}
-    options = route_search.refine_options(original, [best, swap, tweak, small], changed)
-    # swap keeps 2 % of the original: never the small change. Of the two that keep it, small gains a third of tweak's gain.
-    assert options == {"efficient": small, "preferred": best}
-    small.match = 0.51                                         # now a sixth of tweak's gain: tweak is the small change
-    assert route_search.refine_options(original, [best, swap, tweak, small], changed)["efficient"] is tweak
+    # swap keeps 2 % of the original: never the small change. Of the two that keep it, small gains half of tweak's gain and
+    # leaves 8 % of the original.
+    assert options_of(original, [best, swap, tweak, small], changed) == {"efficient": small, "preferred": best}
+    small.match = 0.52                                         # now a third of tweak's gain (under 0.4): tweak is the small change
+    assert options_of(original, [best, swap, tweak, small], changed)["efficient"] is tweak
+    small.match, changed[id(small)] = 0.53, 300                # it gains enough but leaves only 3 % (under 5 %): tweak
+    assert options_of(original, [best, swap, tweak, small], changed)["efficient"] is tweak
+    changed[id(tweak)] = 400                                   # none leaves 5 %: the one leaving the original least
+    assert options_of(original, [best, swap, tweak, small], changed)["efficient"] is small
     assert route_search.refine_options(original, [best, swap], changed) == {"balanced": best}
     assert route_search.refine_options(original, [], changed) == {}
 
@@ -116,6 +121,41 @@ def test_shorter_keeps_to_routes_shorter_than_the_original(ride):
     result = route_search.refine(graph, prep, X, SHADE, arc, reference=REFERENCE, length="shorter")
     assert result.limit_m == pytest.approx(970)
     assert result.options and all(c.length_m < 970 for c in result.options.values())
+
+
+# A longer street (six blocks of 200 m from node 0 to node 6) with a short way round under trees at the second block (node 7)
+# and another at the fifth (node 8). Each route found takes one; joining puts both into the original.
+XY2 = [(k, 0) for k in range(7)] + [(1.5, 0.45), (4.5, 0.45)]
+EDGES2 = [(k, k + 1, 200, 0.2) for k in range(6)] + [(1, 7, 110, 0.8), (7, 2, 110, 0.8), (4, 8, 110, 0.8), (8, 5, 110, 0.8)]
+
+
+def two_ways_round():
+    lon = np.array([LON0 + x * DX for x, _ in XY2])
+    lat = np.array([LAT0 + y * DY for _, y in XY2])
+    u, v = np.array([e[0] for e in EDGES2]), np.array([e[1] for e in EDGES2])
+    cells = [[h3.latlng_to_cell((lat[a] + lat[b]) / 2, (lon[a] + lon[b]) / 2, 11)] for a, b, _, _ in EDGES2]
+    graph = Graph(lon, lat, u, v, np.array([e[2] for e in EDGES2], dtype=float), cells, [[lon[a], lat[a], lon[b], lat[b]] for a, b, _, _ in EDGES2])
+    prep = route_search.prepare(graph, (LON0, LAT0), (LON0 + 6 * DX, LAT0), 0.5)
+    canopy = {c[0]: e[3] for c, e in zip(cells, EDGES2)}
+    X = np.full((len(prep.cells), len(DIMENSION_NAMES)), 0.5)
+    X[:, CANOPY] = [canopy[graph.cell_list[i]] for i in prep.cells]
+    return graph, prep, route_search._measure(graph, prep, X, SHADE, [], REFERENCE)[2]
+
+
+def test_the_departures_that_gain_are_joined():
+    graph, prep, edge_mis = two_ways_round()
+    original = route_search._candidate(graph, ([0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3, 4, 5]), edge_mis)
+    first = ([0, 1, 7, 2, 3, 4, 5, 6], [[0, 6, 7, 2, 3, 4, 5]])            # round at the second block
+    second = ([0, 1, 2, 3, 4, 8, 5, 6], [[0, 1, 2, 3, 8, 9, 5]])           # round at the fifth
+    departures = route_search._departures(graph, edge_mis, (original.nodes, [original.edges]), [first, second, second])
+    assert sorted((d.first, d.last, d.edges, round(d.d_length)) for d in departures) == [(1, 2, (6, 7), 20), (4, 5, (8, 9), 20)]
+    joined = route_search._joined(graph, original, [original.edges], [first, second], edge_mis, 1240.0)
+    both = [(nodes, edges, legs) for nodes, edges, legs in joined if edges == [0, 6, 7, 2, 3, 8, 9, 5]]
+    assert both and both[0][0] == [0, 1, 7, 2, 3, 4, 8, 5, 6] and both[0][2] == [[0, 6, 7, 2, 3, 8, 9, 5]]
+    assert route_search._candidate(graph, both[0][:2], edge_mis).match > max(
+        route_search._candidate(graph, (nodes, legs[0]), edge_mis).match for nodes, legs in (first, second))
+    alone = route_search._joined(graph, original, [original.edges], [first, second], edge_mis, 1230.0)
+    assert alone and all(len(edges) == 7 for _, edges, _ in alone)          # within the limit: one way round at a time
 
 
 def test_a_loop_from_a_length_cannot_be_changed(ride):

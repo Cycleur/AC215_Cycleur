@@ -12,7 +12,10 @@ log). Its free plan is small (2,500 searches a month) and the traffic tool uses 
 
 There is no keyless service any more: Photon (photon.komoot.io) refused the cluster's one outgoing address after a few
 requests at once (December 2026), so every rider's search failed. Every failure is logged (place_search_failed), never
-with what the rider typed. Answers are cached in each process."""
+with what the rider typed. Answers are cached in each process.
+
+A point tapped on the map is named the same way (name_of): the nearest place within NAME_RADIUS_M (Places API Nearby
+Search, ranked by distance), else TomTom's address there (its street); with neither, the map shows a dropped pin."""
 import os
 import re
 import threading
@@ -31,6 +34,9 @@ from api.logging import log_event
 AUTOCOMPLETE_URL = "https://places.googleapis.com/v1/places:autocomplete"
 DETAILS_URL = "https://places.googleapis.com/v1/places/{}"
 TOMTOM_URL = "https://api.tomtom.com/search/2/search/{}.json"
+NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby"
+TOMTOM_REVERSE_URL = "https://api.tomtom.com/search/2/reverseGeocode/{:.6f},{:.6f}.json"
+NAME_RADIUS_M = 40.0     # a place this close to a tapped point names it
 GOOGLE_TIMEOUT_S = 4     # each request; then TomTom has its own
 TOMTOM_TIMEOUT_S = 4
 BIAS_RADIUS_M = 50000.0  # the largest circle Autocomplete takes as a bias, around the point the rider looks at
@@ -197,3 +203,70 @@ def search(region_ids: tuple[str, ...], query: str, near: tuple[float, float] | 
             seen.add(key)
             places.append(place)
     return source, tuple(places[:LIMIT])
+
+
+# ---- A tapped point's name --------------------------------------------------------------------------------------------
+
+class _NoAnswer(Exception):
+    """Neither service answered (both failed or are off): not cached, so the next tap asks again."""
+
+
+def _google_name(lat: float, lon: float) -> dict | None:
+    body = {"maxResultCount": 1, "rankPreference": "DISTANCE", "languageCode": "en",
+            "locationRestriction": {"circle": {"center": {"latitude": lat, "longitude": lon}, "radius": NAME_RADIUS_M}}}
+    response = httpx.post(NEARBY_URL, json=body, timeout=GOOGLE_TIMEOUT_S,
+                          headers=_google_headers("places.displayName,places.shortFormattedAddress"))
+    response.raise_for_status()
+    for place in response.json().get("places") or []:
+        name = str((place.get("displayName") or {}).get("text") or "").strip()
+        if name:
+            detail = COUNTRY.sub("", ZIP.sub("", str(place.get("shortFormattedAddress") or "").strip()))
+            return {"name": name[:120], "detail": detail[:160]}
+    return None
+
+
+def _tomtom_name(lat: float, lon: float) -> dict | None:
+    params = {"key": tomtom.api_key(), "language": "en-US", "radius": 60}
+    response = httpx.get(TOMTOM_REVERSE_URL.format(lat, lon), timeout=TOMTOM_TIMEOUT_S, params=params)
+    response.raise_for_status()
+    for item in response.json().get("addresses") or []:
+        address = item.get("address") or {}
+        street = " ".join(str(address[k]) for k in ("streetNumber", "streetName") if address.get(k)).strip()
+        parts = [p.strip() for p in str(address.get("freeformAddress") or "").split(",") if p.strip()]
+        name = street or (parts[0] if parts else "")
+        if name:
+            return {"name": name[:120], "detail": str(address.get("municipality") or "")[:160]}
+    return None
+
+
+@lru_cache(maxsize=1024)
+def _named(lat: float, lon: float) -> dict | None:
+    answered = False
+    if os.getenv("GOOGLE_PLACES", "on") != "off":
+        try:
+            found = _google_name(lat, lon)
+            answered = True
+            if found:
+                return found
+        except Exception as error:      # credentials, network, HTTP status (quota, API not enabled) or an unexpected body
+            _failed("google", error)
+    if tomtom.api_key():
+        try:
+            found = _tomtom_name(lat, lon)
+            answered = True
+            if found:
+                return found
+        except Exception as error:
+            _failed("tomtom", error)
+    if not answered:
+        raise _NoAnswer
+    return None
+
+
+def name_of(lat: float, lon: float) -> dict | None:
+    """{name, detail} of the place at a point tapped on the map (to about 10 m, so taps close together share the cache), or
+    None: nothing named near it, or no service answered."""
+    try:
+        return _named(round(lat, 4), round(lon, 4))
+    except _NoAnswer:
+        return None

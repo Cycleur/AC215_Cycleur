@@ -1,11 +1,16 @@
 """Weather, sunset, elevation and the three recommendations: external services and the model are faked."""
+import io
 import json
+import math
 import re
+import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import httpx
+import numpy as np
 import pytest
+from PIL import Image
 
 from google.genai import types
 
@@ -72,7 +77,7 @@ def heights(monkeypatch, values=None, boom=False):
     def fetch(points):
         if boom:
             raise httpx.ConnectTimeout("slow")
-        return values if values is not None else [min(i, 6) * 5.0 for i in range(len(points))]
+        return (values if values is not None else [min(i, 6) * 5.0 for i in range(len(points))]), "tiles"
 
     monkeypatch.setattr(elevation, "fetch", fetch)
 
@@ -272,7 +277,7 @@ def test_weather_words_do_not_undersell_gusts_or_oversell_frost():
 
 
 @pytest.mark.parametrize("seconds, calls", [(0.4, 2), (10.0, 1)])
-def test_elevation_retries_a_server_error_only_when_it_came_back_quickly(monkeypatch, seconds, calls):
+def test_the_usgs_service_is_retried_only_when_its_error_came_back_quickly(monkeypatch, seconds, calls):
     sent, clock = [], [0.0]
 
     def post(url, **kwargs):
@@ -284,14 +289,95 @@ def test_elevation_retries_a_server_error_only_when_it_came_back_quickly(monkeyp
 
     monkeypatch.setattr(elevation.httpx, "post", post)
     monkeypatch.setattr(elevation.time, "monotonic", lambda: clock[0])
-    elevation.fetch.cache_clear()
     points = ((-71.06, 42.36), (-71.07, 42.36), (-71.08, 42.36))
     if calls == 2:
-        assert elevation.fetch(points) == [4.5, 4.5, 4.5]
+        assert elevation.usgs(points) == [4.5, 4.5, 4.5]
     else:
         with pytest.raises(httpx.HTTPStatusError):
-            elevation.fetch(points)
+            elevation.usgs(points)
     assert len(sent) == calls
+
+
+# Terrain tiles: a fake tile server whose heights rise 1 m every 32 pixels eastward, from the west edge of tile EAST
+EAST, NORTH = 4959, 6060        # z14 tiles over Boston
+
+
+def terrarium_png(heights) -> bytes:
+    value = np.asarray(heights, dtype=np.float64) + 32768
+    rgb = np.stack([value // 256, np.floor(value) % 256, np.round((value - np.floor(value)) * 256)], axis=-1)
+    out = io.BytesIO()
+    Image.fromarray(rgb.astype(np.uint8), "RGB").save(out, format="PNG")
+    return out.getvalue()
+
+
+def tile_server(monkeypatch, height=lambda gx: 50 + (gx - EAST * 256) / 32, status=200, delay=0.0):
+    asked = []
+
+    def get(url, timeout):
+        z, x, y = (int(v) for v in re.search(r"/(\d+)/(\d+)/(\d+)\.png$", url).groups())
+        asked.append((z, x, y))
+        time.sleep(delay)
+        columns = np.arange(256) + x * 256
+        png = terrarium_png(np.tile([height(gx) for gx in columns], (256, 1)))
+        return httpx.Response(status, content=png if status == 200 else b"", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(elevation.httpx, "get", get)
+    elevation._tile.cache_clear()
+    elevation.fetch.cache_clear()
+    return asked
+
+
+def at_pixel(gx, gy):
+    """The (lon, lat) at the centre-relative global pixel position (gx, gy) of zoom 14."""
+    scale = 2 ** 14 * 256
+    return (gx + 0.5) / scale * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (gy + 0.5) / scale))))
+
+
+def usgs_answers(monkeypatch, value="4.5"):
+    def post(url, timeout, data):
+        count = len(json.loads(data["geometry"])["points"])
+        samples = {"samples": [{"locationId": i, "value": value} for i in range(count)]}
+        return httpx.Response(200, json=samples, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(elevation.httpx, "post", post)
+
+
+def test_terrain_tiles_are_read_and_interpolated_across_tile_edges(monkeypatch):
+    asked = tile_server(monkeypatch)
+    usgs_answers(monkeypatch, value="999")             # must not be asked
+    row = NORTH * 256 + 100
+    xs = [EAST * 256 + 10.25, EAST * 256 + 255.75, EAST * 256 + 256.5, EAST * 256 + 400]
+    heights, origin = elevation.fetch(tuple(at_pixel(x, row) for x in xs))
+    assert origin == "tiles"
+    assert heights == pytest.approx([50 + (x - EAST * 256) / 32 for x in xs], abs=0.01)
+    assert {(x, y) for _, x, y in asked} == {(EAST, NORTH), (EAST + 1, NORTH)} and {z for z, _, _ in asked} == {14}
+
+
+def test_terrain_below_sea_level_counts_as_the_water_surface(monkeypatch):
+    tile_server(monkeypatch, height=lambda gx: -108.0)  # the sea floor under the Golden Gate Bridge
+    heights, _ = elevation.fetch(tuple(at_pixel(EAST * 256 + 30 + i, NORTH * 256 + 100) for i in range(3)))
+    assert heights == [0.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("trouble", [{"status": 503}, {"delay": 0.3}])
+def test_elevation_asks_the_usgs_service_when_the_tiles_fail_or_are_slow(monkeypatch, trouble):
+    tile_server(monkeypatch, **trouble)
+    monkeypatch.setattr(elevation, "TILES_BUDGET_S", 0.05)
+    usgs_answers(monkeypatch)
+    logged = []
+    monkeypatch.setattr(elevation, "log_event", lambda event, *a, **k: logged.append((event, k)))
+    heights, origin = elevation.fetch(tuple(at_pixel(EAST * 256 + 30 + i, NORTH * 256 + 100) for i in range(3)))
+    assert (heights, origin) == ([4.5, 4.5, 4.5], "usgs")
+    assert logged[0][0] == "advisor_tool_fallback" and logged[0][1]["tool"] == "get_elevation"
+    elevation.fetch.cache_clear()
+
+
+@pytest.mark.parametrize("tiles_work, credited", [(True, "terrain-tiles"), (False, "usgs-3dep")])
+def test_the_answer_credits_the_elevation_data_it_used(monkeypatch, tiles_work, credited):
+    tile_server(monkeypatch, status=200 if tiles_work else 503)
+    usgs_answers(monkeypatch)
+    result = elevation.tool.run({}, context())
+    assert [s["metadata"]["source_id"] for s in result.sources] == [credited]
     elevation.fetch.cache_clear()
 
 

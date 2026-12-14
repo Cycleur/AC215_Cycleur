@@ -48,7 +48,7 @@ def build_route(version, state):
         summaries.append({**{k: route[k] for k in ("kind", "distance_m", "detour", "match")},
                           "alternative": bool(route.get("alternative")),
                           "profile": dict(sorted((route.get("profile") or {}).items(), key=lambda item: -item[1])[:5]),
-                          "conditions": route.get("conditions")})
+                          "conditions": route.get("conditions"), "scenery": route.get("scenery") or {}})
     end = points.get("destination") or points["origin"]          # a loop has no destination: it ends where it started
     return {"state": "locked" if state.get("locked") else "chosen", "region_id": result["region_id"],
             "origin": {"lat": points["origin"]["lat"], "lon": points["origin"]["lng"]},

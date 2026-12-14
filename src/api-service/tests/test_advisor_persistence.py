@@ -77,6 +77,15 @@ def test_explicit_version_loads_its_own_selection_geometry_and_preferences(datab
     assert old["chosen"] == "preferred" and old["messages"][-1]["turn_id"] == "turn-1"
 
 
+def test_the_land_along_each_route_reaches_the_advisor(database, monkeypatch):
+    land = {"grassland": {"level": 0.3, "high_share": 0.2, "stretches": [[100, 600]]}}
+    monkeypatch.setitem(EXAMPLE["route"]["routes"][0], "scenery", land)
+    seed()
+    routes = persistence.begin(UID, request())["request"].route.routes
+    assert routes[0].scenery["grassland"].stretches == [(100, 600)] and routes[0].scenery["grassland"].high_share == 0.2
+    assert all(r.scenery == {} for r in routes[1:])     # saved without it: the advisor says it was not estimated
+
+
 def test_ownership_missing_versions_and_client_context_spoofing(database):
     seed()
     client = TestClient(app)

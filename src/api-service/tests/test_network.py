@@ -127,6 +127,23 @@ def test_tiles_without_cells_or_scores_are_not_looked_for(tiles, monkeypatch):
         [f"cells/{t}.parquet" for t in groups] + [f"scores/{routing.regions.MODEL_RUN_ID}/{t}.parquet" for t in groups])
 
 
+def test_warming_a_point_reads_its_tiles_so_a_ride_there_does_not(tiles, monkeypatch):
+    """Presentation mode (api/showcase.py): the roads, scores and cell lists of the tiles around the middle of the map."""
+    start, end = points(CASES[0])
+    warmed = tiles._ring({tiles.tile_of(*start)}, 2) & tiles.tiles
+    assert tiles.warm(*start, 2, routing.regions.MODEL_RUN_ID) == len(warmed) > 1
+    assert warmed <= set(tiles._tiles)
+    reads = []
+    real = network._read
+    monkeypatch.setattr(network, "_read", lambda *a: reads.append(a[1]) or real(*a))
+    graph = tiles.area(start, end)
+    cells = route_search.prepare(graph, start, end).cell_ids(graph)
+    assert tiles.imagery(cells) and tiles.precomputed(routing.regions.MODEL_RUN_ID, cells)
+    read = {r.split("/")[-2] if r.startswith("graph/") else r.split("/")[-1].removesuffix(".parquet")
+            for r in reads if r.startswith(("graph/", "cells/", "scores/"))}
+    assert not read & warmed                            # only tiles farther out are read now
+
+
 def test_a_ride_without_a_route_says_why(tiles):
     harbour, boston = (-71.0465, 42.3861), (-71.0655, 42.3550)
     with pytest.raises(NoRouteError) as far:

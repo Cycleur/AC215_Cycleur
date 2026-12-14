@@ -19,7 +19,8 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from api import loops, model_client, network, preference_parser, regions, ride_scores, road_graph, route_search, sampling, score_cache, yardstick
+from api import (loops, model_client, network, preference_parser, regions, ride_scores, road_graph, route_search, sampling,
+                 scenery, score_cache, sights, yardstick)
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore, Wish
 from api.logging import record_fields
 
@@ -143,6 +144,15 @@ class Spot(BaseModel):
     lon: float
     match: float = Field(ge=0, le=1, description="How well the road there fits the preference (1 = fully)")
     along_m: float = Field(ge=0, description="Metres from the start of the route")
+    facing: float | None = Field(default=None, ge=0, lt=360, description="Degrees clockwise from north toward what the "
+                                 "rider asked for beside the road there (the water, the trees), or null (sights.py)")
+
+
+class Scenery(BaseModel):
+    """One dimension along a route, on the model's yardstick (api/scenery.py): what the advisor answers "any grass?" from."""
+    level: float = Field(ge=0, le=1, description="Length-weighted mean along the route: 0 = the yardstick's 2nd percentile, 1 = its 98th")
+    high_share: float = Field(ge=0, le=1, description="Share of the route where it is high (scenery.HIGH or more)")
+    stretches: list[tuple[float, float]] = Field(default=[], description="Where it is high: [from, to] metres from the start")
 
 
 class RouteOption(BaseModel):
@@ -159,6 +169,8 @@ class RouteOption(BaseModel):
                                                          "(for example the shortest route): it only offers other streets")
     profile: dict[str, float] = Field(description="Mean predicted score along the route for each dimension the user cares about")
     conditions: RoadConditions | None = None
+    scenery: dict[str, Scenery] = Field(default={}, description="Every dimension along the route (api/scenery.py); none "
+                                        "when the route's cells were not scored (a route planned without a wish)")
     spots: list[Spot] = Field(default=[], description="Up to SPOTS_MAX places along the route that fit the preference best, "
                               "best first and spread out; none without a preference or without scores")
 
@@ -493,9 +505,11 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
         cell_mis = np.full(len(graph.cell_list), np.nan)
         cell_mis[prep.cells] = result.mismatch
         edge_mis = route_search.edge_mismatch(graph, cell_mis)
+    looks = sights.Sights(graph, prep.cells, X, weights, reference) if edge_mis is not None else None
 
     def option(kind, candidate):
-        return route_option(graph, prep, X if scored else None, cared, edge_mis, kind, candidate, prep.base_length)
+        return route_option(graph, prep, X if scored else None, cared, edge_mis, kind, candidate, prep.base_length,
+                            reference, looks)
 
     routes = [option("shortest", result.shortest)] + [option(kind, c) for kind, c in result.options.items()]
     for r in routes[1:]:        # an option that another route (the shortest one included) beats on length and on match only offers other streets
@@ -524,19 +538,22 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
         planned_with=Limits(max_detour=request.max_detour, max_extra_m=request.max_extra_m, loop_m=request.loop_m))
 
 
-def route_option(graph, prep, X, cared, edge_mis, kind, candidate, base_length) -> RouteOption:
+def route_option(graph, prep, X, cared, edge_mis, kind, candidate, base_length, reference, sights=None) -> RouteOption:
     """A route as the app shows it. X: the raw scores of prep.cells (None without scores); cared: the dimensions the rider
     cares about (their profile along the route); edge_mis: how well each road fits (None: no spots); base_length: what the
-    detour is measured from (the shortest route, or the original route of a refine)."""
+    detour is measured from (the shortest route, or the original route of a refine); reference: the model's yardstick, which
+    the scenery along the route is measured on; sights: which way to look from each spot (sights.Sights, None: no facing)."""
     values = route_search.profile(graph, prep.cells, X, candidate.edges, cared) if X is not None else {}
     return RouteOption(
         kind=kind, geometry=RouteGeometry(coordinates=graph.route_coords(candidate.nodes, candidate.edges)),
         distance_m=round(candidate.length_m, 1), detour=round(candidate.length_m / base_length - 1, 4),
         match=round(candidate.match, 4), profile={DIMENSION_NAMES[i]: round(v, 4) for i, v in values.items()},
         conditions=graph.conditions(candidate.nodes, candidate.edges),
+        scenery={} if X is None else scenery.along(graph, prep.cells, X, candidate.edges, reference),
         close_to_self=None if candidate.close is None else round(candidate.close, 4),
         roundness=None if candidate.roundness is None else round(candidate.roundness, 4),
-        spots=[] if edge_mis is None else [Spot(lon=round(lo, 6), lat=round(la, 6), match=round(m, 4), along_m=round(a, 1))
+        spots=[] if edge_mis is None else [Spot(lon=round(lo, 6), lat=round(la, 6), match=round(m, 4), along_m=round(a, 1),
+                                                facing=sights.facing(lo, la) if sights else None)
                                            for lo, la, m, a in route_search.spots(graph, candidate.edges, edge_mis)])
 
 

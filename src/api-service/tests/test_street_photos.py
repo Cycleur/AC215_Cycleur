@@ -278,3 +278,25 @@ def test_a_repeat_is_not_asked_again_and_a_moved_window_asks_only_for_the_new_ph
     assert len(graph["asked"]) == asked
     walk("111", around=3)
     assert graph["asked"][asked:] == [("111", {"fields": "sequence"}), ("114", {"fields": street_photos.DETAIL_FIELDS})]
+
+
+def test_with_a_facing_a_flat_photo_that_looks_at_the_sight_is_preferred():
+    away, toward = image("away", 10), image("toward", 15)
+    away["compass_angle"], toward["compass_angle"] = 270.0, 85.0        # the sight is to the east (90)
+    assert street_photos.pick([away, toward], 42.35, -71.10)["id"] == "away"                  # no facing: the nearer one
+    assert street_photos.pick([away, toward], 42.35, -71.10, facing=90.0)["id"] == "toward"
+
+
+def test_a_panorama_chosen_without_a_facing_is_still_chosen_with_one():
+    pano, flat = image("pano", 25, pano=True), image("flat", 6)
+    flat["compass_angle"] = 90.0                                        # squarely at the sight: the most a flat photo gets
+    assert street_photos.pick([pano, flat], 42.35, -71.10)["id"] == "pano"
+    assert street_photos.pick([pano, flat], 42.35, -71.10, facing=90.0)["id"] == "pano"
+    assert street_photos.FACING_BONUS_M <= street_photos.PANO_FACING_M - street_photos.PANO_BONUS_M
+
+
+def test_places_with_a_facing_are_asked_through_the_api(monkeypatch):
+    seen = []
+    monkeypatch.setattr(street_photos, "find_all", lambda places: seen.extend(places) or [None] * len(places))
+    answer = client.post("/street-photos", json={"places": [{"lat": 42.35, "lon": -71.1, "facing": 90}, {"lat": 42.36, "lon": -71.1}]})
+    assert answer.status_code == 200 and seen == [(42.35, -71.1, 90.0), (42.36, -71.1, None)]

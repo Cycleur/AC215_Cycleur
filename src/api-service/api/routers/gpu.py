@@ -1,8 +1,9 @@
-"""Warm GPUs for live demos (see api/gpu_warm.py): status, warm up and turn off (password), and the every-minute tick."""
+"""Warm GPUs for live demos (see api/gpu_warm.py): status, warm up and turn off (password), and the every-minute tick
+(which also keeps presentation mode going, api/showcase.py)."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from api import gpu_warm
+from api import gpu_warm, showcase
 from api.auth import require_user
 
 router = APIRouter(tags=["gpu"])
@@ -38,4 +39,5 @@ def gpu_off(body: Password):
 
 @router.post("/gpu/tick")
 def gpu_tick():
+    showcase.tick()                 # presentation mode: keeps the knowledge base warm, ends after 3 h
     return _call(gpu_warm.tick)

@@ -24,13 +24,18 @@ TIMEOUT_S = 6
 RADIUS_M = 40.0                 # a photo farther than this from the place does not show it
 AGE_PENALTY_M = 8.0             # a photo counts as this many metres farther away for each year it is old
 PANO_BONUS_M = 20.0             # a 360-degree panorama counts as this many metres nearer: the rider can turn to the place
+# Where the place's sight is beside the road (a facing, sights.py), a panorama counts PANO_FACING_M nearer instead (it is
+# opened turned that way) and a flat photo up to FACING_BONUS_M nearer the more squarely it faces it. FACING_BONUS_M is no
+# more than PANO_FACING_M - PANO_BONUS_M, so a panorama that was chosen without a facing is still chosen with one.
+PANO_FACING_M = 40.0
+FACING_BONUS_M = 20.0
 CACHE_S = 3600
 CACHE_MAX = 2000
 METRES_PER_DEGREE = 111320.0
 WORKERS = 6
 USER_AGENT = "Cycleur-course-project"
 
-_cache: dict[tuple[float, float], tuple[float, dict | None]] = {}
+_cache: dict[tuple, tuple[float, dict | None]] = {}
 _sequence_of: dict[str, tuple[float, str]] = {}           # image id -> its sequence id
 _sequences: dict[str, tuple[float, list[str]]] = {}       # sequence id -> its image ids, in the order they were taken
 _details: dict[str, tuple[float, dict | None]] = {}       # image id -> the photo (None: no place or picture to show)
@@ -68,8 +73,9 @@ def _compass(image: dict) -> float | None:
         return None
 
 
-def pick(images: list[dict], lat: float, lon: float, now: float | None = None) -> dict | None:
-    """The photo that shows the place best: near it, a 360-degree panorama when there is one about as near (PANO_BONUS_M),
+def pick(images: list[dict], lat: float, lon: float, now: float | None = None, facing: float | None = None) -> dict | None:
+    """The photo that shows the place best: near it, a 360-degree panorama when there is one about as near (PANO_BONUS_M,
+    or PANO_FACING_M with a facing), a flat photo that looks toward `facing` (degrees from north) over one that does not,
     and newer when two are about as near. {id, thumb, large, captured_at (ms), distance_m, link, is_pano, pano, compass}
     or None. pano: the panorama's picture (null for a flat photo); compass: the way its middle faces."""
     now = time.time() if now is None else now
@@ -85,7 +91,7 @@ def pick(images: list[dict], lat: float, lon: float, now: float | None = None) -
             continue
         taken = image.get("captured_at")
         years = max(0.0, (now - taken / 1000) / (365.25 * 86400)) if taken else 10.0
-        cost = distance + AGE_PENALTY_M * years - (PANO_BONUS_M if _pano(image) else 0.0)
+        cost = distance + AGE_PENALTY_M * years - _bonus(image, facing)
         if best_cost is None or cost < best_cost:
             best, best_cost, best_distance = image, cost, distance
     if best is None:
@@ -94,6 +100,16 @@ def pick(images: list[dict], lat: float, lon: float, now: float | None = None) -
             "captured_at": best.get("captured_at"), "distance_m": round(best_distance, 1),
             "link": f"https://www.mapillary.com/app/?pKey={best['id']}",
             "is_pano": bool(best.get("is_pano")), "pano": _pano(best), "compass": _compass(best)}
+
+
+def _bonus(image: dict, facing: float | None) -> float:
+    """Metres a photo counts as nearer: a panorama, or (with a facing) a flat photo that faces it."""
+    if _pano(image):
+        return PANO_BONUS_M if facing is None else PANO_FACING_M
+    compass = _compass(image)
+    if facing is None or compass is None:
+        return 0.0
+    return FACING_BONUS_M * max(0.0, math.cos(math.radians(compass - facing)))
 
 
 def _fetch(lat: float, lon: float) -> list[dict]:
@@ -107,14 +123,16 @@ def _fetch(lat: float, lon: float) -> list[dict]:
         raise PhotosUnavailable("Street photos could not be loaded.") from exc
 
 
-def find(lat: float, lon: float) -> dict | None:
-    """The best photo of a place, or None where there is none. PhotosUnavailable when Mapillary cannot be asked."""
-    key = (round(lat, 4), round(lon, 4))            # about 11 m: places that close share an answer
+def find(lat: float, lon: float, facing: float | None = None) -> dict | None:
+    """The best photo of a place (facing: the way to its sight, see pick), or None where there is none. PhotosUnavailable
+    when Mapillary cannot be asked."""
+    # about 11 m, and the facing to 15 degrees: places that close share an answer
+    key = (round(lat, 4), round(lon, 4), None if facing is None else round(facing / 15) % 24)
     with _lock:
         hit = _cache.get(key)
     if hit and time.time() - hit[0] < CACHE_S:
         return hit[1]
-    photo = pick(_fetch(lat, lon), lat, lon)
+    photo = pick(_fetch(lat, lon), lat, lon, facing=facing)
     with _lock:
         if len(_cache) >= CACHE_MAX:
             _cache.clear()
@@ -122,7 +140,7 @@ def find(lat: float, lon: float) -> dict | None:
     return photo
 
 
-def find_all(places: list[tuple[float, float]]) -> list[dict | None]:
+def find_all(places: list[tuple]) -> list[dict | None]:
     """find() for each place, in order, several at once. A place Mapillary fails on gets None; all failing raises
     PhotosUnavailable (so the app can tell "no photos here" from "the service is down")."""
     if not token():

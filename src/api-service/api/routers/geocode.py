@@ -1,5 +1,5 @@
-"""POST /geocode: places matching a name, inside one region or several. POST, so what the rider types is not written into
-access logs."""
+"""POST /geocode: places matching a name, inside one region or several; POST /geocode/reverse: the name of a point tapped on
+the map. POST, so what the rider types (and where they tap) is not written into access logs."""
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -46,3 +46,13 @@ def find(query: PlaceQuery):
     except geocode.PlaceSearchError as error:
         record_fields(error_type=type(error.__cause__).__name__)
         raise HTTPException(502, str(error)) from error
+
+
+class PlaceName(BaseModel):
+    name: str | None          # None: nothing named there (the map shows a dropped pin)
+    detail: str = ""
+
+
+@router.post("/geocode/reverse", response_model=PlaceName)
+def name_here(point: Coordinate):
+    return geocode.name_of(point.lat, point.lon) or {"name": None, "detail": ""}

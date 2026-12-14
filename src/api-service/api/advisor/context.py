@@ -8,6 +8,7 @@ from google.genai import types
 
 from api import regions
 from api.advisor.schemas import ChatRequest
+from api.schemas import DIMENSION_NAMES, DIMENSIONS
 
 # The page's names for the route kinds (components/palette.js), so the rider and the advisor mean the same thing
 LABELS = {"shortest": "Shortest", "efficient": "Efficient", "balanced": "Balanced", "preferred": "Best match"}
@@ -54,6 +55,14 @@ Where to be strict:
 - Speed limits, street lighting, traffic lights, bike paths and lanes, surface and one-way problems come from the street data
   in the route description. It covers only what is mapped: say how much is unknown, and never treat unmapped as "none" or
   as "unlit" (say "照明情况不明", never "没有路灯").
+- Grass, parks, trees and shade, woodland, water, open views, buildings, shops and the rest of the land along the route
+  come only from the land lines of the route description, estimated from satellite images; no tool tells you more. Answer
+  in everyday words, as what it looks like from above ("Yes, there looks to be plenty of grass between km 3 and 4."), and
+  say where along the route, in km from the start, when it helps. "high" there means a lot of it; say "shade" or "trees"
+  rather than "tree canopy", and give no percentages or scores. They see land cover, not places:
+  never give a place a name, and never say it is a park, public, open or somewhere to sit; at most that it looks like grass,
+  trees or water from above. If the land was not estimated for this route, say so gently in one short sentence that names
+  what they asked about ("Sorry, I can't tell how much grass there is along this route."), and nothing more.
 - If the route description says part of the route goes against one-way streets, you MUST warn the rider whenever they ask
   whether to go, whether it is safe or suitable (at night too), or about its streets, however short the answer: they must
   find a legal way there or walk the bike. Leave it out of answers about anything else: the weather, the traffic right now,
@@ -65,7 +74,8 @@ Where to be strict:
 - Figures. The one figure that answers the question goes in the text as a plain number, copied exactly from the data: the
   chance of rain for "will it rain?", the feels-like temperature for "how cold is it?", the time of sunset or dark for "will
   I make it before dark?", the riding time for "how long?", the steepest climb for "how steep?". The time of sunset,
-  sunrise or dark, the riding time and the distance may always be plain numbers. Keep every other figure out of the text:
+  sunrise or dark, the riding time, the distance and a place along the route in km from the start may always be plain
+  numbers. Keep every other figure out of the text:
   tools and the route description give many already worded as [plain words](# "exact figures"); the rider sees the words
   and the figures on hover. Copy such a note into your sentence as it is (in another language, translate the words in [ ] and
   keep the part in quotes exactly as given), for example "It's [cold](# "7 °C, feels like 3 °C") with [a light breeze](# "8 to 9 km/h, gusts up to 15
@@ -167,6 +177,9 @@ def _words(name: str) -> str:
 SHARE = [(0.05, "hardly any"), (0.2, "a little"), (0.4, "some"), (0.6, "about half"), (0.85, "most"),
          (0.97, "nearly all"), (math.inf, "all")]
 COUNT = [(1, "no"), (4, "a few"), (9, "some"), (16, "quite a few"), (math.inf, "many")]
+# How much of a dimension a route has overall, on the model's yardstick (api/scenery.py: 0 and 1 are its 2nd and 98th
+# percentile); "high" is where scenery.HIGH starts
+LEVEL = [(0.2, "low"), (0.4, "fairly low"), (0.6, "middling"), (0.8, "high"), (math.inf, "very high")]
 
 
 def _scale(scale, value) -> str:
@@ -203,6 +216,21 @@ def street_facts(conditions) -> list[list[str]]:
     if c.restricted_turns:
         facts.append(["Turns", f"{c.restricted_turns} turns along the route are signed as not allowed"])
     return facts
+
+
+def land(scenery) -> str:
+    """The land along the chosen route (api/scenery.py), one line per dimension: how much overall, how much of the route is
+    high and where (km from the start), all in words."""
+    rows = []
+    for name in (n for n in DIMENSION_NAMES if n in scenery):
+        s = scenery[name]
+        where = " and ".join(f"from km {a / 1000:.1f} to {b / 1000:.1f}" for a, b in s.stretches)
+        # words only: given a share, the answer wrote it out ("30% of the route"), which an estimate does not deserve
+        high = f"{_scale(SHARE, s.high_share)} of it" + (f", most of all {where}" if where else "") if s.high_share else "none of it"
+        rows.append(f"- {_words(name)} ({DIMENSIONS[name].rstrip('.')}): {_scale(LEVEL, s.level)} overall; high on {high}")
+    return ("Land along the chosen route, estimated from satellite images and measured against the many places the model learned "
+            "from. It is land cover seen from above, with no names, and says nothing about whether a place is public or open:\n"
+            + "\n".join(rows))
 
 
 def _short(conditions) -> str:
@@ -251,9 +279,14 @@ def route_card(request: ChatRequest) -> str:
         wanted = ", ".join(f"{'more' if w.weight > 0 else 'less'} {_words(w.dimension)}"
                            for w in sorted(route.wish.weights, key=lambda w: -abs(w.weight)) if w.weight)
         lines.append(f'They asked for: "{_clean(route.wish.text)}"' + (f" (understood as {wanted})." if wanted else "."))
-    if chosen.profile:
-        traits = ", ".join(f"{_words(k)} {v:.2f}" for k, v in sorted(chosen.profile.items(), key=lambda kv: -kv[1]))
-        lines.append("Along the chosen route, estimated from satellite images (0 none, 1 a lot): " + traits + ".")
+    if chosen.scenery:
+        lines.append(land(chosen.scenery))
+    else:           # a route planned without a wish (no scores read), or one saved before the land was kept
+        if chosen.profile:
+            traits = ", ".join(f"{_words(k)} {v:.2f}" for k, v in sorted(chosen.profile.items(), key=lambda kv: -kv[1]))
+            lines.append("Along the chosen route, estimated from satellite images (0 none, 1 a lot): " + traits + ".")
+        lines.append("Land along the chosen route (grass, trees, water, buildings, shops and the like): not estimated for this "
+                     "route" + (" beyond the figures above." if chosen.profile else "."))
     streets = street_facts(chosen.conditions)
     if streets:
         lines.append("Street data for the chosen route, from OpenStreetMap:\n" + "\n".join(f"- {k}: {v}" for k, v in streets))

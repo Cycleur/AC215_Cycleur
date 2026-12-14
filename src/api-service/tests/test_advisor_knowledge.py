@@ -78,6 +78,32 @@ def test_route_card_describes_the_chosen_route_without_coordinates():
     assert "Riding time: about 33 min at 15 km/h (an assumed easy pace)" in card       # 8.2 km, so "how long?" has an answer
 
 
+LAND = {"grassland": {"level": 0.32, "high_share": 0.18, "stretches": [[3120, 4010], [7200, 7600]]},
+        "water_access": {"level": 0.05, "high_share": 0, "stretches": []}}
+
+
+def test_route_card_words_the_land_along_the_route_and_where_it_is_high():
+    route = body()["route"]
+    for option in route["routes"]:
+        option["scenery"] = LAND
+    card = context.route_card(request(route=route))
+    assert ("- grassland (Grass around the route: lawns, parks, sports fields, meadows, pasture): fairly low overall; high on "
+            "a little of it, most of all from km 3.1 to 4.0 and from km 7.2 to 7.6") in card
+    assert "18%" not in card                           # an estimate in words only: the answer would write a share out
+    assert "- water access (" in card and "): low overall; high on none of it" in card
+    assert "tree canopy 0.74" not in card and "not estimated" not in card       # the land replaces the wish's figures
+
+
+def test_route_card_says_when_the_land_was_not_estimated():
+    route = body()["route"]
+    for option in route["routes"]:
+        option["profile"] = {}                         # a route planned without a wish: no scores were read
+    card = context.route_card(request(route=route))
+    assert "Land along the chosen route (grass, trees, water, buildings, shops and the like): not estimated for this route." in card
+    # a ride saved before the land was kept still has its wish's figures
+    assert "tree canopy 0.74" in context.route_card(request()) and "beyond the figures above" in context.route_card(request())
+
+
 def test_route_card_times_the_ride_at_the_riders_remembered_speed():
     data = body()
     data["memories"] = [{"kind": "speed", "text": "I ride at about 20 km/h", "speed_kmh": 20}]

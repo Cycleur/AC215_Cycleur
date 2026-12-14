@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from api import gpu_warm, model_client, refine, regions, road_graph, routing
+from api import model_client, refine, regions, road_graph, routing
 from api.routing import RoutePlan, RoutePlanRequest, RouteRequest, RouteResponse
 from api.logging import record_fields
 
@@ -34,7 +34,6 @@ def _error(exc: Exception) -> JSONResponse:
 
 def _start(request: RoutePlanRequest) -> None:
     record_fields(region=request.region_id, score_source=request.score_source)
-    gpu_warm.touch()                # someone is using the app: warm GPUs stay on
 
 
 _EXPECTED = (road_graph.UnknownGraphError, road_graph.NoRouteError, regions.RegionLoadError, model_client.ModelServiceError)

@@ -263,6 +263,16 @@ class Network:
     def tile_of(self, lon: float, lat: float) -> str:
         return h3.latlng_to_cell(lat, lon, self.res)
 
+    def warm(self, lon: float, lat: float, rings: int, model_run_id: str) -> int:
+        """Read the roads, precomputed scores and aerial-cell lists of the tiles within `rings` of a point into memory, so
+        the first ride there does not wait for them (presentation mode, api/showcase.py). Returns how many tiles."""
+        tiles = sorted(self._ring({self.tile_of(lon, lat)}, rings) & self.tiles)
+        self._tiles_of(tiles)
+        cells = [h3.cell_to_center_child(tile, self.res + 1) for tile in tiles]     # one cell of a tile reads its tables
+        self.precomputed(model_run_id, cells)
+        self.imagery(cells)
+        return len(tiles)
+
     @staticmethod
     def _ring(tiles, k: int = 1) -> set:
         return {near for tile in tiles for near in h3.grid_disk(tile, k)}

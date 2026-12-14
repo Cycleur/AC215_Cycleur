@@ -18,6 +18,7 @@ dependencies = [
     "pydantic>=2.14.1",
     "scipy>=1.14.0",
     "uvicorn>=0.54.0",
+    "pillow>=13.0.0",
 ]
 
 [dependency-groups]
