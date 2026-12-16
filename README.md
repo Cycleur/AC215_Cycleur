@@ -151,10 +151,9 @@ The Vertex AI pipeline in [`src/workflow`](src/workflow) chains collect → labe
 | | MAE (lower is better) | Spearman (higher is better) |
 |---|---|---|
 | Gemini, satellite image only | 0.137 | 0.50 |
-| Ours, trained without street labels | 0.126 | 0.52 |
 | **Ours** | **0.115** | **0.55** |
 
-The street labels carry what a satellite image alone can't show, and they account for most of the gain.
+The street labels used in training carry what a satellite image alone can't show.
 
 Retraining is started by hand with the same `python cli.py --pipeline` command, usually after new areas are collected; there is no automatic trigger.
 
