@@ -82,11 +82,30 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v2
-      - run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+
+      # The cluster bills by the hour and is often taken down (scripts/destroy-k8s.sh) while the app runs on Cloud Run.
+      # With no running cluster there is nothing to deploy onto, so the rest is skipped and the run still passes.
+      - name: Is the cluster running?
+        id: cluster
+        run: |
+          status="$(gcloud container clusters describe "${{ vars.GKE_CLUSTER }}" --location "${{ vars.GKE_LOCATION }}" \
+            --project "${{ vars.GCP_PROJECT_ID }}" --format='value(status)' 2>/dev/null || true)"
+          if [[ "${status}" == "RUNNING" ]]; then
+            echo "up=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "up=false" >> "${GITHUB_OUTPUT}"
+            msg="Cluster ${{ vars.GKE_CLUSTER }} is not running (${status:-not found}): nothing deployed. Bring it up with deploy-k8s.sh, then run this workflow by hand."
+            echo "::notice title=Deploy skipped::${msg}"
+            echo "${msg}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - if: steps.cluster.outputs.up == 'true'
+        run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
 
       # Tagged with the commit, so the cluster always says which commit it runs. The frontend's Dockerfile carries the
       # public Firebase web config as defaults, so no build arguments are needed.
       - name: Build and push the changed images
+        if: steps.cluster.outputs.up == 'true'
         env:
           BUILT: ${{ steps.changes.outputs.built }}
         run: |
@@ -101,11 +120,13 @@ jobs:
           build greenpath-rag-chroma src/rag-service chroma
 
       - uses: google-github-actions/get-gke-credentials@v2
+        if: steps.cluster.outputs.up == 'true'
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ vars.GKE_LOCATION }}
 
       - name: Apply k8s/ with the new images, wait for the rollout, smoke test
+        if: steps.cluster.outputs.up == 'true'
         env:
           BUILT: ${{ steps.changes.outputs.built }}
         run: bash src/deployment/scripts/ci-deploy-k8s.sh
