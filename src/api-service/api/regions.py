@@ -20,7 +20,8 @@ from api.schemas import DIMENSION_NAMES
 
 ROOT = os.getenv("REGIONS_ROOT")
 # Precomputed scores must come from the model the Model Service runs; src/deployment checks that they match.
-MODEL_RUN_ID = json.loads((Path(__file__).resolve().parents[1] / "data" / "baselines" / "manifest.json").read_text())["model_run_id"]
+# MODEL_RUN_ID overrides it only for test data scored by an older model (docker-compose.ci.yml).
+MODEL_RUN_ID = os.getenv("MODEL_RUN_ID") or json.loads((Path(__file__).resolve().parents[1] / "data" / "baselines" / "manifest.json").read_text())["model_run_id"]
 _lock = threading.Lock()
 
 

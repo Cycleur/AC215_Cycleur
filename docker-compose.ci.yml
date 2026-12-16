@@ -14,6 +14,7 @@ services:
       REGIONS_ROOT: /app/tests/data/regions
       NETWORKS_ROOT: /app/tests/data/networks
       YARDSTICK_FILE: /app/tests/data/yardstick.parquet
+      MODEL_RUN_ID: dinov2_s-linear-seed42-ebcc811f     # the model the test data was scored with
       FIREBASE_AUTH_EMULATOR_HOST: localhost:9099
     ports:
       - "127.0.0.1:9000:9000"
