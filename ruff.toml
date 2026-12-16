@@ -1,6 +1,5 @@
-# Lint rules for every Python folder in the repo. Read by ruff wherever it runs: the pre-commit hook before each commit,
-# the Lint workflow on GitHub (.github/workflows/lint.yml) and editors with the ruff extension.
-# Only real mistakes, no style: E9 = syntax errors, F = Pyflakes (undefined names, unused imports and variables,
-# redefinitions). Passing it never needs a reformat of the code.
+# Lint rules for every Python folder, used by the pre-commit hook, the Lint workflow and editors.
+# Only real mistakes, no style: E9 is syntax errors and F is Pyflakes (undefined names, unused imports, redefinitions).
+# Passing never requires reformatting.
 [lint]
 select = ["E9", "F"]

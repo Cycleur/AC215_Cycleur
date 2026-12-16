@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 
-// An email address to write to, with a button beside it that copies it (a tick, and "Copied", for a moment after)
+// An email address with a copy button that briefly shows a tick and "Copied"
 export default function CopyEmail({ email }) {
     const [copied, setCopied] = useState(false);
     const timer = useRef(0);
@@ -11,7 +11,7 @@ export default function CopyEmail({ email }) {
         try {
             await navigator.clipboard.writeText(email);
         } catch {
-            // (no clipboard: select the address instead, so it can be copied by hand)
+            // No clipboard access: select the address so it can be copied by hand
             const range = document.createRange();
             const link = document.querySelector('.info-mail');
             if (!link) return;

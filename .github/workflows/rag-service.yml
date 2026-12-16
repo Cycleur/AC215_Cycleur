@@ -1,5 +1,5 @@
-# rag-service: tests with coverage, and the Docker image (see _python.yml), when the knowledge service changes.
-# tests/test_stack.py needs a running Chroma and is skipped here (see the file).
+# Tests and image build for rag-service when the knowledge service changes. The jobs live in _python.yml.
+# tests/test_stack.py needs a running Chroma, so it is skipped here.
 name: rag-service
 
 on:

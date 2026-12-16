@@ -1,11 +1,6 @@
-"""Street-level photos for the places along a route (Mapillary, crowd-sourced, CC-BY-SA 4.0).
-
-route_search.spots() says where along a route the roads fit the rider best; here the photo nearest to each of those places is
-looked up, so the app can show what is there. Most places have none (the photos are concentrated on main roads), so the
-app asks for more places than it shows. sequence() gives the photos taken just before and after one of them, so the app can
-step along the street the way Mapillary's own viewer does. The token (MAPILLARY_TOKEN) stays on the server. Answers are
-cached for an hour: the photo addresses Mapillary returns stop working after a while. A 360-degree panorama is preferred
-where there is one (the app lets the rider turn around in it), with its 2048 px picture as "pano"."""
+"""Street-level photos from Mapillary (crowd-sourced, CC-BY-SA 4.0) for the best-fitting places along a route.
+Most places have none, since photos cluster on main roads, so the app asks for more places than it shows.
+MAPILLARY_TOKEN stays on the server. Answers are cached for an hour because Mapillary's photo URLs expire."""
 import math
 import os
 import re
@@ -23,10 +18,9 @@ IMAGE_ID = re.compile(r"[0-9]{1,20}")     # Mapillary image ids are numbers; not
 TIMEOUT_S = 6
 RADIUS_M = 40.0                 # a photo farther than this from the place does not show it
 AGE_PENALTY_M = 8.0             # a photo counts as this many metres farther away for each year it is old
-PANO_BONUS_M = 20.0             # a 360-degree panorama counts as this many metres nearer: the rider can turn to the place
-# Where the place's sight is beside the road (a facing, sights.py), a panorama counts PANO_FACING_M nearer instead (it is
-# opened turned that way) and a flat photo up to FACING_BONUS_M nearer the more squarely it faces it. FACING_BONUS_M is no
-# more than PANO_FACING_M - PANO_BONUS_M, so a panorama that was chosen without a facing is still chosen with one.
+PANO_BONUS_M = 20.0             # a 360-degree panorama counts as this many metres nearer, since the rider can turn in it
+# With a facing from sights.py, a panorama counts PANO_FACING_M nearer and a flat photo up to FACING_BONUS_M nearer, the
+# more squarely it faces that way. FACING_BONUS_M <= PANO_FACING_M - PANO_BONUS_M, so a facing never loses a panorama.
 PANO_FACING_M = 40.0
 FACING_BONUS_M = 20.0
 CACHE_S = 3600
@@ -38,7 +32,7 @@ USER_AGENT = "Cycleur-course-project"
 _cache: dict[tuple, tuple[float, dict | None]] = {}
 _sequence_of: dict[str, tuple[float, str]] = {}           # image id -> its sequence id
 _sequences: dict[str, tuple[float, list[str]]] = {}       # sequence id -> its image ids, in the order they were taken
-_details: dict[str, tuple[float, dict | None]] = {}       # image id -> the photo (None: no place or picture to show)
+_details: dict[str, tuple[float, dict | None]] = {}       # image id -> the photo, or None if it has nothing to show
 _lock = threading.Lock()
 
 
@@ -61,7 +55,7 @@ def _box(lat: float, lon: float) -> tuple[float, float, float, float]:
 
 
 def _pano(image: dict) -> str | None:
-    """The picture a 360-degree panorama is turned around in (2048 px wide, else 1024), None for a flat photo."""
+    """Picture of a 360-degree panorama, 2048 px wide if available, else 1024; None for a flat photo."""
     return (image.get("thumb_2048_url") or image.get("thumb_1024_url")) if image.get("is_pano") else None
 
 
@@ -74,10 +68,9 @@ def _compass(image: dict) -> float | None:
 
 
 def pick(images: list[dict], lat: float, lon: float, now: float | None = None, facing: float | None = None) -> dict | None:
-    """The photo that shows the place best: near it, a 360-degree panorama when there is one about as near (PANO_BONUS_M,
-    or PANO_FACING_M with a facing), a flat photo that looks toward `facing` (degrees from north) over one that does not,
-    and newer when two are about as near. {id, thumb, large, captured_at (ms), distance_m, link, is_pano, pano, compass}
-    or None. pano: the panorama's picture (null for a flat photo); compass: the way its middle faces."""
+    """The photo that shows the place best, or None. Nearer and newer photos win, and panoramas and flat photos that look
+    toward `facing`, in degrees from north, count as nearer.
+    Returns {id, thumb, large, captured_at, distance_m, link, is_pano, pano, compass}, with captured_at in ms."""
     now = time.time() if now is None else now
     best, best_cost = None, None
     kx = METRES_PER_DEGREE * math.cos(math.radians(lat))
@@ -103,7 +96,7 @@ def pick(images: list[dict], lat: float, lon: float, now: float | None = None, f
 
 
 def _bonus(image: dict, facing: float | None) -> float:
-    """Metres a photo counts as nearer: a panorama, or (with a facing) a flat photo that faces it."""
+    """Metres a photo counts as nearer: any panorama, or a flat photo that looks toward `facing`."""
     if _pano(image):
         return PANO_BONUS_M if facing is None else PANO_FACING_M
     compass = _compass(image)
@@ -124,9 +117,9 @@ def _fetch(lat: float, lon: float) -> list[dict]:
 
 
 def find(lat: float, lon: float, facing: float | None = None) -> dict | None:
-    """The best photo of a place (facing: the way to its sight, see pick), or None where there is none. PhotosUnavailable
-    when Mapillary cannot be asked."""
-    # about 11 m, and the facing to 15 degrees: places that close share an answer
+    """Best photo of a place, or None. `facing` is the direction to its sight, see pick().
+    Raises PhotosUnavailable when Mapillary cannot be reached."""
+    # Round to about 11 m and 15 degrees so places that close share an answer.
     key = (round(lat, 4), round(lon, 4), None if facing is None else round(facing / 15) % 24)
     with _lock:
         hit = _cache.get(key)
@@ -141,8 +134,8 @@ def find(lat: float, lon: float, facing: float | None = None) -> dict | None:
 
 
 def find_all(places: list[tuple]) -> list[dict | None]:
-    """find() for each place, in order, several at once. A place Mapillary fails on gets None; all failing raises
-    PhotosUnavailable (so the app can tell "no photos here" from "the service is down")."""
+    """find() for each place in parallel, in order. A failed place gets None; if every place fails, PhotosUnavailable is
+    raised so the app can tell "no photos here" from "the service is down"."""
     if not token():
         raise PhotosUnavailable("Street photos are not set up on this server.")
     failed = []
@@ -220,7 +213,7 @@ def _sequence_ids(image_id: str) -> tuple[str, list[str]]:
     data = _get("image_ids", sequence_id=sequence_id).get("data")
     if not isinstance(data, list):
         raise PhotosUnavailable("Street photos could not be loaded.")
-    ids = [str(item.get("id", "")) if isinstance(item, dict) else "" for item in data]     # "" keeps the others' places
+    ids = [str(item.get("id", "")) if isinstance(item, dict) else "" for item in data]     # "" keeps other ids in position
     _remember(_sequences, sequence_id, ids)
     return sequence_id, ids
 
@@ -254,10 +247,9 @@ def _detail(image_id: str) -> dict | None:
 
 
 def sequence(image_id: str, around: int = 12) -> dict:
-    """The photos taken just before and after image_id in its Mapillary sequence, up to `around` on each side, in the order
-    they were taken. A neighbour Mapillary cannot give, or that has no place or picture, is left out: "at" is each photo's
-    place in the whole sequence (so the gaps show), "start" that of the first, "index" where image_id is in "images".
-    PhotoNotFound when the photo is unknown or cannot be shown, PhotosUnavailable when Mapillary cannot be asked."""
+    """Photos taken just before and after image_id in its Mapillary sequence, up to `around` on each side, in order.
+    Neighbours that cannot be shown are left out, so each photo's "at" is its position in the whole sequence. "start" is
+    the first photo's position and "index" is image_id's place in "images". Raises PhotoNotFound or PhotosUnavailable."""
     if not token():
         raise PhotosUnavailable("Street photos are not set up on this server.")
     if not IMAGE_ID.fullmatch(image_id):

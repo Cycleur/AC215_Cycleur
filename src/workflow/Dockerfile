@@ -1,12 +1,11 @@
-# Image for the pipeline tool: only Vertex AI and kfp, used to define, compile and submit the pipeline (like the tutorial's workflow, only used locally, not a pipeline step)
-# No gcloud installed: identity comes from the mounted gcloud login credentials (ADC), no service account key
+# Local image for defining, compiling and submitting the Vertex pipeline; it is not a pipeline step itself.
+# No gcloud or key inside: identity comes from the mounted gcloud login (ADC).
 
-# Official Python 3.12 (Debian) slim
 FROM python:3.12-slim-bookworm
 
 ARG DEBIAN_PACKAGES="build-essential git curl wget unzip gzip"
 
-# apt doesn't prompt; use UTF-8; unbuffered logs (so output shows up live on Vertex)
+# Unbuffered output, so logs show up live
 ENV DEBIAN_FRONTEND=noninteractive
 ENV LANG=C.UTF-8
 ENV PYTHONUNBUFFERED=1
@@ -15,7 +14,7 @@ ENV PYTHONUNBUFFERED=1
 ENV UV_LINK_MODE=copy
 ENV UV_PROJECT_ENVIRONMENT=/.venv
 
-# Install system packages and uv; create a normal user app, don't run as root
+# System packages and uv, plus a non-root app user
 RUN set -ex; \
     for i in $(seq 1 8); do mkdir -p "/usr/share/man/man${i}"; done && \
     apt-get update && \
@@ -34,12 +33,11 @@ RUN set -ex; \
 USER app
 WORKDIR /app
 
-# Copy only the dependency files first and install: if the code changed but deps didn't, this layer comes from cache and build is fast
+# Dependencies first, so code changes reuse the cached layer
 COPY --chown=app:app pyproject.toml uv.lock* ./
 RUN uv sync --frozen
 
-# Then copy the code (local caches and QC images listed in .dockerignore are not copied)
+# Then the code, minus what .dockerignore lists
 COPY --chown=app:app . ./
 
-# On start, run docker-entrypoint.sh first
 ENTRYPOINT ["/bin/bash","docker-entrypoint.sh"]

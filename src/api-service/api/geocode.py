@@ -1,21 +1,5 @@
-"""Find places by name inside one region or several, so the start and the destination can be typed. A point near which
-the rider is looking (a point already set, or the middle of the map) ranks the places near it first.
-
-The search is Google's Places API (New): Autocomplete for the names, then Place Details for the location of each
-(field mask "location" only, the Essentials price). It is called with the API's own Google credentials (Workload
-Identity on GKE, application default credentials elsewhere) on the GCP_PROJECT quota project, so there is no key to keep.
-Places are shown with "Google Maps" under the list (the attribution its policies ask for off a Google map).
-
-When Google fails (an error status, a timeout, no credentials) the search is TomTom's Search API, when TOMTOM_API_KEY is
-set; its key goes only in the query string, so the URL must never be logged (advisor/tools/tomtom.py hides it in httpx's
-log). Its free plan is small (2,500 searches a month) and the traffic tool uses the same key.
-
-There is no keyless service any more: Photon (photon.komoot.io) refused the cluster's one outgoing address after a few
-requests at once (December 2026), so every rider's search failed. Every failure is logged (place_search_failed), never
-with what the rider typed. Answers are cached in each process.
-
-A point tapped on the map is named the same way (name_of): the nearest place within NAME_RADIUS_M (Places API Nearby
-Search, ranked by distance), else TomTom's address there (its street); with neither, the map shows a dropped pin."""
+"""Place search for the start and destination fields, and names for points tapped on the map.
+Google Places is the main source; TomTom is the fallback when Google fails."""
 import os
 import re
 import threading
@@ -36,11 +20,11 @@ DETAILS_URL = "https://places.googleapis.com/v1/places/{}"
 TOMTOM_URL = "https://api.tomtom.com/search/2/search/{}.json"
 NEARBY_URL = "https://places.googleapis.com/v1/places:searchNearby"
 TOMTOM_REVERSE_URL = "https://api.tomtom.com/search/2/reverseGeocode/{:.6f},{:.6f}.json"
-NAME_RADIUS_M = 40.0     # a place this close to a tapped point names it
-GOOGLE_TIMEOUT_S = 4     # each request; then TomTom has its own
+NAME_RADIUS_M = 40.0     # a place within this distance names a tapped point
+GOOGLE_TIMEOUT_S = 4     # per request
 TOMTOM_TIMEOUT_S = 4
-BIAS_RADIUS_M = 50000.0  # the largest circle Autocomplete takes as a bias, around the point the rider looks at
-ASKED = 15               # TomTom results asked for: some fall outside the region or repeat a place
+BIAS_RADIUS_M = 50000.0  # largest bias circle Autocomplete accepts
+ASKED = 15               # more than LIMIT, since some TomTom results fall outside the regions or repeat
 LIMIT = 5
 ZIP = re.compile(r"\s+\d{5}(-\d{4})?$")
 COUNTRY = re.compile(r",\s*(USA|United States)$")
@@ -54,8 +38,7 @@ class PlaceSearchError(RuntimeError):
 
 
 def area(region_id: str) -> tuple[float, float, float, float]:
-    """(west, south, east, north) of a region a network serves: its box in region.json, with the margin region-builder
-    cropped around it. UnknownGraphError for any other region."""
+    """Bounding box (west, south, east, north) of a served region, margin included."""
     network.serving(region_id)
     try:
         info = regions.info(region_id)
@@ -71,7 +54,7 @@ def _inside(lon: float, lat: float, boxes: tuple) -> bool:
 
 
 def _around(boxes: tuple) -> tuple[float, float, float, float]:
-    """The box around all the boxes: one search over it, then only the places inside one of them are kept."""
+    """One box covering all the regions. Results are filtered back to the individual boxes afterwards."""
     return min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
 
 
@@ -80,8 +63,8 @@ def _place(name: str, detail: str, lat: float, lon: float) -> dict:
 
 
 def _tomtom_place(result: dict, boxes: tuple) -> dict | None:
-    """A TomTom result as a place: a point of interest by its name, with its street and town; anything else (a house
-    number, a street, a crossing, a town or a neighbourhood) by the first part of its address, with the rest of it."""
+    """Convert a TomTom result to a place, or None if it lies outside the regions.
+    A point of interest is shown by name with its street and town; any other result is split from its address."""
     try:
         lat, lon = float(result["position"]["lat"]), float(result["position"]["lon"])
     except (KeyError, TypeError, ValueError):
@@ -101,18 +84,19 @@ def _tomtom_place(result: dict, boxes: tuple) -> dict | None:
 
 
 def _tomtom(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
+    # The TomTom key travels in the query string, so never log this URL.
     west, south, east, north = _around(boxes)
     params = {"key": tomtom.api_key(), "limit": ASKED, "typeahead": "true", "language": "en-US",
               "topLeft": f"{north:.5f},{west:.5f}", "btmRight": f"{south:.5f},{east:.5f}"}
     if near:
-        params |= {"lat": near[0], "lon": near[1]}       # ranks the places near it first (a bias, not a limit)
+        params |= {"lat": near[0], "lon": near[1]}       # ranks nearby places first, without excluding others
     response = httpx.get(TOMTOM_URL.format(quote(query, safe="")), timeout=TOMTOM_TIMEOUT_S, params=params)
     response.raise_for_status()
     return [place for result in response.json()["results"] if (place := _tomtom_place(result, boxes))]
 
 
 def _google_headers(fields: str) -> dict:
-    """The API's own Google credentials, refreshed when they expire, on the project's quota."""
+    """Headers for the service's own Google credentials, billed to GCP_PROJECT, so no API key is needed."""
     project = os.environ.get("GCP_PROJECT")
     if not project:
         raise RuntimeError("GCP_PROJECT is not set")
@@ -128,7 +112,7 @@ def _google_headers(fields: str) -> dict:
 def _google(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
     west, south, east, north = _around(boxes)
     body = {"input": query, "languageCode": "en"}
-    if near:     # the places near it first (a bias: Autocomplete takes a bias or a restriction, not both); the box is checked below
+    if near:     # Autocomplete takes a bias or a restriction, not both, so the boxes are checked afterwards
         body["locationBias"] = {"circle": {"center": {"latitude": near[0], "longitude": near[1]}, "radius": BIAS_RADIUS_M}}
     else:
         body["locationRestriction"] = {"rectangle": {"low": {"latitude": south, "longitude": west},
@@ -139,8 +123,10 @@ def _google(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
     predictions = [s["placePrediction"] for s in response.json().get("suggestions", []) if s.get("placePrediction")]
     if not predictions:
         return []
-    headers = _google_headers("location")
+    headers = _google_headers("location")     # location only keeps Place Details at the Essentials price
 
+    # Autocomplete returns names without coordinates, so look up each place's location in parallel.
+    # A failed lookup drops that place; the search only fails if every lookup fails.
     def located(prediction: dict) -> dict | None:
         response = httpx.get(DETAILS_URL.format(quote(prediction["placeId"], safe="")), timeout=GOOGLE_TIMEOUT_S, headers=headers)
         response.raise_for_status()
@@ -156,7 +142,7 @@ def _google(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
     def attempt(prediction: dict):
         try:
             return located(prediction)
-        except Exception as error:      # one place without its location is left out; all of them is a failure
+        except Exception as error:
             return error
 
     with ThreadPoolExecutor(max_workers=len(predictions[:LIMIT])) as pool:
@@ -168,11 +154,12 @@ def _google(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
 
 
 def near_point(lat: float, lon: float) -> tuple[float, float]:
-    """The point to rank places near, to about 100 m: close enough to rank by, and nearby searches share the cache."""
+    """Round the point to rank by to about 100 m, so nearby searches share the cache."""
     return round(lat, 3), round(lon, 3)
 
 
 def _failed(service: str, error: Exception) -> None:
+    """Log a failed service call. The rider's query is never logged."""
     status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
     log_event("place_search_failed", "A place search service failed", severity="WARNING", service=service,
               error_type=type(error).__name__, status_code=status)
@@ -180,14 +167,14 @@ def _failed(service: str, error: Exception) -> None:
 
 @lru_cache(maxsize=256)      # a failed search raises, so it is not cached
 def search(region_ids: tuple[str, ...], query: str, near: tuple[float, float] | None = None) -> tuple[str, tuple]:
-    """Places inside any of the regions, those near `near` (lat, lon) first when given: (the service that answered,
-    "google" or "tomtom", up to LIMIT places without repeats)."""
+    """Up to LIMIT distinct places inside any of the regions, those near `near` (lat, lon) first.
+    Returns (source, places), where source is "google" or "tomtom"."""
     boxes = tuple(area(region_id) for region_id in region_ids)
     found, source = None, "google"
     if os.getenv("GOOGLE_PLACES", "on") != "off":
         try:
             found = _google(query, boxes, near)
-        except Exception as error:      # credentials, network, HTTP status (quota, API not enabled) or an unexpected body
+        except Exception as error:      # credentials, network, quota or API not enabled, or an unexpected body
             _failed("google", error)
     if found is None and tomtom.api_key():
         source = "tomtom"
@@ -205,10 +192,10 @@ def search(region_ids: tuple[str, ...], query: str, near: tuple[float, float] | 
     return source, tuple(places[:LIMIT])
 
 
-# ---- A tapped point's name --------------------------------------------------------------------------------------------
+# Naming a point tapped on the map.
 
 class _NoAnswer(Exception):
-    """Neither service answered (both failed or are off): not cached, so the next tap asks again."""
+    """Neither service answered. Raised so the result is not cached and the next tap asks again."""
 
 
 def _google_name(lat: float, lon: float) -> dict | None:
@@ -241,6 +228,7 @@ def _tomtom_name(lat: float, lon: float) -> dict | None:
 
 @lru_cache(maxsize=1024)
 def _named(lat: float, lon: float) -> dict | None:
+    """Nearest named place from Google, else TomTom's street address there."""
     answered = False
     if os.getenv("GOOGLE_PLACES", "on") != "off":
         try:
@@ -248,7 +236,7 @@ def _named(lat: float, lon: float) -> dict | None:
             answered = True
             if found:
                 return found
-        except Exception as error:      # credentials, network, HTTP status (quota, API not enabled) or an unexpected body
+        except Exception as error:      # credentials, network, quota or API not enabled, or an unexpected body
             _failed("google", error)
     if tomtom.api_key():
         try:
@@ -264,8 +252,8 @@ def _named(lat: float, lon: float) -> dict | None:
 
 
 def name_of(lat: float, lon: float) -> dict | None:
-    """{name, detail} of the place at a point tapped on the map (to about 10 m, so taps close together share the cache), or
-    None: nothing named near it, or no service answered."""
+    """{name, detail} of the place at a tapped point, or None if nothing is named there or no service answered.
+    The point is rounded to about 10 m so nearby taps share the cache."""
     try:
         return _named(round(lat, 4), round(lon, 4))
     except _NoAnswer:

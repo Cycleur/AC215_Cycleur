@@ -8,7 +8,7 @@ export function pickShots(spots, photos, max = SHOTS_MAX) {
     const shots = [];
     for (let i = 0; i < (spots || []).length && shots.length < max; i++) {
         const photo = photos?.[i];
-        // facing: the way to what the rider asked for beside the road (the water, the trees), or null: a panorama opens turned there
+        // facing points at what the rider asked for beside the road, such as water or trees; a panorama opens turned there
         if (photo) shots.push({ lat: spots[i].lat, lng: spots[i].lon, match: spots[i].match, along_m: spots[i].along_m, facing: spots[i].facing ?? null, photo });
     }
     return shots;
@@ -25,10 +25,9 @@ export function yearOf(photo) {
     return photo?.captured_at ? String(new Date(photo.captured_at).getUTCFullYear()) : '';
 }
 
-// ---- Walking along the street: the photos taken just before and after one (its Mapillary sequence) ---------------------
-// The API gives a window of the sequence at a time ({total, start, index, images: [{id, at, ...}]}, `at` the place in the
-// whole sequence); the viewer keeps every window it was given, in order, and asks for the next one before the rider reaches
-// the end of what it has.
+// Walking along the street through a photo's Mapillary sequence. The API returns one window of the sequence at a time,
+// {total, start, index, images}, where each image's `at` is its place in the whole sequence. The viewer keeps every
+// window and asks for the next one before the rider reaches the end of what it has.
 
 /** Windows merged into one list in sequence order (by `at`, no repeats): {total, images}. `known` may be null. */
 export function mergeSequence(known, answer) {

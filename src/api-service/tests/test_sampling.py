@@ -88,7 +88,7 @@ def test_a_ride_between_two_points_is_sampled_and_a_loop_or_a_ride_through_point
     assert not sampling.sampled(plain)
 
 
-# ---------- the ride itself ----------
+# The ride itself
 
 def route_search_limit(monkeypatch):
     """The fan's longest route is twice the shortest: allow it, so that all ten cells are on the ride."""

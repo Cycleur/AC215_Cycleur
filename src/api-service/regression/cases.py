@@ -1,8 +1,7 @@
-"""The routing regression cases (cases.json), and the inputs route_search needs to run one of them.
+"""The routing regression cases (cases.json) and the route_search inputs for each.
 
-build() reads a case the way the API reads a request with precomputed scores: the road graph, prepare(), the region's
-scores of the cells under the detour ellipse and the model's yardstick (api/yardstick.py). A search algorithm can be developed and checked on
-it without the API, Gemini or the Model Service:
+build() prepares a case the way the API handles a request with precomputed scores, so a search algorithm can be
+developed and checked without the API, Gemini or the Model Service:
 
     # REGIONS_ROOT=tests/data/regions (the Boston test region, in git), from src/api-service
     from api import route_search
@@ -12,7 +11,7 @@ it without the API, Gemini or the Model Service:
     result = route_search.search(case.graph, case.prep, case.X, case.weights, case.must_have, case.reference,
                                  add_alternatives=True)
 
-REGIONS_ROOT must be set before api is imported (api.regions reads it once).
+REGIONS_ROOT must be set before api is imported, since api.regions reads it once.
 """
 import json
 from dataclasses import dataclass, field
@@ -37,7 +36,7 @@ class Case:
     destination: tuple[float, float]
     preference: str                       # a key of PREFERENCES
     tags: tuple[str, ...] = ()
-    expect_status: int | None = None      # the HTTP error the API must answer with; None: routes
+    expect_status: int | None = None      # the HTTP error the API must answer with; None means routes
     note: str = ""
     expect_code: str | None = None        # which error: too_far_from_road, not_connected, outside_coverage
     max_detour: float = LIMITS["max_detour"]      # the search area, as the app sends it (RoutePlanRequest)
@@ -92,8 +91,8 @@ def scores_for(region: str, cell_ids: list[str]) -> np.ndarray:
 
 
 def build(case: Case, preference: str | None = None, max_detour: float | None = None, max_extra_m: float | None = None) -> Built:
-    """The inputs of route_search.search for a case. Raises NoRouteError (the API's 422) like the API does.
-    preference: another key of PREFERENCES than the case's own; max_detour, max_extra_m: another search area."""
+    """The route_search.search inputs for a case; raises NoRouteError (the API's 422) as the API does.
+    `preference` (a key of PREFERENCES), `max_detour` and `max_extra_m` override the case's own."""
     preference = preference or case.preference
     max_detour = case.max_detour if max_detour is None else max_detour
     max_extra_m = case.max_extra_m if max_extra_m is None else max_extra_m

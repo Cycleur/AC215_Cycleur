@@ -1,9 +1,8 @@
 #!/bin/bash
 # Builds the region builder's image in Cloud Build and pushes it to Artifact Registry, for the Cloud Run jobs (cloud-run.sh).
 # Run it from src/region-builder after changing the code, then `sh cloud-run.sh setup` so the jobs use the new image.
-# Built in the cloud because the jobs run on amd64 machines (a Mac builds arm64). Only what the Dockerfile copies is
-# uploaded: this folder, and data-collector's cli.py and configs and three routing-graph files, in a temporary folder
-# laid out like src/.
+# Built in the cloud because the jobs run on amd64 and a Mac builds arm64. Only what the Dockerfile copies is uploaded,
+# staged in a temporary folder laid out like src/.
 
 set -e
 

@@ -1,6 +1,6 @@
-// ESLint for the frontend: `npm run lint`, and on GitHub in .github/workflows/frontend.yml. Next.js's recommended rules.
-// The React Compiler checks below only warn: they mark code the compiler could not optimise, not bugs, and this app
-// does not use the compiler (next.config.js). Errors fail CI; warnings are only shown.
+// ESLint with Next.js's recommended rules. Runs with `npm run lint` and in CI (.github/workflows/frontend.yml).
+// The React Compiler checks only warn: they flag code the compiler cannot optimise, not bugs, and this app does not
+// use the compiler. Errors fail CI; warnings do not.
 import { defineConfig, globalIgnores } from 'eslint/config';
 import nextVitals from 'eslint-config-next/core-web-vitals';
 

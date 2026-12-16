@@ -1,8 +1,7 @@
-"""Knowledge search: retrieval only, from rag-service's /query. The advisor writes the answer itself.
+"""Cycling knowledge search over rag-service's /query. Retrieval only; the advisor writes the answer itself.
 
-The tool's name and parameters match rag-service/rag/agent_tools.py (that code runs inside rag-service and needs Chroma, so
-it is called over HTTP rather than imported). Passages farther than MAX_DISTANCE are dropped: Chroma returns the closest
-passages even when nothing fits."""
+The name and parameters match rag-service/rag/agent_tools.py, which needs Chroma, so it is called over HTTP rather than
+imported. Passages beyond max_distance() are dropped, since Chroma returns the closest ones even when nothing fits."""
 import os
 
 import httpx
@@ -12,8 +11,8 @@ from api.advisor.tools import Tool, ToolContext, ToolResult
 from api.logging import downstream_headers, log_event
 from api.model_client import auth_headers
 
-# Cosine distance, smaller is closer. Measured on the deployed index (2026-11-27, 5 questions): cycling questions
-# 0.18-0.26, unrelated ones 0.32-0.39. To be calibrated with the evaluation set.
+# Cosine distance, smaller is closer. On the deployed index, cycling questions came out at 0.18-0.26 and unrelated
+# ones at 0.32-0.39 (5 questions). To be calibrated with the evaluation set.
 DEFAULT_MAX_DISTANCE = 0.30
 N_RESULTS = 4
 PASSAGE_CHARS = 1200    # per passage given to the model; chunks are at most 1000 (rag-service CHUNK_SIZE), so none is cut

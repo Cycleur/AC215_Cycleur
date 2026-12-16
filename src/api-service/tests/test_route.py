@@ -1,5 +1,4 @@
-"""POST /route: preference parsing and model prediction are replaced by fakes; the road graph is a toy or the real Boston
-one (on its test network)."""
+"""POST /route with fake preference parsing and model prediction, on a toy road graph or the Boston test network."""
 import asyncio
 import base64
 import json
@@ -17,11 +16,11 @@ from tests.graphs import ToyNetwork
 from tests.test_route_search import FAN_CELLS, FAN_D, FAN_S, fan_canopy, fan_graph
 
 client = TestClient(app)
-REGION = "city_ma_boston_big"           # the Boston of tests/data (the toy network replaces its network)
+REGION = "city_ma_boston_big"           # the Boston test region, though the toy network replaces its network
 BODY = {"origin": {"lon": FAN_S[0], "lat": FAN_S[1]}, "destination": {"lon": FAN_D[0], "lat": FAN_D[1]}, "text": "shady ride",
         "region_id": REGION}
 KINDS = ["shortest", "efficient", "balanced", "preferred"]
-# The toy yardstick: tree canopy from 0 to 1, every other score 0.5 (the model's yardstick in the app, api/yardstick.py)
+# Stands in for the model's yardstick (api/yardstick.py): tree canopy from 0 to 1, every other score 0.5
 REFERENCE = np.full((20, len(DIMENSION_NAMES)), 0.5)
 REFERENCE[:, DIMENSION_NAMES.index("tree_canopy")] = np.linspace(0.0, 1.0, 20)
 
@@ -156,7 +155,7 @@ PHOTO = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + bytes
 
 
 def test_a_photo_alone_describes_the_ride(toy, monkeypatch):
-    """A photo without words is a description too: it goes to the parser with the (empty) text, and the routes are planned."""
+    """A photo without words still counts as a description: it goes to the parser with the empty text."""
     seen = []
     monkeypatch.setattr(preference_parser, "get_preference", lambda text, image=None: seen.append((text, image)) or preference())
     data = client.post("/route", json={**BODY, "text": "", "image": PHOTO}).json()
@@ -175,7 +174,7 @@ def test_a_photo_that_is_not_a_jpeg_png_or_webp_is_refused(toy, monkeypatch, ima
 
 
 def test_a_place_without_scores_gets_the_shortest_route_only(toy, monkeypatch):
-    """Cells without a score count as neutral, so with (almost) none scored the preference cannot tell routes apart."""
+    """Unscored cells count as neutral, so with almost none scored the preference cannot tell the routes apart."""
     allow(monkeypatch, 1.0)
     monkeypatch.setattr(model_client, "predict", lambda tiles, on_batch=None: [TileScore(h3_index=t.h3_index, status="no_naip_coverage", scores=None)
                                                                                 for t in tiles])
@@ -236,7 +235,7 @@ def test_a_ride_prepares_once_for_plan_and_stream(toy, monkeypatch):
 
 
 def test_a_ride_without_a_route_says_why():
-    """422 with a code the app can act on (Boston test graph): far from every road, with the distance, or outside the area."""
+    """422 with a code the app can act on: too far from every road, with the distance, or outside the area."""
     plan = lambda origin: client.post("/route/plan", json={"origin": origin, "destination": {"lon": -71.0655, "lat": 42.3550},
                                                              "region_id": REGION})
     far = plan({"lon": -71.0465, "lat": 42.3861})            # Boston Harbor, inside the graph's box

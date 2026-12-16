@@ -1,6 +1,6 @@
 """
 GreenPath workflow on Vertex AI Pipelines: chains collect, label, process and train into one pipeline.
-Only defines the steps (STEPS) and which ones each flag runs (PIPELINES), compiles to yaml and submits to Vertex. No data work here.
+It only defines the steps (STEPS) and which ones each flag runs (PIPELINES), then compiles and submits; no data work.
 Run in the container from docker-shell.sh:
   python cli.py --pipeline          collect, label, process, train
   python cli.py --data_pipeline     collect, label, process (no training, check the training table first)
@@ -23,17 +23,17 @@ GCS_BUCKET_NAME = os.environ["GREENPATH_BUCKET"]
 BUCKET_URI = f"gs://{GCS_BUCKET_NAME}"
 PIPELINE_ROOT = f"{BUCKET_URI}/pipeline_root/root"       # where Vertex keeps the intermediate records of each run
 
-# The pipeline runs in the cloud as this service account (created in step 5); you submit it with your own gcloud login
-# Every step has to get GOOGLE_CLOUD_PROJECT via set_env_variable: Vertex runs the containers in a Google-internal "tenant project",
-# so the project the container finds on its own is that internal one, and without it we'd look for Secret Manager and call Gemini in the wrong project
+# The pipeline runs as this service account (created in setup step 5) and is submitted with your own gcloud login.
+# Every step gets GOOGLE_CLOUD_PROJECT explicitly. Vertex runs the containers in a Google-internal tenant project, and
+# without it the steps would look up Secret Manager and call Gemini in that project instead of ours.
 GCS_SERVICE_ACCOUNT = f"greenpath-ml-workflow@{GCP_PROJECT}.iam.gserviceaccount.com"
 
-# Three images: pushed to Artifact Registry in step 3 with each one's docker-build-push.sh
+# Data step images, pushed to Artifact Registry by each service's docker-build-push.sh (setup step 3)
 DATA_COLLECTOR_IMAGE = f"us-central1-docker.pkg.dev/{GCP_PROJECT}/greenpath/greenpath-data-collector:latest"
 DATA_LABELER_IMAGE = f"us-central1-docker.pkg.dev/{GCP_PROJECT}/greenpath/greenpath-data-labeler:latest"
 DATA_PROCESSOR_IMAGE = f"us-central1-docker.pkg.dev/{GCP_PROJECT}/greenpath/greenpath-data-processor:latest"
 
-CONFIG = "configs/test_collector.yaml"         # config file in data-collector, which AREAS we expect to run this time
+CONFIG = "configs/test_collector.yaml"         # data-collector config listing the areas for this run
 AREAS = ["city_wa_laconner_edge"]              # for the real run switch to the real config file and dataset, AREAS = ["all"]. if AREAS doesn't cover the areas in the CONFIG yaml, data_processing will fail with n/29
 DATASET = "Yue_20261108_test_collector"        #collector creates it, labeler writes labels/, processor reads it, collection also gets it via --dataset, rename only here
 TRAINING_ID = "Yue_20261108_test_collector"    #processor writes dataset.parquet, exclusions.parquet, meta.json, an existing folder under training/ is never overwritten, to rerun processing use a new name
@@ -51,10 +51,9 @@ def generate_uuid(length: int = 8) -> str:
     return "".join(random.choices(string.ascii_lowercase + string.digits, k=length))
 
 
-# ---------- Layer 1: each step is defined only once ----------
+# Each step is defined once here.
 
-# Collect step (container component): uses the data-collector image
-# command=[] means use the image's own ENTRYPOINT (docker-entrypoint.sh) and pass args to it, so the container actually runs:
+# Collect step. command=[] keeps the image's ENTRYPOINT (docker-entrypoint.sh) and passes args to it, so the container runs
 #   uv run python cli.py --config ... --dataset ... --areas ... --bucket ...
 @dsl.container_component
 def data_collector():
@@ -65,7 +64,7 @@ def data_collector():
     )
 
 
-# Label step: uses the data-labeler image, scores the images collected in datasets/<DATASET>/
+# Label step: scores the images collected in datasets/<DATASET>/
 @dsl.container_component
 def data_labeler():
     return dsl.ContainerSpec(
@@ -75,7 +74,7 @@ def data_labeler():
     )
 
 
-# Process step: uses the data-processor image, reads the scores in datasets/<DATASET>/, writes to training/<TRAINING_ID>/
+# Process step: reads the labels in datasets/<DATASET>/ and writes training/<TRAINING_ID>/
 @dsl.container_component
 def data_processor():
     return dsl.ContainerSpec(
@@ -86,11 +85,10 @@ def data_processor():
     )
 
 
-# The training step is defined in model.py (Python component), here we only fill in this run's values
+# The training step is a Python component in model.py; STEPS below fills in this run's values.
 
 
-# Step table: name, and how to build that step (display name, machine size, args)
-# Wrapped in lambda: steps can only be built inside @dsl.pipeline, so they're only called when run() needs them
+# Each step is wrapped in a lambda because KFP tasks can only be built inside a @dsl.pipeline function.
 STEPS = {
     # Collect: reads the OSM map of a whole state, so give it a bigger machine
     "collector": lambda: data_collector().set_display_name("Data Collector").set_cpu_limit("4").set_memory_limit("16G"),
@@ -108,14 +106,14 @@ STEPS = {
 }
 
 
-# ---------- Layer 2: chain the steps from a list into a pipeline, compile, submit ----------
+# Chain a list of steps into a pipeline, compile it and submit it to Vertex.
 
 def run(name, steps, accelerator=ACCELERATOR):
     if accelerator not in ("t4", "l4"):
         raise ValueError("accelerator must be t4 or l4")
     print(f"{name}: {' -> '.join(steps)}")
 
-    # Define the pipeline: build each step in order, each step waits for the previous one to finish (.after)
+    # Each step waits for the previous one with .after
     @dsl.pipeline(name=name.replace("_", "-"))
     def ml_pipeline():
         prev = None
@@ -126,10 +124,9 @@ def run(name, steps, accelerator=ACCELERATOR):
                 task.after(prev)
             prev = task
 
-    # Compile to yaml (the pipeline spec Vertex understands), e.g. pipeline.yaml, data_collector.yaml
+    # Compile to the YAML spec Vertex runs, e.g. pipeline.yaml or data_collector.yaml
     compiler.Compiler().compile(ml_pipeline, package_path=f"{name}.yaml")
 
-    # Submit to Vertex AI, runs as the service account
     aip.init(project=GCP_PROJECT, location=GCP_REGION, staging_bucket=BUCKET_URI)
 
     job_id = generate_uuid()
@@ -144,8 +141,7 @@ def run(name, steps, accelerator=ACCELERATOR):
     job.run(service_account=GCS_SERVICE_ACCOUNT)
 
 
-# ---------- Layer 3: each flag = a list of "which steps to run" ----------
-# To add a new combo just add a line here, the command line flag --<name> shows up automatically
+# Each flag runs a list of steps. Add a line here and the --<name> flag appears automatically.
 PIPELINES = {
     "pipeline": ["collector", "labeler", "processor", "training"],
     "data_pipeline": ["collector", "labeler", "processor"],
@@ -159,7 +155,6 @@ PIPELINES = {
 def main(args=None):
     print("CLI Arguments:", args)
 
-    # Run the list for whichever flag is on
     for name, steps in PIPELINES.items():
         if getattr(args, name):
             run(name, steps, accelerator=args.accelerator)

@@ -1,5 +1,4 @@
-# frontend: ESLint (eslint.config.mjs), the Node tests (tests/*.test.mjs), and the production Docker image (which runs
-# `next build`), when the frontend changes.
+# Frontend CI: ESLint, the Node tests in tests/ and the production Docker image, which runs `next build`.
 name: frontend
 
 on:
@@ -22,7 +21,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22            # the Node of the frontend image
+          node-version: 22            # same Node as the frontend image
       - run: npm ci
       - run: npm run lint
       - run: npm test

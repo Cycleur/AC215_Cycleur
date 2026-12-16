@@ -60,8 +60,8 @@ const PATHS = {
     traffic: <><rect x="6.75" y="2.75" width="6.5" height="14.5" rx="3.25" /><circle cx="10" cy="6.5" r="1" /><circle cx="10" cy="10" r="1" /><circle cx="10" cy="13.5" r="1" /></>,
 };
 
-// Loading, everywhere in the app: the bicycle wheel of "New ride", turning (global.css .spinner sets its size and speed;
-// it takes the colour of the text around it)
+// The app's loading spinner: the bike wheel icon, turning. global.css .spinner sets its size and speed, and it takes the
+// colour of the surrounding text.
 export function Spinner({ className }) {
     return (
         <span className={className ? `spinner ${className}` : 'spinner'} aria-hidden="true">

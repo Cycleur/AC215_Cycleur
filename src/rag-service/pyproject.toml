@@ -1,5 +1,4 @@
-# Python packages this container needs; exact versions are locked into uv.lock by `uv lock`, building the image installs exactly what uv.lock says
-# Run `uv lock` again after changing this
+# The image installs exactly what uv.lock pins, so run `uv lock` after changing this
 [project]
 name = "greenpath-vector-db"
 version = "0.1.0"

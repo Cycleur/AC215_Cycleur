@@ -1,6 +1,6 @@
-# Unit tests for preference_parser.py (the harness around Gemini) and fake_llm.py: all use a fake LLM, so no Gemini calls, no key, no cost.
-# The test ideas come from teammate Zhu's version of test_agent.py (bad input, retries, running out of attempts), changed to our format:
-# our harness does not raise on failure, it falls back to all 0 instead (used_fallback=True).
+# Unit tests for preference_parser.py, the harness around Gemini, and fake_llm.py. All use a fake LLM, so no key and no cost.
+# The test ideas come from teammate Zhu's test_agent.py (bad input, retries, running out of attempts), adapted to our
+# harness, which falls back to all-zero weights (used_fallback=True) instead of raising.
 import base64
 import json
 
@@ -11,12 +11,12 @@ from api import fake_llm, llm, preference_parser
 from api.schemas import Preference
 
 
-# Build a JSON reply Gemini might send: one dimension, one weight
+# A Gemini reply with one weighted dimension
 def reply(dimension="water_access", weight=1.0, reason="test"):
     return json.dumps({"weights": [{"dimension": dimension, "reason": reason, "weight": weight}], "must_have": []})
 
 
-# Fake LLM: returns prepared answers in order, and records every prompt it gets
+# Fake LLM that returns scripted answers in order and records every prompt
 class ScriptedLLM:
     def __init__(self, *answers):
         self.answers = list(answers)
@@ -27,8 +27,7 @@ class ScriptedLLM:
         return self.answers.pop(0)
 
 
-# ---------- harness loop ----------
-# Valid on the first try: only 1 ask, no fallback
+# The harness loop
 def test_valid_first_try():
     fake = ScriptedLLM(reply("water_access", 1.0))
     result = preference_parser.get_preference("想看水", ask=fake)
@@ -36,7 +35,6 @@ def test_valid_first_try():
     assert result.preference.as_vector()["water_access"] == 1.0
 
 
-# First try invalid: the second ask must carry the error in the prompt, then it passes
 def test_retry_carries_error():
     fake = ScriptedLLM(reply("beach", 1.0), reply("water_access", 1.0))
     result = preference_parser.get_preference("想看海", ask=fake)
@@ -45,7 +43,7 @@ def test_retry_carries_error():
     assert "rejected" in fake.prompts[1] and "rejected" not in fake.prompts[0]
 
 
-# Invalid for all MAX_ATTEMPTS asks: stop and fall back to all 0 (no endless retries)
+# Falls back to all-zero weights instead of retrying forever
 def test_fallback_after_max_attempts():
     fake = ScriptedLLM(*["not json"] * preference_parser.MAX_ATTEMPTS)
     result = preference_parser.get_preference("随便", ask=fake)
@@ -53,7 +51,7 @@ def test_fallback_after_max_attempts():
     assert not any(result.preference.as_vector().values())
 
 
-# The LLM call itself fails (no network, quota): counts as a failed attempt, ends in the fallback, so the whole request doesn't crash
+# A network or quota error must not crash the request
 def test_llm_exception_counts_as_failed_attempt():
     def broken(*args):
         raise RuntimeError("quota exceeded")
@@ -62,7 +60,7 @@ def test_llm_exception_counts_as_failed_attempt():
     assert all("LLM call failed" in a.error for a in result.attempts)
 
 
-# ---------- bad input gets stopped by pydantic ----------
+# Bad replies are stopped by pydantic
 @pytest.mark.parametrize("raw", [
     reply("water_access", 1.2),                # outside [-1, 1]
     reply("water_access", -1.2),
@@ -79,8 +77,8 @@ def test_invalid_replies_rejected(raw):
         Preference.model_validate_json(raw)
 
 
-# ---------- offline stand-in fake_llm ----------
-# The stand-in's output must pass the same validation, and get positive/negative and soft/hard right
+# The offline stand-in, fake_llm
+# Its output must pass the same validation and get the signs and the soft and hard wishes right
 @pytest.mark.parametrize("text, expected", [
     ("想沿着河骑，最好有树荫，别有太多车", {"water_access": 1.0, "tree_canopy": 0.6, "road_width": -1.0}),
     ("Ride along the river, shade if possible, avoid traffic", {"water_access": 1.0, "tree_canopy": 0.6, "road_width": -1.0}),
@@ -98,7 +96,7 @@ def test_fake_llm_must_have():
     assert preference.must_have == ["water_access"]
 
 
-# Switch: with LLM_PROVIDER=mock, llm.ask() uses the stand-in and doesn't create a Gemini client
+# With LLM_PROVIDER=mock, llm.ask() uses the stand-in and never creates a Gemini client
 def test_llm_switch_to_mock(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     raw = llm.ask("User description:\n想看水", "", Preference)
@@ -106,7 +104,7 @@ def test_llm_switch_to_mock(monkeypatch):
     assert llm._client is None
 
 
-# ---------- a photo with the description ----------
+# A photo sent with the description
 JPEG = b"\xff\xd8\xff\xe0" + bytes(16)
 PHOTO = "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
 
@@ -124,7 +122,7 @@ def test_read_image_checks_the_type_and_the_bytes():
             preference_parser.read_image(bad)
 
 
-# The photo goes with every ask (retries too); the prompt says so and keeps the words, or says there are none
+# Retries carry the photo too, and the prompt says when there are no words
 def test_the_photo_goes_with_every_ask():
     calls = []
 
@@ -140,26 +138,26 @@ def test_the_photo_goes_with_every_ask():
     assert "P2." in preference_parser.SYSTEM_INSTRUCTION           # the photo rules are part of the instruction
 
 
-# Without a photo the ask is the same as before (fakes and Gemini get no image argument)
+# The ask is unchanged, so a fake without an image parameter still works
 def test_without_a_photo_no_image_is_sent():
     fake = ScriptedLLM(reply("water_access", 1.0))
     preference_parser.get_preference("想看水", ask=fake)
     assert fake.prompts == ["User description:\n想看水"]
 
 
-# The offline substitute reads only the words: a photo alone gives no weights, the words still count
+# The offline stand-in ignores the photo and reads only the words
 def test_mock_llm_reads_the_words_next_to_a_photo(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     assert not any(preference_parser.get_preference("", image=PHOTO).preference.as_vector().values())
     assert preference_parser.get_preference("想看水", image=PHOTO).preference.as_vector()["water_access"] == 1.0
 
 
-# ---------- A message after a route was chosen (get_followup) ----------
+# A message after a route was chosen: get_followup
 
 EARLIER = Preference.model_validate({"weights": [{"dimension": "tree_canopy", "reason": "shade", "weight": 1.0}], "must_have": []})
 
 
-# Gemini sees the earlier wish with its weights, then the new message (and the photo, with every ask)
+# The photo goes along as well
 def test_the_followup_prompt_holds_the_earlier_wish_and_the_message():
     calls = []
 
@@ -177,7 +175,7 @@ def test_the_followup_prompt_holds_the_earlier_wish_and_the_message():
     assert followup.preference().as_vector()["water_access"] == 1.0
 
 
-# No valid answer: it counts as a question, so the route does not change by mistake
+# Treated as a question, so the route does not change by mistake
 def test_a_followup_gemini_cannot_answer_is_a_question():
     result = preference_parser.get_followup("hmm", "shady ride", EARLIER, ask=lambda *a, **k: "not json")
     assert result.used_fallback and result.followup.intent == "question" and result.followup.weights == []
@@ -198,7 +196,7 @@ def test_fake_llm_tells_questions_from_changes(monkeypatch, text, intent, length
         assert followup.preference().as_vector()["tree_canopy"] == 1.0
 
 
-# More of what is at the top of the scale already: the others count for less, so the wish is not the same as before
+# Water is already at 1.0, so the other dimensions are scaled down instead
 def test_more_of_a_dimension_at_its_top_makes_it_count_more(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     earlier = Preference.model_validate({"weights": [{"dimension": "water_access", "reason": "lakes", "weight": 1.0},

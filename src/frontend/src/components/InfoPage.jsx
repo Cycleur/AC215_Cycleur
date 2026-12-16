@@ -1,4 +1,4 @@
-// About and Contact: a plain page with the wordmark (back to the app) and the two links at the top, and the text below.
+// Shared layout for the info pages: the wordmark (back to the app) and links at the top, the text below.
 import Link from 'next/link';
 import Wordmark from './Wordmark';
 import InfoBackdrop from './InfoBackdrop';

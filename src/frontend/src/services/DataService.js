@@ -101,9 +101,9 @@ const DataService = {
     // The street photo nearest to each place ({lat, lon}), in order; null where there is none. Rejects with status 503 where
     // photos are not set up or Mapillary is down.
     StreetPhotos: async (places, signal) => (await (await post('/street-photos', { places }, signal)).json()).photos,
-    // The photos taken just before and after one (its Mapillary sequence), to step along the street: {sequence_id, total, start,
-    // index, images: [{id, at, lat, lon, compass, captured_at, is_pano, thumb, large, pano, creator, link}]}; pano: a 360-degree
-    // panorama's whole picture (2048 px), null for a flat photo
+    // The photos around one in its Mapillary sequence, for stepping along the street: {sequence_id, total, start, index,
+    // images: [{id, at, lat, lon, compass, captured_at, is_pano, thumb, large, pano, creator, link}]}. pano is the full
+    // 2048 px panorama, null for a flat photo.
     StreetSequence: (imageId, around, signal) => historyRequest(`/street-photos/${encodeURIComponent(imageId)}/sequence?around=${around}`, 'GET', undefined, signal),
     // Score the places around two points before the ride is described. onEvent gets {type: 'progress', done, total}; an
     // `error` event rejects. Planning works without it, it just has to score then.
@@ -127,9 +127,9 @@ const DataService = {
             onEvent(event);
         }
     },
-    // A message after a route was chosen: resolves with {understood, cells, result}. understood.intent 'question': nothing
-    // else came (ask the advisor); 'refine': result is the changed routes (result.refine says how it went). Rejects on an
-    // `error` event, with its status and code (409 scores_expired: the ride's live scores are no longer kept).
+    // A message after a route was chosen; resolves with {understood, cells, result}. With understood.intent 'question'
+    // nothing else comes and the advisor should be asked; with 'refine', result holds the changed routes. An `error` event
+    // rejects with its status and code, such as 409 scores_expired once the ride's live scores are no longer kept.
     RouteRefine: async (body, onEvent, signal) => {
         const response = await post('/route/refine', body, signal);
         const out = { understood: null, cells: null, result: null };

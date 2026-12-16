@@ -11,7 +11,7 @@ from pulumi import CustomTimeouts
 base = pulumi.StackReference(f"organization/greenpath-base/{pulumi.get_stack()}")
 registry_url = base.require_output("registry")
 
-# The images built here: (the service's folder, the image name, the Dockerfile target).
+# (service folder, image name, Dockerfile target) for each image built here.
 # rag-service has one Dockerfile with two targets: the RAG API and its Chroma database.
 IMAGES = [
     ("frontend", "greenpath-frontend", None),
@@ -43,8 +43,8 @@ SKIP = {
 
 
 def content_tag(context: Path, build_args: dict[str, str] | None = None) -> str:
-    """A tag from the service's files: unchanged code keeps its tag (and running pods), any change gets a
-    new one. A timestamp would roll every pod on every `pulumi up`, a git commit would miss local edits."""
+    """Tag from a hash of the service's files, so unchanged code keeps its tag and its running pods.
+    A timestamp would roll every pod on every `pulumi up`, and a git commit would miss local edits."""
     digest = hashlib.sha256()
     for path in sorted(context.rglob("*")):
         if path.is_file() and not SKIP.intersection(path.relative_to(context).parts):
@@ -70,7 +70,7 @@ for folder, name, target in IMAGES:
         push=True,
         opts=pulumi.ResourceOptions(custom_timeouts=CustomTimeouts(create="30m"), retain_on_delete=True),
     )
-    # Export references to stack: the digest-pinned ref is what the workloads deploy
+    # The digest-pinned ref is what the workloads deploy
     pulumi.export(f"{name.removeprefix('greenpath-').replace('-', '_')}_ref", image.ref)
 
 # The model image is not built here: CUDA torch makes it several GB, so model-service/docker-build-push.sh

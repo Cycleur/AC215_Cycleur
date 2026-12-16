@@ -1,13 +1,12 @@
 'use client';
-// The rider's picture: the one they chose in the app (kept by the API on their account), else their Google photo, else
-// their initials on a colour picked from their account (always the same colour for the same account), and a plain
-// figure for a guest who has not chosen one.
+// The rider's picture: one uploaded in the app (stored by the API), else their Google photo, else their initials on a
+// colour fixed per account. Guests without an upload get a plain figure.
 import { useRef, useState, useSyncExternalStore } from 'react';
 import DataService from '@/services/DataService';
 import { Icon } from './icons';
 
-// The chosen picture of the account signed in here, shared by every Avatar (the sidebar, the account card, Settings,
-// Manage account). The page reads it once after sign-in (loadCustomAvatar).
+// The uploaded picture of the signed-in account, shared by every Avatar on the page. The page loads it once after
+// sign-in with loadCustomAvatar.
 let chosen = { uid: null, src: null };
 const listeners = new Set();
 function setChosen(uid, src) {
@@ -24,7 +23,7 @@ export async function loadCustomAvatar(uid, signal) {
 }
 
 const SIDE = 256;
-// The picked file as a square JPEG, SIDE x SIDE, cut from its middle
+// Centre-crop the picked file to a SIDE x SIDE JPEG
 async function squareImage(file) {
     if (!file.type.startsWith('image/')) throw new Error('Choose an image file.');
     let bitmap;

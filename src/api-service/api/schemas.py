@@ -43,7 +43,7 @@ class Preference(BaseModel):
 class FollowUp(BaseModel):
     """A message written after a route was chosen: a question for the advisor, or a change to the route (preference_parser)."""
     intent: Literal["refine", "question"]
-    weights: list[DimensionWeight] = []       # the whole new wish (the earlier one with the message applied); empty for a question
+    weights: list[DimensionWeight] = []       # the full updated wish, empty for a question
     must_have: list[DimensionName] = []
     length: Literal["same", "longer", "shorter"] = "same"
     asked_for: list[DimensionName] = Field(default=[], description="The dimensions the message itself asks for more or less of")
@@ -61,7 +61,7 @@ class FollowUp(BaseModel):
         return Preference(weights=self.weights, must_have=self.must_have)
 
 
-# What a question asked before a route is ticked needs a route for (the advisor's tools read the ticked route)
+# Which part of the ticked route a question depends on, since the advisor's tools read that route
 RouteTopic = Literal["none", "weather", "sunset", "hills", "traffic", "time"]
 
 
@@ -71,13 +71,13 @@ class Triage(BaseModel):
     "more trees than these", "the second one") rather than describing a ride of its own."""
     intent: Literal["wish", "question"]
     builds_on: bool = False
-    weights: list[DimensionWeight] = []       # the whole wish (with builds_on: the earlier one with the message applied)
+    weights: list[DimensionWeight] = []       # the full wish; with builds_on, the earlier one updated by the message
     must_have: list[DimensionName] = []
     length: Literal["same", "longer", "shorter"] = "same"
     asked_for: list[DimensionName] = Field(default=[], description="The dimensions the message itself asks for more or less of")
     unsupported: list[str] = Field(default=[], max_length=6,
                                    description="What the message asks for that no dimension can do, in the user's language")
-    # A question whose answer depends on the route ridden: the app keeps it and asks the advisor once a route is ticked
+    # The app holds a route-dependent question and asks the advisor once a route is ticked
     route_topic: RouteTopic = Field(default="none", description="For a question: what about the route ridden it asks")
 
     @model_validator(mode="after")

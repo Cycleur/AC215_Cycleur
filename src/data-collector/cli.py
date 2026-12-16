@@ -1,16 +1,16 @@
 """
-GreenPath data collector (was the 01 notebook): turns the bboxes in a config file into a dataset.
-Per cell: one NAIP aerial tile + OSM / WorldCover map features; city bboxes also get Mapillary street photos. No scoring (that is in data-labeler).
-Suburb bboxes (farm / forest / water) get street photos too with --street-view-suburbs; once a suburb has them, later runs keep them.
-A bbox with `street_cells_only: true` in the config (rural backup areas, small cities added 12-06) keeps only the cells that will get street photos: the photo picking runs
-before any aerial tile is cropped, so a big box costs no tiles for cells without street view. Such a bbox always gets street photos.
+GreenPath data collector: turns the bboxes in a config file into a dataset. Every cell gets one NAIP aerial tile and
+OSM / WorldCover map features; city bboxes also get Mapillary street photos. Scoring happens later, in data-labeler.
+Suburb bboxes get street photos too with --street-view-suburbs, and keep them on later runs. A bbox with
+`street_cells_only: true` always gets street photos and keeps only the cells that will have them, decided before any
+tile is cropped, so a big box costs no tiles for cells without street view.
 
-Usage:
   python cli.py --config configs/1026_Full_data.yaml --areas city_ma_boston_big sub_ma_hadley_farm
   python cli.py --config configs/1026_Full_data.yaml --areas all --no-qc
   python cli.py --config configs/1026_Full_data.yaml --areas sub_ca_napa_farm sub_co_palisade_farm --street-view-suburbs
 
-Done work is skipped, so a rerun picks up where it stopped. Teammates share one config file and each list their own bboxes in --areas.
+Finished work is skipped, so a rerun picks up where it stopped. Teammates share one config and each list their own
+bboxes in --areas.
 """
 import argparse, base64, datetime, html, io, json, os, re, shutil, subprocess, time, uuid, warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -40,7 +40,7 @@ CONFIG_KEYS = ["h3_res", "min_year", "exclude_months", "min_images_per_cell", "m
                "tile_px", "ground_m", "naip_min_year", "worldcover_year"]
 # setup() fills these from the config file (globals()[k.upper()]); named here so readers and the linter know they exist
 H3_RES = MIN_YEAR = EXCLUDE_MONTHS = MIN_IMAGES_PER_CELL = MAX_IMAGES_PER_CELL = TILE_PX = GROUND_M = NAIP_MIN_YEAR = WORLDCOVER_YEAR = None
-STREET_SUBURBS = False                                    # --street-view-suburbs: also look for street photos in suburb bboxes (a run option, not part of the config)
+STREET_SUBURBS = False                                    # --street-view-suburbs, a run option rather than part of the config
 MAX_NODATA = 0.05                                         # an aerial tile is usable only if at most 5% of it is black empty pixels
 CROP_WORKERS = 8                                          # how many aerial tiles to crop at the same time
 
@@ -54,13 +54,13 @@ def log_event(event, message, severity="INFO", **fields):
                       "event": event, "request_id": None, "trace_id": None, **fields}), flush=True)
 
 
-# ==================== Status records ====================
-# Each step of each bbox has only three results: complete (done) / incomplete (not done because of a temporary problem like network, rerun it) / not needed (does not apply, e.g. no street view for suburbs)
-# "Data just isn't there" (nobody took photos, no NAIP coverage...) is not incomplete, it goes in each cell's tile_reason / street_reason
+# Per-bbox status. Each step is complete, incomplete after a temporary problem such as the network (rerun it), or not
+# needed, e.g. street view for suburbs. Missing data, like no photos or no NAIP coverage, is not incomplete; it goes in
+# each cell's tile_reason or street_reason.
 STEPS = {}                                                # {area_id: {step: {"status": ..., "reason": ..., other details}}}
 
 class Incomplete(Exception):
-    pass                                                  # used when the code itself decides a step is not done: Incomplete(reason, details)
+    pass                                                  # raised when the code itself decides a step is not done: Incomplete(reason, details)
 
 def mark(area_id, step, status, reason="", **detail):
     STEPS.setdefault(area_id, {})[step] = {"status": status, **({"reason": reason} if reason else {}), **detail}
@@ -71,7 +71,7 @@ def step_status(area_id, step):
     return STEPS.get(area_id, {}).get(step, {}).get("status")
 
 def why(e):
-    # turn an error into a one-line reason: network / rate limit / server busy / no permission; otherwise give the raw error (most likely a code bug)
+    # One-line reason for an error. Anything unrecognised is most likely a code bug, so show it raw.
     if isinstance(e, Incomplete):
         return e.args[0]
     code = getattr(getattr(e, "response", None), "status_code", None)
@@ -89,7 +89,7 @@ def why(e):
         return f"could not read the NAIP image (network?): {str(e)[:150]}"
     return f"error: {repr(e)[:200]}"
 
-# Timing: at the end of each big step, print how many minutes this step and the whole run took
+# Minutes taken by each big step and by the whole run.
 T0 = T_LAST = time.time()
 TIMES = {}
 def tick(step):
@@ -99,9 +99,9 @@ def tick(step):
     log_event("collector_progress", f"⏱ {step}: {TIMES[step]:.1f} min (total {(T_LAST - T0) / 60:.1f} min)")
 
 
-# ==================== 1. Config + connect to bucket ====================
+# Config and bucket
 def mapillary_token():
-    # local: MAPILLARY_TOKEN from .env (or docker --env-file); cloud: get mapillary-token from the group project's Secret Manager
+    # MAPILLARY_TOKEN from .env locally; in the cloud, mapillary-token from the project's Secret Manager.
     if os.environ.get("MAPILLARY_TOKEN"):
         return os.environ["MAPILLARY_TOKEN"]
     import google.auth
@@ -112,17 +112,17 @@ def mapillary_token():
 
 def setup(args):
     global CONFIG, AREAS, RUN, BUCKET, DS, TOKEN, TILE_DIR, QC_DIR, catalog, STREET_SUBURBS
-    # read the config file (local path or gs:// both work); params become global constants H3_RES, GROUND_M..., same as in the notebook
+    # The config can be local or gs://. Its params become globals such as H3_RES and GROUND_M, as in the notebook.
     with fsspec.open(args.config) as f:
         cfg = yaml.safe_load(f)
     for k in CONFIG_KEYS:
         globals()[k.upper()] = cfg[k]
     AREAS = cfg["areas"]
-    cfg["dataset_id"] = args.dataset or cfg["dataset_id"]   # dataset name: use --dataset if given (the workflow passes it), otherwise the one in the config file
+    cfg["dataset_id"] = args.dataset or cfg["dataset_id"]   # --dataset wins when given; the workflow passes it
     assert len({a["area_id"] for a in AREAS}) == len(AREAS), "two bboxes in the config share the same area_id"
     CONFIG = json.loads(json.dumps({k: v for k, v in cfg.items() if k != "dataset_id"}))   # same format as what is saved in manifest.json, so easy to compare
 
-    # which bboxes to run this time: --areas all = all of them; a wrong name raises an error right away
+    # --areas all runs every bbox; an unknown name fails right away.
     by_id = {a["area_id"]: a for a in AREAS}
     missing = [x for x in args.areas if x != "all" and x not in by_id]
     assert not missing, f"these area_ids are not in the config: {missing}"
@@ -135,7 +135,8 @@ def setup(args):
     STREET_SUBURBS = bool(getattr(args, "street_view_suburbs", False))
     TOKEN = mapillary_token() if any(a["area_type"] == "city" or STREET_SUBURBS or a.get("street_cells_only") for a in RUN) else None
 
-    # dataset already exists: params must be exactly the same; existing bboxes can't change, new ones can only be added at the end (so data from two configs doesn't mix in one dataset)
+    # An existing dataset needs identical params and unchanged bboxes, with new bboxes only appended, so two configs
+    # never mix in one dataset.
     rel = f"{DS}/manifest.json"
     if fs.exists(gs(rel)):
         manifest = json.load(fs.open(gs(rel)))
@@ -156,7 +157,7 @@ def setup(args):
         log_event("collector_progress", f"Created gs://{BUCKET}/{DS}/")
 
 
-# ==================== 2. Cells (with dedup) ====================
+# Cells, each owned by one bbox
 def full_grid(bbox):
     # all H3 cells (about 130 m wide) whose centre is inside the bbox, with or without street view
     lo0, la0, lo1, la1 = bbox
@@ -165,8 +166,8 @@ def full_grid(bbox):
     return pd.DataFrame([(c, *h3.cell_to_latlng(c)) for c in ids], columns=["h3_index", "lat", "lon"])
 
 def make_cells():
-    # dedup: when two bboxes overlap, a cell belongs to only one bbox. City bboxes first (they have street view), then whichever comes first in the config
-    # first compute the cells of all bboxes in the config (just math, a few seconds), so ownership works even when only some bboxes are run
+    # Where bboxes overlap, a cell belongs to one only: cities first, since they have street view, then config order.
+    # Ownership is worked out over every bbox in the config (a few seconds), so it holds when only some are run.
     grids = {a["area_id"]: full_grid(a["bbox"]) for a in AREAS}
     owner = {}
     for a in sorted(AREAS, key=lambda a: a["area_type"] != "city"):       # stable sort: cities first, same type keeps config order
@@ -185,7 +186,7 @@ def make_cells():
     return cells
 
 
-# ==================== 3. Aerial tiles (NAIP) ====================
+# Aerial tiles (NAIP)
 year_of = lambda it: int(it.properties.get("naip:year", it.datetime.year))
 black = lambda img: img.sum(axis=-1) == 0                 # black empty pixels
 black_frac = lambda img: float(black(img).mean())
@@ -202,9 +203,9 @@ def write_png(rel, img):
         f.write(buf.getvalue())
 
 def find_naip(cells):
-    # for each cell find the newest NAIP from NAIP_MIN_YEAR on that covers the cell centre, record its id, year, capture date
-    # only searches the catalog, no image download; each bbox is searched on its own (if bboxes are spread over several states, one combined search returns half the US)
-    # returns: the NAIP images used {id: item}, and all NAIP near each bbox (needed for patching seams)
+    # For each cell, the newest NAIP image from NAIP_MIN_YEAR on that covers its centre; catalog search only.
+    # Each bbox is searched on its own, since one search over bboxes in several states returns half the US.
+    # Returns the images used {id: item} and all NAIP near each bbox, which patch_seams needs.
     cells["naip_item"], cells["naip_date"] = None, None
     cells["naip_year"] = pd.array([pd.NA] * len(cells), dtype="Int64")
     items, near = {}, {}
@@ -231,9 +232,10 @@ def find_naip(cells):
 STREET_GRID = {}                                          # street_cells_only bboxes: all cells of the bbox before dropping (travel directions use the whole sequence)
 
 def keep_street_cells(cells):
-    # a bbox with street_cells_only: true keeps only the cells where the street view step (4) will pick at least MIN_IMAGES_PER_CELL photos:
-    # the same filter, shortlist, headings and picking, run now, before any aerial tile is cropped. Headings fetched here go into the cache,
-    # so step 4 does not ask Mapillary again. Only photos deleted on Mapillary (found when downloading) can still leave a kept cell without street view.
+    # A street_cells_only bbox keeps only the cells where street_view will pick at least MIN_IMAGES_PER_CELL photos.
+    # The same filter, shortlist, headings and picking run now, before any tile is cropped; the headings are cached,
+    # so street_view doesn't ask Mapillary again. Only photos since deleted on Mapillary can still leave a kept cell
+    # without street view.
     drop = []
     for a in RUN:
         aid = a["area_id"]
@@ -243,7 +245,7 @@ def keep_street_cells(cells):
         STREET_GRID[aid] = set(area.h3_index)
         try:
             df = filter_photos(load_metadata(a["bbox"]), a["bbox"])[0]
-            df = add_travel(df[df.h3_index.isin(area.h3_index)])                     # travel direction needs the whole sequence, as in step 4
+            df = add_travel(df[df.h3_index.isin(area.h3_index)])                     # travel direction needs the whole sequence, as in street_view
             df = df[df.groupby("h3_index").image_id.transform("size") >= MIN_IMAGES_PER_CELL]
             naip_of = area.set_index("h3_index").naip_date
             df, failed = add_heading(shortlist(df, naip_of))
@@ -260,14 +262,15 @@ def keep_street_cells(cells):
     return cells.drop(index=drop).reset_index(drop=True)
 
 def sign_fresh(href):
-    # the search signs every asset once (sign_inplace), and that token expires after about 45 minutes; sign() keeps a URL that already has a token as it is,
-    # so drop the old token and sign again: planetary_computer caches tokens and fetches a new one when the old one is about to expire
+    # The search signs each asset once and that token expires after about 45 minutes, while sign() leaves an already
+    # signed URL alone. So strip the old token and sign again; planetary_computer renews its cached token when needed.
     return planetary_computer.sign(href.split("?")[0])
 
 
 def crop_from(item, jobs):
-    # open a NAIP image once, crop a GROUND_M square around each cell centre, resize to TILE_PX x TILE_PX; if a read fails now and then, wait a few seconds and retry (up to 3 times)
-    # each job is (id, lon, lat, save path): with a path, save as PNG and return the empty fraction; if path is None, return the image itself (for seam patching)
+    # Opens a NAIP image once and crops a GROUND_M square around each cell centre, resized to TILE_PX. Occasional read
+    # failures are retried up to 3 times. Each job is (id, lon, lat, path): with a path the tile is saved and its black
+    # fraction returned; with None the image itself is returned, for seam patching.
     out = {}
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif"), \
          rasterio.open(sign_fresh(item.assets["image"].href)) as src:
@@ -293,9 +296,9 @@ def crop_from(item, jobs):
     return out
 
 def patch_seams(cells, area, naip):
-    # patch seams: when a cell sits on the border of two NAIP images, using only one image leaves half of it black
-    # fill the black pixels from neighbouring NAIP (same year first, then newer is better) until black is <= 5%; patched tiles are saved to mosaic/{H3}.png
-    # these cells are rare, so they are re-patched every run (a few minutes)
+    # A cell on the border of two NAIP images comes out half black. Fill the black pixels from neighbouring images, same
+    # year first, then newest, until at most 5% is black, and save the result to mosaic/{H3}.png. Such cells are rare,
+    # so they are re-patched on every run, which takes a few minutes.
     bad = cells.loc[area.index][cells.loc[area.index].nodata_frac > MAX_NODATA]
     plan, jobs = {}, {}                                   # plan: {cell: NAIP images to use, in order}; jobs: {NAIP id: cells to crop from it}
     for i, r in bad.iterrows():
@@ -325,7 +328,7 @@ def patch_seams(cells, area, naip):
     return n
 
 def crop_tiles(cells, items, near):
-    # crop one aerial tile per cell into the shared cache; already cropped ones are not cropped again, only read back to check the empty fraction
+    # One aerial tile per cell, in the shared cache. Tiles already there are only read back for their black fraction.
     cells["tile_path"], cells["nodata_frac"], cells["naip_mosaic"] = None, np.nan, None
     for a in tqdm(RUN, desc="bboxes"):
         aid = a["area_id"]
@@ -339,12 +342,12 @@ def crop_tiles(cells, items, near):
                 jobs = [(i, r.lon, r.lat, f"{TILE_DIR}/{item_id}/{r.h3_index}.png") for i, r in group.iterrows()]
                 cached = [j for j in jobs if f"{BUCKET}/{j[3]}" in have]
                 todo = [j for j in jobs if f"{BUCKET}/{j[3]}" not in have]
-                with ThreadPoolExecutor(16) as ex:        # existing ones: read back 16 at a time, only to compute the empty fraction
+                with ThreadPoolExecutor(16) as ex:        # cached tiles: read back only for the black fraction
                     for (i, _, _, rel), img in zip(cached, ex.map(read_png, [j[3] for j in cached])):
                         cells.loc[i, ["tile_path", "nodata_frac"]] = [rel, black_frac(img)]
-                if todo:                                  # new ones to crop: CROP_WORKERS threads each open their own copy of the NAIP (one copy can't be shared by threads)
-                    # each thread takes a run of neighbouring cells (the cells are in H3 order), so one NAIP block it reads
-                    # serves several tiles: about 2.5x faster than dealing the cells out one by one
+                if todo:                                  # each thread opens its own NAIP handle, since one can't be shared across threads
+                    # Each thread takes a run of neighbouring cells (they are in H3 order), so one NAIP block it reads
+                    # serves several tiles. That is about 2.5x faster than dealing cells out one by one.
                     shares = [todo[k * len(todo) // CROP_WORKERS:(k + 1) * len(todo) // CROP_WORKERS] for k in range(CROP_WORKERS)]
                     shares = [s for s in shares if s]
                     rel_of = {j[0]: j[3] for j in todo}
@@ -359,7 +362,7 @@ def crop_tiles(cells, items, near):
         except Exception as e:
             mark(aid, "naip", "incomplete", f"aerial tiles: {why(e)}")   # tiles already cropped stay in the cache, a rerun won't crop them again
 
-    # write each cell's aerial tile state: ok / ok_mosaic (seam patched) / no_naip_coverage (no NAIP here) / mostly_black (mostly empty)
+    # tile_reason is ok, ok_mosaic (seam patched), no_naip_coverage or mostly_black.
     cells["tile_ok"] = cells.tile_path.notna() & (cells.nodata_frac <= MAX_NODATA)
     cells["tile_reason"] = np.where(cells.tile_ok, np.where(cells.naip_mosaic.notna(), "ok_mosaic", "ok"),
                                     np.where(cells.naip_item.isna(), "no_naip_coverage", "mostly_black"))
@@ -367,7 +370,7 @@ def crop_tiles(cells, items, near):
     log_event("collector_progress", f"{int(cells.tile_ok.sum())} / {len(cells)} usable aerial tiles")
 
 
-# ==================== 4. Street view (Mapillary: city bboxes; suburb bboxes too with --street-view-suburbs) ====================
+# Street view from Mapillary: city bboxes, and suburbs with --street-view-suburbs
 R_EARTH = 6378137.0
 M_LAT = 110574.0                                          # meters per degree of latitude
 META_COLS = ["image_id", "lon", "lat", "captured_at_ms", "compass_raw", "is_pano", "sequence", "quality"]
@@ -375,7 +378,7 @@ SV_COLS = ["image_id", "cell_id", "h3_index", "area_id", "lat", "lon", "captured
            "heading_conf", "tier", "sequence", "image_path"]
 
 def get(url, params=None, tries=5):
-    # retry failed requests automatically, waiting longer each time (2, 4, 8, 16 s); also retry on network errors and timeouts
+    # Retries 429, 5xx, network errors and timeouts, waiting 2, 4, 8, then 16 s.
     for k in range(tries):
         try:
             r = requests.get(url, params=params, timeout=60)
@@ -388,7 +391,7 @@ def get(url, params=None, tries=5):
             time.sleep(2 ** (k + 1))
     return r                                              # still 429 / 5xx after the retries, let the caller report it
 
-# ---- 4a. Photo list: Mapillary cuts the map into tiles of about 2.4 km, one request gets the list of all photos in a tile (photos not downloaded yet) ----
+# Photo lists. One request returns every photo in a Mapillary z14 tile (about 2.4 km), without the images.
 def fetch_tile(t):
     r = get(f"https://tiles.mapillary.com/maps/vtp/mly1_public/2/{t.z}/{t.x}/{t.y}", {"access_token": TOKEN})
     if r.status_code in (204, 404):                       # no photos in this tile
@@ -421,7 +424,7 @@ def decode_tile(content, t):
     })
 
 def load_metadata(bbox):
-    # for each tile the bbox touches: read it from cache if there, otherwise download and save to cache/mapillary_meta/
+    # Every z14 tile the bbox touches, from cache/mapillary_meta/ or fetched and cached there.
     parts = []
     for t in tqdm(list(mercantile.tiles(*bbox, zooms=[14])), desc="tiles"):
         rel = f"cache/mapillary_meta/z14_{t.x}_{t.y}.parquet"
@@ -433,7 +436,8 @@ def load_metadata(bbox):
         parts.append(part)
     return pd.concat(parts, ignore_index=True)
 
-# ---- 4b. Filter and assign to cells: drop photos outside the bbox, too old, winter, panoramas, no heading, in that order; the "funnel" records how many are left after each step ----
+# Filtering drops photos outside the bbox, too old, from winter, panoramas and those without a heading, in that order.
+# The funnel records how many are left after each step.
 def filter_photos(raw, bbox):
     min_lon, min_lat, max_lon, max_lat = bbox
     df = raw.copy()
@@ -455,22 +459,22 @@ def filter_photos(raw, bbox):
     df["h3_index"] = [h3.latlng_to_cell(la, lo, H3_RES) for la, lo in zip(df.lat, df.lon)]
     return df, funnel
 
-# ---- 4c. Selection rules: position first, diverse headings (greedy MMR + relaxing step by step) ----
-USE_SFM_HEADING = True       # ask Mapillary for the SfM heading: one request per photo, saved to cache, so each photo is only asked once
+# Selection: position first, then diverse headings (greedy MMR, relaxed in tiers).
+USE_SFM_HEADING = True       # one Mapillary request per photo, cached so each photo is asked only once
 SFM_DIR = "cache/mapillary_sfm"                    # each save is a new file, so people running at the same time don't overwrite each other
 SFM_OLD = "cache/mapillary_sfm_heading.parquet"    # the single file used before, still read
 BETA = 0.15                  # edge band = 15% of the centre-to-edge distance (about 10 m at H3 res 10)
 LAMBDA = 0.5                 # balance: 1 = base score only, 0 = diversity only
 DUP_M, DUP_DEG = 30, 30      # same sequence + < 30 m apart + heading diff < 30° = near copy
 TRAVEL_FRAMES = 5            # travel direction: from 5 frames before to 5 frames after (frames are only about 1 m apart)
-CAND_PER_DIR = 8             # each cell is split into 4 groups (N/E/S/W) by phone compass, only the best 8 per group get an SfM heading lookup and go into selection
+CAND_PER_DIR = 8             # per cell and compass quadrant (N/E/S/W), only the best 8 get an SfM lookup and go on to selection
 
 ang = lambda a, b: np.abs((np.asarray(a, dtype=float) - b + 180) % 360 - 180)    # smallest angle between two headings, 0-180°
 SFM = None                   # all saved SfM headings; read once per run, then updated as we go
 
 def sfm_headings(ids):
-    # SfM heading: the heading Mapillary recomputes from many overlapping photos, more accurate than the phone compass
-    # returns (SfM heading per photo, {photos not fetched: reason}). If Mapillary clearly says "photo does not exist", it counts as no SfM, not a failure
+    # SfM heading: Mapillary's heading recomputed from overlapping photos, more accurate than the phone compass.
+    # Returns (heading per photo, {photo not fetched: reason}). A photo that no longer exists has no heading, not a failure.
     global SFM
     if SFM is None:
         files = fs.find(f"{BUCKET}/{SFM_DIR}") + ([f"{BUCKET}/{SFM_OLD}"] if fs.exists(gs(SFM_OLD)) else [])
@@ -500,7 +504,8 @@ def sfm_headings(ids):
     return SFM.drop_duplicates("image_id").set_index("image_id").sfm.reindex(ids).to_numpy(dtype=float), failed
 
 def add_travel(df):
-    # travel direction: direction from 5 frames before to 5 frames after in the same sequence, only counts if it moved more than 3 m (needs the whole sequence, so it is computed before shortlisting)
+    # Travel direction from TRAVEL_FRAMES before to TRAVEL_FRAMES after in the same sequence, kept only if it moved more
+    # than 3 m. It needs the whole sequence, so it runs before shortlisting.
     df = df.sort_values(["sequence", "captured_at"]).copy()
     x = df.lon * M_LAT * np.cos(np.radians(df.lat.mean()))
     y = df.lat * M_LAT
@@ -510,7 +515,8 @@ def add_travel(df):
     return df
 
 def shortlist(df, naip_of):
-    # shortlist first: ignore heading, rank by "close to centre 0.65 + quality 0.15 + close to NAIP date 0.2", keep only the top CAND_PER_DIR per direction (far fewer heading requests)
+    # Rank without headings (0.65 near the centre, 0.15 quality, 0.2 near the NAIP date) and keep the top CAND_PER_DIR
+    # per direction, which saves most of the heading requests.
     centre = {h: h3.cell_to_latlng(h) for h in df.h3_index.unique()}
     clat = df.h3_index.map(lambda h: centre[h][0]).astype(float)
     clon = df.h3_index.map(lambda h: centre[h][1]).astype(float)
@@ -521,7 +527,7 @@ def shortlist(df, naip_of):
               .groupby(["h3_index", "_dir"]).head(CAND_PER_DIR).drop(columns=["_pre", "_dir"]))
 
 def add_heading(df):
-    # heading confidence: each photo gets its most trusted heading compass and a confidence heading_conf (raw compass stays in compass_raw)
+    # Gives each photo its most trusted heading in compass, with heading_conf; the phone's value stays in compass_raw.
     df = df.copy()
     df["compass_raw"] = df.compass
     sfm, failed = sfm_headings(df.image_id.tolist()) if USE_SFM_HEADING else (np.full(len(df), np.nan), {})
@@ -544,29 +550,29 @@ def pick_by_position(g, k, naip_date):
                  core=[hexagon.exterior.distance(Point(p)) >= BETA * r_c for p in P],   # core = not in the edge band
                  out=ang(g.compass, np.degrees(np.arctan2(-P[:, 0], -P[:, 1])) % 360) > 90)  # facing away from the cell centre
 
-    # hard rule H1: in the edge band and confidently facing out = shooting the next cell, never pick
+    # Rule H1: a photo in the edge band confidently facing out shows the next cell, so it is never picked.
     g = g[~(~g.core & g.out & (g.heading_conf >= 0.7))]
 
-    # step 1 base score: closer to centre is better (main part), then quality and closeness to the NAIP date; minus a bit for edge photos with unsure heading
-    #   time score: same day as NAIP = 1, 2 years apart = 0.5, 4+ years apart = 0 (all 0 when the cell has no NAIP)
+    # Base score: mostly closeness to the centre, then quality and closeness to the NAIP date, minus a little for edge
+    # photos with an unsure heading. The date term is 1 on the NAIP day, 0.5 two years off, and 0 from four years on
+    # or when the cell has no NAIP.
     years = (g.captured_at - pd.Timestamp(naip_date, tz="UTC")).abs().dt.days / 365.25 if isinstance(naip_date, str) else 4
     base = (0.65 * (1 - g.d / R_c) + 0.15 * pd.to_numeric(g.quality, errors="coerce").fillna(0.5)
             + 0.2 * (1 - np.minimum(years / 4, 1)) - 0.2 * ~g.core * (1 - g.heading_conf)).to_numpy()
 
     X, Y, H, C, S, core = (g[c].to_numpy() for c in ["x", "y", "compass", "heading_conf", "sequence", "core"])
     def sim(j):
-        # how similar to picked photo j: heading 0.6 + same sequence 0.3 + position 0.1. Untrusted headings count as "same heading", so they don't get free diversity points
+        # Similarity to picked photo j: 0.6 heading, 0.3 same sequence, 0.1 position. Unsure headings count as the same
+        # heading, so they earn no free diversity.
         return (0.6 * (1 - np.minimum(C, C[j]) * ang(H, H[j]) / 180) + 0.3 * (S == S[j])
                 + 0.1 * np.clip(1 - np.hypot(X - X[j], Y - Y[j]) / 60, 0, None))
     def near_copy(j):
-        # hard rule H2: same sequence, < 30 m apart, heading diff < 30° = near copy, can't be picked together with j
+        # Rule H2: same sequence, under 30 m and under 30° apart is a near copy of j, never picked with it.
         return (S == S[j]) & (np.hypot(X - X[j], Y - Y[j]) < DUP_M) & (ang(H, H[j]) < DUP_DEG)
 
-    # step 3 relax step by step: candidate pools go from strict to loose, open B only if A is not enough, C only if B is not enough; photos already picked stay
-    #   A: core only, max 1 photo per sequence. No risk.
-    #   B: still core only, the same sequence can be picked again (but no near copies). Only less independent.
-    #   C: open the edge band (photos facing in or with unsure heading). Might show the next cell, so it is opened last.
-    #   D: still fewer than MIN_IMAGES_PER_CELL after picking, so this cell gets no street view (the cell stays, aerial tile only). Don't force it.
+    # Pools relax in tiers, each opened only when the one before runs short, and earlier picks stay. Tier A is core
+    # photos, one per sequence. B is still core but lets a sequence repeat, without near copies. C opens the edge band,
+    # which might show the next cell, so it comes last. A cell still short of MIN_IMAGES_PER_CELL gets no street view.
     chosen, tiers = [], []
     blocked, max_sim = np.zeros(len(g), bool), np.zeros(len(g))
     for tier, pool in [("A", core), ("B", core), ("C", np.ones(len(g), bool))]:
@@ -576,18 +582,18 @@ def pick_by_position(g, k, naip_date):
                 ok &= ~np.isin(S, S[chosen])
             if not ok.any():
                 break
-            # step 2 MMR: pick the photo with "high base score and most different from the picked photo it is most similar to"
+            # MMR: a high base score, and far from the most similar photo already picked.
             j = int(np.argmax(np.where(ok, LAMBDA * base - (1 - LAMBDA) * max_sim, -np.inf)))
             chosen.append(j); tiers.append(tier)
             blocked |= near_copy(j)                       # also blocks j itself
             max_sim = np.maximum(max_sim, sim(j))
     return g.iloc[chosen].assign(tier=tiers).drop(columns=["x", "y", "d", "core", "out"])
 
-# ---- 4d. Pick photos, download, save ----
+# Picking, downloading and saving
 def download_image(image_id):
-    # three results: "ok" downloaded (or already in cache); "deleted" Mapillary clearly says the photo does not exist (the data just isn't there, pick the next one);
-    # "failed: reason" temporary problem like network / rate limit (this bbox is marked incomplete, a rerun only downloads these)
-    # the whole image is downloaded into memory and checked that it opens fully before it goes into the bucket, so no empty files or error pages are left
+    # Returns "ok" (downloaded or cached), "deleted" (gone from Mapillary, so pick another) or "failed: reason" for a
+    # temporary problem, which marks the bbox incomplete. Each image is fully decoded in memory before it is written,
+    # so no empty files or error pages reach the bucket.
     path = f"cache/mapillary_images/{image_id}.jpg"
     if fs.exists(gs(path)):
         return "ok"
@@ -611,8 +617,8 @@ def download_image(image_id):
         return "failed: " + why(e)
 
 def street_view(cells):
-    # for each city bbox (and suburb bbox with --street-view-suburbs): photo list, filter, shortlist, get headings, pick, download, save streetview/{area_id}.parquet
-    # each bbox is saved as soon as it's done; finished ones are just read back, no picking or downloading again
+    # Per bbox: list, filter, shortlist, fetch headings, pick, download, then save streetview/{area_id}.parquet.
+    # Each bbox is saved as soon as it is done, and finished ones are only read back.
     sv_list, funnels, street_reason = [], {}, {}          # street_reason: {cell_id: why this cell has / has no street view}
     for a in RUN:
         aid = a["area_id"]
@@ -639,8 +645,8 @@ def street_view(cells):
             log_event("collector_progress", f"\n{aid}: filter funnel")
             for name, n in funnels[aid]:
                 log_event("collector_progress", f"  {name:<28}{n:>10,}")
-            # only this bbox's cells (cells given to another bbox by dedup are dropped too); a street_cells_only bbox computes travel directions
-            # on all its cells, as when its cells were chosen, then keeps the chosen ones
+            # Only this bbox's own cells. A street_cells_only bbox computes travel over all its cells, as when they were
+            # chosen, then keeps the chosen ones.
             df = add_travel(df[df.h3_index.isin(STREET_GRID.get(aid, set(area.h3_index)))])
             df = df[df.h3_index.isin(area.h3_index)]
             naip_of = area.set_index("h3_index").naip_date
@@ -678,14 +684,15 @@ def street_view(cells):
             p.to_parquet(gs(rel), index=False)
             sv_list.append(p)
 
-            # write each cell's street view state: has_photos / no_photos (none left after filtering) / too_few_photos (fewer than MIN_IMAGES_PER_CELL) / photos_deleted (photos deleted by their author, still not enough after re-picking)
+            # street_reason: has_photos, no_photos (none survived filtering), too_few_photos, or photos_deleted (deleted on
+            # Mapillary and still too few after re-picking).
             has, lost = set(p.cell_id), set(df.h3_index[df.image_id.isin(gone)])
             for c, h in zip(area.cell_id, area.h3_index):
                 street_reason[c] = ("has_photos" if c in has else "photos_deleted" if h in lost
                                     else "too_few_photos" if h in groups else "no_photos")
             mark(aid, "street_view", "complete", photos=len(p), photos_deleted_on_mapillary=len(gone))
             log_event("collector_progress", f"  {p.cell_id.nunique()} of {len(area)} cells have street photos ({len(p)} photos)")
-        except Exception as e:                            # this bbox failed: mark incomplete (details of failed photos go into the status file), go on to the next
+        except Exception as e:                            # mark incomplete, with failed photos in the status file, and move on
             mark(aid, "street_view", "incomplete", why(e), **({"failed": e.args[1]} if isinstance(e, Incomplete) and len(e.args) > 1 else {}))
 
     sv = pd.concat(sv_list, ignore_index=True) if sv_list else pd.DataFrame(columns=SV_COLS)
@@ -694,8 +701,8 @@ def street_view(cells):
     return sv, funnels
 
 
-# ==================== 5. Map features (OpenStreetMap + WorldCover) ====================
-# per cell, on the same GROUND_M square as the aerial tile: road length by class, bike lanes, intersection count, POI count, water / green / building share, WorldCover land class shares
+# Map features from OpenStreetMap and WorldCover, on the same GROUND_M square as the aerial tile: road length by class,
+# bike lanes, intersections, POIs, water, green and building shares, and WorldCover class shares.
 CLASSES = {
     "major": ["motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link"],
     "secondary": ["secondary", "secondary_link", "tertiary", "tertiary_link"],
@@ -708,8 +715,8 @@ WC = {10: "tree", 20: "shrub", 30: "grass", 40: "crop", 50: "built", 60: "bare",
       70: "snow", 80: "water", 90: "wetland", 95: "mangrove", 100: "moss"}
 
 def get_pbf(url):
-    # returns a local copy of the whole-state OSM map (pyrosm can only read local files); the master copy is in cache/osm/ in the bucket
-    # write to .part first, rename when complete, so stopping midway won't leave half a file
+    # Local copy of a state-wide OSM extract, since pyrosm only reads local files; the master copy is in cache/osm/.
+    # Files go to .part and are renamed when complete, so an interruption never leaves half a file.
     name = url.rsplit("/", 1)[-1]
     local = os.path.join("tmp", name)
     os.makedirs("tmp", exist_ok=True)
@@ -734,7 +741,8 @@ def get_pbf(url):
     return local
 
 def clip_pbf(pbf, w, s, e, n):
-    # use osmium to clip the state map to a small piece around the cells (a few seconds), so pyrosm doesn't scan the whole state file 5 times; without osmium, read the whole file (slow, same result)
+    # osmium cuts out the area in a few seconds, so pyrosm doesn't scan the state file 5 times. Without osmium the
+    # whole file is read, which is slow but gives the same result.
     if not shutil.which("osmium"):
         return pbf
     out = f"{pbf[:-len('.osm.pbf')]}_{w:.3f}_{s:.3f}_{e:.3f}_{n:.3f}.osm.pbf"
@@ -826,7 +834,7 @@ def osm_features_for(area_cells, pbf_url):
     return feat.merge(wc, on="cell_id", how="left")
 
 def url_exists(url):
-    # ask Geofabrik if this file exists: yes = True; clearly not = False; no answer after 4 tries = None (no error, the caller tries another year)
+    # Whether Geofabrik has this file, or None if it never answers in 4 tries; the caller then tries another year.
     for k in range(4):
         try:
             code = requests.head(url, timeout=60, allow_redirects=True).status_code
@@ -839,10 +847,9 @@ def url_exists(url):
     return None
 
 def osm_snapshot_url(latest_url, naip_day):
-    # which year's OSM snapshot to use (Geofabrik keeps one per state every Jan 1):
-    # 1) already in the bucket and within 2 years of the NAIP date: use the one closest to NAIP, no network
-    # 2) none: look on Geofabrik in the order "closest to NAIP, then older, then newer", use the first one that exists
-    # 3) nothing works: return None, this bbox is marked incomplete
+    # The OSM snapshot nearest the NAIP date; Geofabrik keeps one per state each Jan 1. A cached snapshot within 2 years
+    # wins without touching the network. Otherwise try Geofabrik nearest first, then older, then newer. None if nothing
+    # exists, which marks the bbox incomplete.
     region = latest_url.rsplit("/", 1)[-1][:-len("-latest.osm.pbf")]
     snap = lambda d: latest_url.replace("-latest.osm.pbf", f"-{d:%y%m%d}.osm.pbf")
     cached = [pd.Timestamp(datetime.datetime.strptime(m[1], "%y%m%d")) for p in fs.find(f"{BUCKET}/cache/osm")
@@ -858,7 +865,7 @@ def osm_snapshot_url(latest_url, naip_day):
     return None
 
 def map_features(cells):
-    # Geofabrik's region index (state borders + download URLs), used to find which state a bbox is in; use the bucket copy if there, download it once otherwise
+    # Geofabrik's region index (state borders and download URLs) tells which state a bbox is in; cached in the bucket.
     idx = "cache/osm/geofabrik_index.json"
     if not fs.exists(gs(idx)):
         with fs.open(gs(idx), "w") as f:
@@ -905,21 +912,21 @@ def map_features(cells):
         log_event("collector_progress", feats.describe().T[["mean", "min", "50%", "max"]].round(2).to_string())
 
 
-# ==================== 6. Save + summary ====================
+# Saving and summary
 def read_all(sub):
-    # read the files of all bboxes in the bucket (no matter who ran them), 16 at a time
+    # Every bbox's file in the bucket, whoever wrote it.
     with ThreadPoolExecutor(16) as ex:
         parts = list(ex.map(lambda p: pd.read_parquet(f"gs://{p}"), fs.find(f"{BUCKET}/{DS}/{sub}")))
     return pd.concat(parts, ignore_index=True) if parts else None
 
 def save(cells, sv, funnels):
-    # one cells file per bbox; only save bboxes whose aerial tile step is done (aerial info in the cell table must be complete)
+    # One cells file per bbox, saved only once its aerial tiles are complete.
     cells["updated_at"] = now()
     for area_id, part in cells.groupby("area_id"):
         if step_status(area_id, "naip") == "complete":
             part.to_parquet(gs(f"{DS}/cells/{area_id}.parquet"), index=False)
 
-    # save each bbox's status to status/{area_id}.json: old records are kept, steps run this time are overwritten with the new results
+    # status/{area_id}.json keeps older steps and overwrites the ones run this time.
     for a in RUN:
         srel = f"{DS}/status/{a['area_id']}.json"
         old = json.load(fs.open(gs(srel))) if fs.exists(gs(srel)) else {"steps": {}}
@@ -927,7 +934,7 @@ def save(cells, sv, funnels):
             json.dump({"area_id": a["area_id"], "updated_at": now(), "steps": {**old["steps"], **STEPS.get(a["area_id"], {})}},
                       f, indent=2, ensure_ascii=False, default=str)
 
-    # summarize the whole dataset (reads all bboxes in the bucket, not just this run, so whoever runs last gets a complete summary)
+    # Summarize every bbox in the bucket, not just this run, so whoever runs last gets the full picture.
     fs.invalidate_cache()                                 # clear the file listing cache so files just written show up
     cells_all = read_all("cells")
     cells_all = cells.iloc[:0] if cells_all is None else cells_all
@@ -943,7 +950,7 @@ def save(cells, sv, funnels):
         bad = {k: v.get("reason", "") for k, v in steps.items() if v["status"] == "incomplete"}
         return ("incomplete", "; ".join(f"{k}: {r}" for k, r in bad.items())) if bad else ("complete", "")
 
-    # areas.parquet: one row per bbox in the config: status, cell count, aerial tile count, street view count, counts of each kind of "data just isn't there" cell, NAIP dates and OSM used
+    # areas.parquet: one row per config bbox with its status, counts, missing-data reasons, NAIP dates and OSM files.
     join_unique = lambda s: ", ".join(sorted(s.dropna().unique()))
     areas = pd.DataFrame([dict(area_id=a["area_id"], area_type=a["area_type"], area_subtype=a["area_subtype"], bbox=str(a["bbox"])) for a in AREAS])
     areas["status"], areas["incomplete_reason"] = zip(*[bbox_state(i) for i in areas.area_id])
@@ -978,7 +985,7 @@ def save(cells, sv, funnels):
         log_event("collector_progress", f"  {sub + '/':<16}{len(fs.find(f'{BUCKET}/{DS}/{sub}')):>6} files")
     log_event("collector_progress", "\n" + areas.drop(columns=["bbox", "incomplete_reason"], errors="ignore").to_string(index=False))
 
-    # incomplete list: bboxes not done because of network etc., with reasons and rerun args you can copy
+    # List the unfinished bboxes with reasons and --areas args to copy for a rerun.
     bad = areas[areas.status == "incomplete"]
     if len(bad):
         log_event("collector_progress", f"\n!!! {len(bad)} bbox(es) NOT complete (rerun them; finished parts are not redone):")
@@ -992,7 +999,7 @@ def save(cells, sv, funnels):
         log_event("collector_progress", f"Not run yet (maybe a teammate's): {waiting}")
 
 
-# ==================== 7. QC figures (saved to local qc/ and {DS}/qc/ in the bucket) ====================
+# QC figures, saved to local qc/ and to {DS}/qc/ in the bucket
 def thumb(path, px):
     # small thumbnails embedded in the web page (the bucket is private, the browser can't read images directly)
     with fs.open(gs(path), "rb") as fh:
@@ -1053,8 +1060,8 @@ def qc(cells, sv):
     log_event("collector_progress", f"QC files: local {QC_DIR}/ and gs://{BUCKET}/{DS}/{QC_DIR}/")
 
 def street_map(cells, sv):
-    # map.html interactive map: basemap + bbox borders + all cells (filled = has street view) + filtered photo points (color = year) + camera direction of picked photos
-    # layer toggles in the top right; big bboxes only draw some of the photo points, so the file isn't too big for the browser to open
+    # map.html: bbox borders, cells (filled where there is street view), filtered photos colored by year, and the camera
+    # direction of picked photos. Big bboxes draw only some photo points, so the browser can still open the file.
     ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/{}/MapServer/tile/{{z}}/{{y}}/{{x}}"
     ARROW_M = 30                 # arrow length (m)
     MAP_MAX_POINTS = 4000        # max number of "filtered photo points" drawn per bbox (display only)
@@ -1139,7 +1146,7 @@ def street_map(cells, sv):
                    style_function=lambda f: {"color": f["properties"]["c"], "fillColor": f["properties"]["c"]},
                    tooltip=folium.GeoJsonTooltip(["info"], labels=False)).add_to(sel)
 
-    # sample cells: each bbox with street view is cut into 3x3 blocks, 1 random cell with street view per block; click one to pop up its aerial tile and picked street photos
+    # Sample cells: one random street view cell per 3x3 block of each bbox. Clicking one shows its tile and photos.
     rng = np.random.default_rng(SAMPLE_SEED); samples = []
     for a in RUN:
         cand = cells[(cells.area_id == a["area_id"]) & cells.cell_id.isin(sv.cell_id)]
@@ -1189,9 +1196,8 @@ def street_map(cells, sv):
     log_event("collector_progress", f"Map saved: {QC_DIR}/map.html ({os.path.getsize(f'{QC_DIR}/map.html') / 1e6:.1f} MB). Open it in Chrome / Safari.")
 
 
-# ==================== Entry point ====================
 def main():
-    load_dotenv(find_dotenv(usecwd=True))                 # locally reads .env; in the container it's passed with --env-file, fine if there's no .env
+    load_dotenv(find_dotenv(usecwd=True))                 # .env locally; in the container --env-file sets the variables
     p = argparse.ArgumentParser(description="GreenPath data collector")
     p.add_argument("--config", required=True, help="配置文件：本地路径或 gs://")
     p.add_argument("--areas", nargs="+", required=True, help="这次跑哪些 bbox（area_id，可以写多个），或 all")

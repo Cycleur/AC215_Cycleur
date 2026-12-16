@@ -1,19 +1,18 @@
 """What should "good" and "poor" be measured against? Compares baselines on the regression cases (stage 1, issue 7).
 
-A cell's match (its colour, and the cost the search gives its roads) is its scores standardized against a baseline
-(route_search.cell_mismatch): today the whole region scored in advance by the current model. That ties live scoring to a
-region-wide precomputation: after a new model, the region has no scores for it and the app falls back to the cells of
-the request. The baselines compared:
+A cell's match, which sets its colour and the cost of its roads in the search, is its scores standardized against a
+baseline (route_search.cell_mismatch). The region baseline needs the whole region scored in advance; right after a new
+model there are no such scores, and the app falls back to the request's own cells. The baselines compared:
 
-  region         every scored cell of the region (today; 135,788 cells in Greater Boston, rescored after each model)
-  request        only the cells of this request (the fallback; nothing scored in advance)
-  sample_<n>     n cells drawn at random from the region (a small, fixed set to score once per model)
-  model_mix      the model's own predictions on its training places (25 places in 6 states, written by every training run)
+  region         every scored cell of the region (135,788 in Greater Boston, rescored after each model)
+  request        only the cells of this request, the fallback with nothing scored in advance
+  sample_<n>     n cells drawn at random from the region, a small fixed set to score once per model
+  model_mix      the model's own predictions on its training places (25 places in 6 states, from every training run)
 
-For each case it measures, against "region": how far the colours move (mean change of the 0..1 match, share of cells
-that change third of the colour scale: poor / middle / good), whether the offered routes change, and how much worse the
-routes fit when judged by the region yardstick. For "request" it also measures how one cell's colour changes from one
-request to another. From src/api-service:
+Against "region", each case reports how far the colours move (mean change of the 0..1 match, and the share of cells
+that change third of the colour scale: poor, middle, good), whether the offered routes change, and how much worse they
+fit by the region yardstick. For "request" it also reports how one cell's colour varies between requests.
+From src/api-service:
 
   python -m regression.baseline_experiment --regions-root <folder> --predictions <folder with predictions*.parquet> \
       --out baseline.json
@@ -85,7 +84,7 @@ def main(argv=None):
         built = build(case)
         graph, prep, X = built.graph, built.prep, built.X
         ids = prep.cell_ids(graph)
-        # Colours: every preference
+        # Colours, for every preference
         colours = {}
         for pref in PREFERENCES:
             direction, _ = route_search.split_preference(weights(pref))
@@ -99,7 +98,7 @@ def main(argv=None):
                                     "spearman": spearman(m, match["region"]),
                                     "mean_match": float(np.nanmean(m))}
                              for name, m in match.items()}
-        # Routes: the case's own preference
+        # Routes, for the case's own preference
         results, seconds = {}, {}
         for name, ref in baselines.items():
             started = time.perf_counter()

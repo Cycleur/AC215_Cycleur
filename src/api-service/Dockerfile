@@ -12,7 +12,7 @@ ENV LANG=C.UTF-8
 # Tell Python to disable buffering so we don't lose any logs.
 ENV PYTHONUNBUFFERED=1
 
-# uv settings: install packages in copy mode. The virtual env goes in /.venv (not in /app, so the -v .:/app mount during development doesn't hide it)
+# uv installs in copy mode into /.venv, outside /app so the dev mount (-v .:/app) doesn't hide it
 ENV UV_LINK_MODE=copy
 ENV UV_PROJECT_ENVIRONMENT=/.venv
 

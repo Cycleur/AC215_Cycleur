@@ -1,5 +1,5 @@
-"""The command line (cli.py): each flag runs its step, in pipeline order; wrong combinations stop before any step.
-The steps themselves are stand-ins that only record that they ran."""
+"""Tests for cli.py. Flags run their steps in pipeline order, and bad combinations stop before any step runs.
+The steps are stand-ins that only record their calls."""
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +15,7 @@ def args(**flags):
 
 @pytest.fixture
 def steps(monkeypatch):
-    """Replaces every step cli.main can run with a recorder; the list of (step, args, kwargs) in call order."""
+    """Replace each step cli.main can run with a recorder. Returns the (step, args, kwargs) calls in order."""
     done = []
 
     def recorder(name, result=None):

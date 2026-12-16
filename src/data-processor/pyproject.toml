@@ -1,5 +1,4 @@
-# Python packages this container needs; exact versions are locked into uv.lock by `uv lock`, and the image build installs exactly what's in uv.lock
-# If you change this, run `uv lock` again
+# Dependencies for this container. uv.lock pins the exact versions the image installs; run `uv lock` after editing.
 [project]
 name = "greenpath-data-processor"
 version = "0.1.0"
@@ -7,8 +6,8 @@ description = "GreenPath data processor: detect exclusion candidates and prepare
 requires-python = ">=3.12,<3.15"
 dependencies = [
     "gcsfs>=2025.1,<2027",     # read/write the bucket
-    "h3>=4.2,<5",              # hexagon cells: neighbors, the bigger parent cell one level up
+    "h3>=4.2,<5",              # cell neighbors and parents
     "numpy>=2,<3",
     "pandas>=2.2,<3",
-    "pyarrow>=19,<24",         # read/write Parquet
+    "pyarrow>=19,<24",
 ]

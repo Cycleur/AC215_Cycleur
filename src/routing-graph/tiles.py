@@ -1,27 +1,21 @@
-# A road network cut into tiles, so the API reads only the part of a state a ride needs (api-service/api/network.py reads
-# it). Tiles are H3 cells of resolution 6 (about 36 km2). Everything is written under one folder, local or gs://:
+# A road network cut into H3 resolution-6 tiles (about 36 km2), so the API reads only the part of a state a ride needs
+# (api-service/api/network.py). An edge lives in the tile of its u node, and a tile's nodes include the far ends of its
+# edges, so any set of tiles joins into one graph by node number. A resolution-10 cell belongs to its parent's tile.
 #
-#   network.json                          name, tile resolution, the tiles with their counts, the regions it serves, source,
-#                                         ref_lat (the latitude every part of the network converts degrees to metres at),
-#                                         cell_tiles (the tiles with cells) and score_tiles (per model, the tiles with
-#                                         scores): the API does not look for the files of the other tiles
+# Layout under one folder, local or gs://:
+#   network.json                          tiles and counts, regions served, source, ref_lat, plus cell_tiles and
+#                                         score_tiles so the API only opens files that exist
 #   graph/<tile>/nodes.parquet            node (network-wide number), lon, lat, signal
-#   graph/<tile>/edges.parquet            edge (network-wide number), u, v (node numbers), length_m, highway, cells, coords,
-#                                         way_id, maxspeed_mph, lit, surface, bike, oneway: the columns of build_graph.py
-#   restrictions.parquet                  from_way, via (node number), to_way, kind: the whole network's turn restrictions
-#   cells/<tile>.parquet                  h3_index of the cells with an aerial tile (the only ones the Model Service can score)
-#   scores/<model_run_id>/<tile>.parquet  h3_index + the 15 scores, computed in advance
-#   baselines/sample.parquet              h3_index of 2,000 scored cells drawn once (the API no longer reads it: it measures
-#                                         against the model's own yardstick, docs/routing/baseline-experiment.md)
-#   baselines/<model_run_id>.parquet      h3_index + that model's 15 scores of the sample (not read by the API either)
+#   graph/<tile>/edges.parquet            edge (network-wide number), u, v and the other columns of build_graph.py
+#   restrictions.parquet                  from_way, via (node number), to_way, kind, for the whole network
+#   cells/<tile>.parquet                  h3_index of the cells with an aerial tile, the only ones the Model Service can score
+#   scores/<model_run_id>/<tile>.parquet  h3_index and the 15 precomputed scores
+#   baselines/sample.parquet              2,000 scored cells drawn once; baselines/<model_run_id>.parquet holds each
+#                                         model's scores of them. The API no longer reads either
+#                                         (docs/routing/baseline-experiment.md).
 #
-# An edge is stored in the tile of its u node, and a tile's nodes are its own nodes plus the far ends of its edges, so any
-# set of tiles joins into one graph by the node numbers. A cell (H3 resolution 10) belongs to the tile of its parent.
-#
-# The graph comes from one OSM file (region-builder's network-build) or from one region's graph (from-region, for tests and
-# checks). The cells and scores come from the regions the network serves (sync, region-builder's network-sync); sync also
-# lists those regions in network.json, which is what makes the API route them on the network. A region can be the whole
-# state: region-builder's prepare --network crops every cell under the network's roads (road_cells).
+# The graph comes from one OSM file (region-builder's network-build). sync (network-sync) adds the cells and scores of
+# the regions the network serves, and listing a region in network.json is what makes the API route it on the network.
 #
 #   python tiles.py from-region --region-dir <regions>/city_ma_greater_boston --out <networks>/us_ma --network us_ma
 #   python tiles.py sync --out <networks>/us_ma --region-dir <regions>/city_ma_greater_boston [--region-dir ...]
@@ -41,11 +35,11 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 TILE_RES = 6
-SAMPLE_SIZE = 2000        # baseline cells: 2,000 give the colours of the whole region (docs/routing/baseline-experiment.md)
+SAMPLE_SIZE = 2000        # enough cells to stand for a whole region (docs/routing/baseline-experiment.md)
 WRITERS = 16              # files written at once: on gs:// a file is a request, and one at a time a state's 10,000 took an hour
 TRIES = 3                 # a file that fails is written again (after 5 s, then 10 s) before the error is raised
-GS_TIMEOUT = (300, 60)    # seconds a request to gs:// may take in all, and may wait for an answer: a request on a connection
-                          # the network dropped fails instead of waiting for ever (it once stopped a sync for hours)
+GS_TIMEOUT = (300, 60)    # seconds per gs:// request in total and per read. Without it a request on a dropped
+                          # connection waits forever, which once stalled a sync for hours.
 
 
 def node_tiles(lat, lon, res=TILE_RES) -> np.ndarray:
@@ -59,8 +53,8 @@ def cell_tiles(cells, res=TILE_RES) -> np.ndarray:
 
 
 def split(nodes: pd.DataFrame, edges: pd.DataFrame, res=TILE_RES) -> dict:
-    """{tile: (nodes, edges)} as pyarrow Tables with network-wide numbers in the columns node, edge, u and v. nodes.node
-    must be 0..N-1. Every tile has the same columns and types (taken from the whole graph), so tiles join into one table."""
+    """{tile: (nodes, edges)} as pyarrow Tables that keep the network-wide node, edge, u and v numbers.
+    nodes.node must be 0..N-1. Every tile shares the whole graph's schema, so tiles join into one table."""
     assert (nodes["node"].to_numpy() == np.arange(len(nodes))).all(), "nodes must be numbered 0..N-1 in order"
     edges = edges.reset_index(drop=True)
     if "edge" not in edges:
@@ -145,15 +139,15 @@ def _write_json(data: dict, path: str) -> None:
 
 def write_graph(out, network: str, nodes: pd.DataFrame, edges: pd.DataFrame, restrictions: pd.DataFrame, regions=(),
                 name=None, source=None, res=TILE_RES) -> dict:
-    """Write the graph tiles, the restrictions and network.json (tiles of an earlier graph are removed). Returns
-    network.json's content. A new graph numbers nodes and edges anew: the API must start again to read it."""
+    """Write the graph tiles, restrictions and network.json, removing tiles of an earlier graph. Returns network.json's
+    content. A new graph renumbers nodes and edges, so the API must restart to read it."""
     parts = split(nodes, edges, res)
     _write_parquets({_path(out, "graph", tile, name): table for tile, (n, e) in parts.items()
                      for name, table in (("nodes.parquet", n), ("edges.parquet", e))})
     _remove_others(_path(out, "graph"), set(parts))
     _write_parquet(restrictions, _path(out, "restrictions.parquet"))
     info = {"network": network, "name": name or network, "tile_res": res, "regions": sorted(regions), "source": source,
-            # one metres-per-degree scale for every part of the network (the API's Graph.ref_lat): the nodes' mean latitude
+            # the nodes' mean latitude gives one metres-per-degree scale for the whole network (the API's Graph.ref_lat)
             "ref_lat": float(nodes["lat"].mean()),
             "graph": {"nodes": len(nodes), "edges": len(edges), "km": round(float(edges["length_m"].sum()) / 1000, 1)},
             "tiles": {tile: {"nodes": n.num_rows, "edges": e.num_rows} for tile, (n, e) in parts.items()},
@@ -163,8 +157,8 @@ def write_graph(out, network: str, nodes: pd.DataFrame, edges: pd.DataFrame, res
 
 
 def write_cells(out, cells: pd.DataFrame, res=TILE_RES) -> dict:
-    """cells: h3_index and tile_ok (region-builder's cells.parquet). Writes the cells with an aerial tile, per tile, in place
-    of the ones written before. Returns {tile: cells}."""
+    """Write the cells that have an aerial tile, per tile, replacing earlier ones. cells is region-builder's cells.parquet
+    (h3_index, tile_ok). Returns {tile: cell count}."""
     ok = cells.loc[cells["tile_ok"].astype(bool), ["h3_index"]].drop_duplicates("h3_index").reset_index(drop=True)
     groups = pd.DataFrame({"tile": cell_tiles(ok["h3_index"], res)}).groupby("tile").indices
     _write_parquets({_path(out, "cells", f"{tile}.parquet"): ok.iloc[np.sort(rows)].reset_index(drop=True)
@@ -174,8 +168,8 @@ def write_cells(out, cells: pd.DataFrame, res=TILE_RES) -> dict:
 
 
 def write_scores(out, model_run_id: str, scores: pd.DataFrame, res=TILE_RES) -> dict:
-    """scores: h3_index + the scores (region-builder's scores/<model_run_id>.parquet). Writes them per tile, in place of the
-    ones written before for this model. Returns {tile: cells}."""
+    """Write one model's scores per tile, replacing earlier ones. scores is region-builder's scores/<model_run_id>.parquet.
+    Returns {tile: cell count}."""
     scores = scores.drop_duplicates("h3_index").reset_index(drop=True)
     groups = pd.DataFrame({"tile": cell_tiles(scores["h3_index"], res)}).groupby("tile").indices
     _write_parquets({_path(out, "scores", model_run_id, f"{tile}.parquet"): scores.iloc[np.sort(rows)].reset_index(drop=True)
@@ -185,9 +179,9 @@ def write_scores(out, model_run_id: str, scores: pd.DataFrame, res=TILE_RES) -> 
 
 
 def write_baselines(out, scores: dict, n=SAMPLE_SIZE, seed=0, resample=False) -> dict:
-    """scores: {model_run_id: DataFrame of h3_index + scores}. The sample is drawn once (fixed seed, from the cells some
-    model scored) and kept, so every model is measured on the same cells, unless resample. Writes each model's scores
-    of it, for the models that scored all of it. Returns {model_run_id: cells}."""
+    """Write each model's scores of the baseline sample, for the models that scored all of it. scores maps model_run_id
+    to a DataFrame of h3_index and scores. The sample is drawn once with a fixed seed and kept unless resample, so every
+    model is measured on the same cells. Returns {model_run_id: cell count}."""
     sample_path = _path(out, "baselines", "sample.parquet")
     fs, p = _fs(sample_path)
     if fs.exists(p) and not resample:
@@ -206,8 +200,8 @@ def write_baselines(out, scores: dict, n=SAMPLE_SIZE, seed=0, resample=False) ->
 
 
 def road_cells(out, workers=16) -> list:
-    """Every cell (H3 resolution 10) under the network's roads, once each and sorted: the cells column of the edges of all
-    its tiles (region-builder's prepare --network crops these). Reads only that column, a few tiles at a time."""
+    """Every resolution-10 cell under the network's roads, unique and sorted; prepare --network crops these.
+    Reads only the edges' cells column, a few tiles at a time."""
     info = _read_json(_path(out, "network.json"))
     fs, _ = _fs(out)
 
@@ -221,10 +215,9 @@ def road_cells(out, workers=16) -> list:
 
 
 def sync(out, region_dirs, resample=False) -> dict:
-    """The cells and scores of these regions (region-builder's folders, local or gs://) written per tile, and the regions
-    listed in network.json: from then on the API routes them on the network. It replaces what an earlier sync wrote, so
-    give every region the network serves. The baseline sample stays (resample: draw it again). Returns network.json's
-    content."""
+    """Write the cells and scores of these region folders per tile and list the regions in network.json, which makes the
+    API route them on the network. This replaces what an earlier sync wrote, so pass every region the network serves.
+    The baseline sample is kept unless resample. Returns network.json's content."""
     assert region_dirs, "give at least one region"
     info = _read_json(_path(out, "network.json"))
     names, cells, scores = [], [], {}
@@ -250,7 +243,7 @@ def sync(out, region_dirs, resample=False) -> dict:
 
 
 def from_region(region_dir, out, network: str, name=None, res=TILE_RES) -> dict:
-    """A network made of one region built by region-builder: its graph, cells and every scores file, unchanged."""
+    """A network made of one region-builder region, with its graph, cells and scores unchanged. Used for tests and checks."""
     region_dir = Path(region_dir)
     info = json.loads((region_dir / "region.json").read_text())
     read = lambda rel: pd.read_parquet(region_dir / rel)

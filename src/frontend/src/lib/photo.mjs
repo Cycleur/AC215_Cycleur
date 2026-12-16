@@ -1,7 +1,5 @@
-// A photo attached to a ride's description (the message box's "+"): the browser shrinks it before anything is sent.
-// Two copies: `image` for Gemini to read (the long side at most SEND_SIDE) and `thumb` for the conversation and the ride's
-// history (THUMB_SIDE). Drawing it again on a canvas also leaves out what the file carries besides the picture (the GPS
-// position and the camera of a phone photo).
+// A photo attached to a ride's description, shrunk in the browser before upload: image for Gemini to read, thumb for the
+// conversation and ride history. Redrawing it on a canvas also strips metadata such as a phone photo's GPS position.
 
 export const SEND_SIDE = 1024;
 export const THUMB_SIDE = 320;

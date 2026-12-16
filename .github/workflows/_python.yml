@@ -1,9 +1,6 @@
-# The CI of one Python service, shared by api-service.yml and rag-service.yml (`uses: ./.github/workflows/_python.yml`).
-# - test: install exactly what the service's uv.lock says, run its tests with coverage (what is measured is set by
-#   [tool.coverage.run] in its pyproject.toml), fail below 70%, and put the coverage table on the run's summary page.
-# - image: build the service's Docker image, to show it still builds. Nothing is pushed: deploying is done by hand
-#   (src/deployment), not by CI.
-# Lint is not here: lint.yml checks the whole repo.
+# Shared CI for one Python service, called by api-service.yml and rag-service.yml.
+# Runs the tests from uv.lock with coverage (fails below 70%) and checks that the Docker image still builds.
+# Nothing is pushed here; deploy-gke.yml deploys merges to main. Lint runs separately in lint.yml.
 name: Python service
 
 on:
@@ -15,7 +12,7 @@ on:
         required: true
 
 env:
-  UV_PYTHON: "3.12"            # the Python of the service images
+  UV_PYTHON: "3.12"            # same Python as the service images
 
 jobs:
   test:

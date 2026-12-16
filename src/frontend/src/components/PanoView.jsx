@@ -1,10 +1,7 @@
 'use client';
-// A Mapillary 360-degree panorama to turn around in: drag to look around (let go, it coasts and slows), pinch or the wheel to
-// come closer. Drawn with WebGL: every pixel of the view looks up the point of the equirectangular picture its ray points at
-// (lib/pano.mjs does the same arithmetic, tested). The picture is loaded with CORS, as WebGL needs; where that cannot work
-// (no WebGL, the picture refused, the context lost) onFail() is called and the street viewer shows the picture flat.
-// facing: a ref to the way to face when a new picture opens (degrees from north; null: along its middle), so a walk keeps
-// looking the same way. onTurn(heading, byRider): the way the view faces now, at most about ten times a second while it moves.
+// A Mapillary 360-degree panorama: drag to look around (it coasts on release), pinch or scroll to zoom.
+// A WebGL shader maps each pixel of the view onto the equirectangular picture; lib/pano.mjs has the same maths, tested.
+// Without WebGL, or when CORS refuses the picture or the context is lost, onFail() lets the street viewer show it flat.
 import { useEffect, useRef } from 'react';
 import { reducedMotion } from './spring';
 import { FOV_START, clampPitch, coast, dragged, headingOf, signed, yawFor, zoomed } from '@/lib/pano.mjs';
@@ -55,8 +52,8 @@ function setup(canvas) {
     return { gl, webgl2, size: u('size'), yaw: u('yaw'), pitch: u('pitch'), tanHalf: u('tanHalf') };
 }
 
-// The picture into the texture. It wraps across, so the place where its two ends meet (behind) shows no seam; WebGL 1 can
-// only wrap pictures whose sides are powers of two (Mapillary's 2048 x 1024 are).
+// Load the picture into the texture. It wraps horizontally so there is no seam behind the viewer; WebGL 1 can only wrap
+// power-of-two sizes, which Mapillary's 2048 x 1024 pictures are.
 function upload(g, image) {
     const { gl } = g;
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, image);      // throws for a picture CORS refused
@@ -68,13 +65,15 @@ function upload(g, image) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 }
 
+// facing is a ref to the heading for the next picture, in degrees from north (null faces its middle), so a walk keeps
+// looking the same way. onTurn(heading, byRider) reports where the view faces, at most about ten times a second.
 export default function PanoView({ src, compass, facing, label, onTurn, onLoad, onFail }) {
     const canvas = useRef(null);
-    const engine = useRef(null);                     // {draw, turn, ...}: made once the canvas is there
+    const engine = useRef(null);                     // {show, isLive}, set once WebGL is up
     const latest = useRef({});
     latest.current = { compass, facing, onTurn, onLoad, onFail };
 
-    // WebGL, the gestures and the drawing, made once
+    // Set up WebGL, the gestures and the render loop once
     useEffect(() => {
         const c = canvas.current;
         let g = null;
@@ -155,7 +154,7 @@ export default function PanoView({ src, compass, facing, label, onTurn, onLoad, 
             samples = [];
             const dt = last && first ? last.t - first.t : 0;
             if (wasPinch || !dt || e.timeStamp - last.t > 60 || reducedMotion()) { report('end'); return; }
-            // Coast on at the speed of the finger (degrees per ms), across and up and down apart, slowing as a page does
+            // Coast at the finger's speed in degrees per ms, each axis on its own, slowing like a scrolled page
             const k = view.fov / Math.max(1, c.clientHeight);
             let vYaw = (-(last.x - first.x) / dt) * k, vPitch = ((last.y - first.y) / dt) * k;
             let then = performance.now();
@@ -204,7 +203,7 @@ export default function PanoView({ src, compass, facing, label, onTurn, onLoad, 
         };
     }, []);
 
-    // The picture: loaded with CORS (WebGL may only use pictures the server allows), then shown in place of the last one
+    // Load each picture with CORS, since WebGL can only use pictures the server allows, then swap it in
     useEffect(() => {
         if (!src) return undefined;
         let gone = false;

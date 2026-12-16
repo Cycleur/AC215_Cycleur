@@ -123,10 +123,10 @@ scores (`LIVE_SCORES=off`) and one CPU model pod is kept for the structure.
 
 | In the cluster (namespace `greenpath`) | Copies | Where | What it is |
 |---|---|---|---|
-| `frontend` | 2 | web pool | The page (Next.js); forwards the other `/api/*` calls to the API. Reached from outside through the Gateway |
-| `api-service` | 56 | api pool, 7 per node | Reads the ride with Gemini, plans the routes. One route at a time per pod, so 56 at once (sized for an event of a hundred people or more). Route requests come straight from the Gateway, one rider to one pod |
+| `frontend` | 2–4 (HPA) | web pool | The page (Next.js); forwards the other `/api/*` calls to the API. Reached from outside through the Gateway |
+| `api-service` | 7–56 (HPA) | api pool, 7 per node, 1–8 nodes | Reads the ride with Gemini, plans the routes. One route at a time per pod, so up to 56 at once (an event of a hundred people or more). Route requests come straight from the Gateway, one rider to one pod |
 | `model-service` | 1 | model pool | Scores the cells on 3 CPUs (only for live scores, which are hidden here) |
-| `rag-service` | 2 | web pool | Answers questions with Gemini and Chroma |
+| `rag-service` | 2–4 (HPA) | web pool | Answers questions with Gemini and Chroma |
 | `vector-db` | 1 | web pool | Chroma; restores the knowledge from Cloud Storage when it starts, as on Cloud Run |
 
 Run everything in the deployment container. First time only: push the model image with
@@ -137,8 +137,8 @@ Run everything in the deployment container. First time only: push the model imag
 cd /app/src/deployment/deploy_base && pulumi stack select dev --create && pulumi up --stack dev -y
 # Build and push frontend, api, rag and chroma (tagged by a hash of their files); pin the model image
 cd /app/src/deployment/deploy_images && pulumi stack select dev --create && pulumi up --stack dev -y
-# The network, the cluster and its three node pools (web 3 x e2-standard-2, api 8 x n2-standard-8,
-# model 1 x e2-standard-4), about 10 minutes
+# The network, the cluster and its three node pools (web 3 x e2-standard-2, api 1-8 x n2-standard-8 with the
+# cluster autoscaler, model 1 x e2-standard-4), about 10 minutes
 cd /app/src/deployment/deploy_k8s && pulumi stack select dev --create && pulumi up --stack dev -y
 # Apply k8s/gke with your project's settings and the pinned images, wait, let Firebase sign-in accept the app's
 # address, and print it (https://<the IP with dashes>.sslip.io)
@@ -148,7 +148,7 @@ cd /app/src/deployment && ./scripts/deploy-k8s.sh
 ./scripts/warm-api.sh <region_id> <lat,lon> <lat,lon> [<lat,lon> <lat,lon> ...]
 ```
 
-Watch it with `kubectl -n greenpath get pods -o wide`: 62 pods, 7 API pods on each api node.
+Watch it with `kubectl -n greenpath get pods -o wide`: idle, 13 pods, with the 7 API pods on one api node.
 
 The app is served over HTTPS at `https://<the IP with dashes>.sslip.io` (sslip.io answers that name with the IP, so no
 domain of our own is needed); plain http redirects there. Browsers give a page the rider's location only over https.
@@ -168,10 +168,80 @@ in `deploy_k8s/create_cluster.py` (all within the project's defaults: E2 10 of 2
 | `deploy_k8s/` | The network, Cloud NAT, the cluster, its web, api and model node pools, and Workload Identity |
 | `k8s/base/` | The five workloads, the same on every cluster |
 | `k8s/gke/gateway.yaml` | The Gateway: one public address over HTTPS (http redirects); route requests to the API (a cookie keeps a rider on one pod), the rest to the frontend; a 15-minute timeout |
+| `k8s/base/autoscaling.yaml` | The HPAs: api-service 7–56 copies, frontend and rag-service 2–4, by CPU |
 | `scripts/deploy-k8s.sh` | Pins the images and your settings in an overlay (`.local/`), then applies `k8s/gke` |
+| `scripts/ci-deploy-k8s.sh` | The same for CI: reads the settings back from the running cluster and applies the new images |
 | `scripts/warm-api.sh` | Warms each API pod directly (the Gateway would reach only a few): it plans the rides you give it once |
 | `scripts/destroy-k8s.sh` | Takes the cluster down in the right order |
 
-The cluster bills by the hour, unlike Cloud Run (about 3.5 USD an hour with the 8 api nodes): take it down when you
+The cluster bills by the hour, unlike Cloud Run (about 0.8 USD an hour idle, about 3.5 USD with all 8 api nodes): take it down when you
 are done (about 15 minutes):
 `cd /app/src/deployment && ./scripts/destroy-k8s.sh`. First time only: enable the Kubernetes Engine API.
+
+### Scaling
+
+The pod counts follow the load. A HorizontalPodAutoscaler (`k8s/base/autoscaling.yaml`) adds API pods when their CPU
+passes 60% of what they request, since a route search keeps one CPU busy, and removes them after 5 quiet minutes.
+When the 7 pods on the one api node are not enough, the new pods wait as Pending and the cluster autoscaler adds api
+nodes (up to 8, `deploy_k8s/create_cluster.py`), which takes two or three minutes. A node empties and goes away once
+the HPA scales back down. Before an event, raise the floor ahead of time instead of waiting for the load, then warm the
+pods (`warm-api.sh` above).
+
+```sh
+# Watch the autoscalers, the pods and the nodes (each in its own terminal)
+kubectl -n greenpath get hpa -w
+kubectl -n greenpath get pods -l app=api-service -o wide -w
+kubectl get nodes -l pool=api -w
+
+# Load it: 40 routes at once through the Gateway. TOKEN is a Firebase ID token, the same one warm-api.sh takes as ID_TOKEN
+for i in $(seq 40); do curl -s -o /dev/null -X POST "https://<host>/api/route/plan" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"origin":{"lat":42.3685,"lon":-71.0932},"destination":{"lat":42.3496,"lon":-71.0466},"region_id":"city_ma_boston_big"}' & done; wait
+
+# Or scale by hand for a demo: move the HPA's floor (kubectl scale alone is undone by the HPA within seconds)
+kubectl -n greenpath patch hpa api-service -p '{"spec":{"minReplicas":28}}'   # 4 api nodes
+kubectl -n greenpath patch hpa api-service -p '{"spec":{"minReplicas":7}}'    # back to one node
+```
+
+### Continuous deployment
+
+`.github/workflows/deploy-gke.yml` deploys every merge to `main` that touches the frontend, the API, RAG or `k8s/`.
+It runs the API and RAG tests and the system test again on the merged code, then builds only the images whose
+folder changed, tags them with the commit, pushes them to Artifact Registry and runs `scripts/ci-deploy-k8s.sh`.
+That script reads the project's settings back from the running cluster, applies `k8s/gke` with the new images, waits
+for every rollout and checks the app through the Gateway. The model image is not rebuilt (see above). Deploys run one
+at a time, and one can be started by hand from the Actions tab (Run workflow, optionally rebuilding every image).
+
+The workflow deploys onto a cluster that `deploy-k8s.sh` brought up; it does not create one. GitHub signs in to
+Google Cloud with Workload Identity Federation, so no key is stored in GitHub. Set it up once, from a shell logged in to
+the project (replace `PROJECT_ID`, `PROJECT_NUMBER` and `OWNER/REPO`):
+
+```sh
+gcloud iam service-accounts create github-deploy --project PROJECT_ID
+for role in roles/artifactregistry.writer roles/container.developer; do
+  gcloud projects add-iam-policy-binding PROJECT_ID --role "$role" \
+    --member "serviceAccount:github-deploy@PROJECT_ID.iam.gserviceaccount.com"
+done
+gcloud iam workload-identity-pools create github --project PROJECT_ID --location global
+gcloud iam workload-identity-pools providers create-oidc github --project PROJECT_ID --location global \
+  --workload-identity-pool github --issuer-uri https://token.actions.githubusercontent.com \
+  --attribute-mapping google.subject=assertion.sub,attribute.repository=assertion.repository \
+  --attribute-condition "assertion.repository == 'OWNER/REPO'"
+gcloud iam service-accounts add-iam-policy-binding github-deploy@PROJECT_ID.iam.gserviceaccount.com \
+  --project PROJECT_ID --role roles/iam.workloadIdentityUser \
+  --member "principalSet://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/OWNER/REPO"
+```
+
+Then add these repository variables (Settings, Secrets and variables, Actions, Variables). None of them is secret.
+
+| Variable | Value |
+|---|---|
+| `GCP_PROJECT_ID` | the project ID |
+| `GCP_REGION` | the Artifact Registry region, the same as `GCP_REGION` in `.env` |
+| `GCP_WIF_PROVIDER` | `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github` |
+| `GCP_DEPLOY_SERVICE_ACCOUNT` | `github-deploy@PROJECT_ID.iam.gserviceaccount.com` |
+| `GKE_CLUSTER` | the cluster's name (`pulumi stack output cluster_name` in `deploy_k8s`) |
+| `GKE_LOCATION` | its zone (`pulumi stack output cluster_location`) |
+
+The deploy job runs in the GitHub environment `production`; add required reviewers there if a merge should wait for a
+person before it reaches the cluster.

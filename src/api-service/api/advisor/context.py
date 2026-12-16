@@ -12,8 +12,8 @@ from api.schemas import DIMENSION_NAMES, DIMENSIONS
 
 # The page's names for the route kinds (components/palette.js), so the rider and the advisor mean the same thing
 LABELS = {"shortest": "Shortest", "efficient": "Efficient", "balanced": "Balanced", "preferred": "Best match"}
-# A loop starts and ends at one place: its "shortest" option is the loop planned without the wish, not the shortest ride
-# (another option may well be shorter), and the app calls it the Plain loop
+# For a loop, "shortest" is the loop planned without the wish and another option may well be shorter, so the app calls
+# it the Plain loop
 LOOP_LABELS = {**LABELS, "shortest": "Plain loop"}
 
 SYSTEM = """You are Cycleur's ride advisor. The rider has already chosen a cycling route and asks you about it or about cycling.
@@ -156,12 +156,12 @@ SAME_NOTE = re.compile(r'\[([^\]]+)\]\(#\s*"\1"\)')
 
 
 def tidy(text: str) -> str:
-    """An answer as the rider should see it: a note whose figures only repeat its own words is plain text."""
+    """Turn notes whose figures only repeat their own words back into plain text."""
     return SAME_NOTE.sub(r"\1", text)
 
 
 def note(words: str, figures: str) -> str:
-    """Figures already worded for the answer: the plain words, with the exact figures behind them for hover."""
+    """Plain words with the exact figures behind them, shown on hover."""
     return f'[{words}](# "{figures.replace(chr(34), chr(39))}")'
 
 
@@ -177,8 +177,8 @@ def _words(name: str) -> str:
 SHARE = [(0.05, "hardly any"), (0.2, "a little"), (0.4, "some"), (0.6, "about half"), (0.85, "most"),
          (0.97, "nearly all"), (math.inf, "all")]
 COUNT = [(1, "no"), (4, "a few"), (9, "some"), (16, "quite a few"), (math.inf, "many")]
-# How much of a dimension a route has overall, on the model's yardstick (api/scenery.py: 0 and 1 are its 2nd and 98th
-# percentile); "high" is where scenery.HIGH starts
+# How much of a dimension a route has overall, on the model's yardstick where 0 and 1 are its 2nd and 98th percentiles
+# (api/scenery.py). "high" starts at scenery.HIGH.
 LEVEL = [(0.2, "low"), (0.4, "fairly low"), (0.6, "middling"), (0.8, "high"), (math.inf, "very high")]
 
 
@@ -219,13 +219,13 @@ def street_facts(conditions) -> list[list[str]]:
 
 
 def land(scenery) -> str:
-    """The land along the chosen route (api/scenery.py), one line per dimension: how much overall, how much of the route is
-    high and where (km from the start), all in words."""
+    """Land along the chosen route in words, one line per dimension: the overall level, and how much of the route runs
+    high and where, in km from the start."""
     rows = []
     for name in (n for n in DIMENSION_NAMES if n in scenery):
         s = scenery[name]
         where = " and ".join(f"from km {a / 1000:.1f} to {b / 1000:.1f}" for a, b in s.stretches)
-        # words only: given a share, the answer wrote it out ("30% of the route"), which an estimate does not deserve
+        # words only: given a share, the model quoted it ("30% of the route"), which is too precise for an estimate
         high = f"{_scale(SHARE, s.high_share)} of it" + (f", most of all {where}" if where else "") if s.high_share else "none of it"
         rows.append(f"- {_words(name)} ({DIMENSIONS[name].rstrip('.')}): {_scale(LEVEL, s.level)} overall; high on {high}")
     return ("Land along the chosen route, estimated from satellite images and measured against the many places the model learned "

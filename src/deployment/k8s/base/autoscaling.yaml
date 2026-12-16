@@ -1,0 +1,58 @@
+# Horizontal Pod Autoscalers: the number of copies follows CPU load, so the Deployments set no replicas of their own
+# (an applied replicas field would fight the HPA). model-service and vector-db stay at one copy: the model pod has a
+# node to itself and serves only live scores, which GKE hides, and Chroma holds the knowledge base on a local disk.
+#
+# api-service: a route search keeps one CPU busy for seconds and a copy plans one route at a time, so CPU is the load
+# signal. The floor of 7 fills the one api node that always runs; past that, new copies wait for a new node from the
+# cluster autoscaler (deploy_k8s/create_cluster.py, up to 8 nodes = 56 copies), which takes a few minutes. Before an
+# event, raise the floor ahead of time: kubectl -n greenpath patch hpa api-service -p '{"spec":{"minReplicas":56}}'
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api-service
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api-service }
+  minReplicas: 7
+  maxReplicas: 56
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 60 } }
+  behavior:
+    # Scale up at once, up to 14 copies (two nodes' worth) a minute. Scale down only after 5 quiet minutes, so a pause
+    # between two waves of riders does not remove the copies the next wave needs.
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies: [{ type: Pods, value: 14, periodSeconds: 60 }]
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{ type: Pods, value: 7, periodSeconds: 60 }]
+---
+# frontend and rag-service mostly wait on the network (the API, Gemini, Chroma), so they rarely need more than their
+# two copies. Up to four each still fits the three web nodes, so that pool keeps a fixed size.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: frontend
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: frontend }
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+  behavior:
+    scaleDown: { stabilizationWindowSeconds: 300 }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: rag-service
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: rag-service }
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+  behavior:
+    scaleDown: { stabilizationWindowSeconds: 300 }

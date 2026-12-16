@@ -1,5 +1,5 @@
-"""Offline keyword-based preference parsing for LLM_PROVIDER=mock and unit tests (a ride's wish, a message after a route
-was chosen: preference_parser.get_followup, and a message before a route is ticked: preference_parser.get_triage)."""
+"""Offline keyword-based preference parsing for LLM_PROVIDER=mock and unit tests.
+Covers a ride's wish and the follow-up and triage messages of preference_parser."""
 import json
 import re
 
@@ -36,7 +36,7 @@ def _has(clause: str, word: str) -> bool:
 
 
 def _keywords(text: str) -> tuple[dict, list]:
-    """{dimension: weight entry}, must_have from the words of one description (lower case)."""
+    """Weight entries by dimension, and the must-have list, from one lower-cased description."""
     weights, must_have = {}, []
 
     # Apply negation and soft preferences within each clause.
@@ -83,7 +83,7 @@ def _followup(prompt: str, text: str) -> str:
                       ensure_ascii=False)
 
 
-# A wish that changes the routes on the map rather than describing a ride of its own (preference_parser.get_triage)
+# Words that mark a wish as changing the routes on the map rather than describing a new ride
 BUILDS_ON = ["than", "these", "this one", "this route", "the second", "the third", "更", "这条", "这几条", "第二", "第三"]
 
 
@@ -96,7 +96,7 @@ ROUTE_TOPICS = {"weather": ["weather", "rain", "wind", "forecast", "temperature"
 
 
 def _triage(prompt: str, text: str) -> str:
-    """A message before a route is ticked: a question, or a wish (merged with the earlier one when it builds on the routes)."""
+    """A message before a route is ticked: a question, or a wish merged with the earlier one when it builds on the routes."""
     weights, must_have = _keywords(text)
     shorter = any(_has(text, w) for w in SHORTER)
     longer = any(_has(text, w) for w in LONGER)

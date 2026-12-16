@@ -1,10 +1,10 @@
 """
-Model Service API (FastAPI). Runs on Cloud Run all the time, api-service calls it to get scores. The actual scoring code is in scorer.py.
-Run it locally, then open http://localhost:8080/docs to try each endpoint in the browser (Try it out, pick an image or fill in cells, Execute).
+Model service API on Cloud Run, called by api-service for scores. The scoring itself is in scorer.py.
+Locally, open http://localhost:8080/docs to try the endpoints in the browser.
 
-    GET  /health          is the service ready, which model it uses
-    POST /predict         a batch of H3 cells in, 15 scores per cell out (the real one: images come from the bucket)
-    POST /predict_image   upload one aerial tile (a 256x256 PNG like the collector makes), get 15 scores (for testing)
+    GET  /health          readiness, and which model is loaded
+    POST /predict         H3 cells in, 15 scores per cell out; the tiles come from the bucket
+    POST /predict_image   one uploaded 256x256 aerial PNG in, 15 scores out, for testing
 """
 import json
 import sys
@@ -15,9 +15,9 @@ from threading import Lock
 from fastapi import FastAPI, Request, UploadFile
 from pydantic import BaseModel, Field
 
-import scorer    # importing it already loads the model and the cell index, then every request just uses them
+import scorer    # loads the model and the cell index once, at import
 
-# Max cells per request. Bigger areas are split by api-service into several parts sent at once: one GPU instance works on several parts at a time
+# Max cells per request. api-service splits bigger areas into parts and sends them concurrently.
 MAX_CELLS = 2000
 
 app = FastAPI(title="GreenPath model service")
@@ -33,19 +33,19 @@ def _log_event(fields):
         sys.stdout.flush()
 
 
-# A /predict request looks like this: {"h3_indices": ["8a2802374807fff", ...]} (res 10 H3 ids)
+# Body of /predict: {"h3_indices": ["8a2802374807fff", ...]}, resolution-10 H3 ids
 class PredictRequest(BaseModel):
     h3_indices: list[str] = Field(min_length=1, max_length=MAX_CELLS)
 
 
-# Is the service ready: Cloud Run, --test and you can all use it to check; the answer has the model name, so you can confirm which model is deployed
+# Readiness check for Cloud Run and --test. It also names the model, to confirm what is deployed.
 @app.get("/health")
 def health():
     return {"status": "ok", "run_id": scorer.RUN_ID, "training_id": scorer.TRAINING_ID,
             "targets": scorer.TARGETS, "cells": len(scorer.INDEX), "image_format": scorer.IMAGE_FORMAT, "device": scorer.DEVICE}
 
 
-# The real endpoint: cells in, scores out. Answer: {"run_id", "results": [{"h3_index", "status", "scores"}, ...]}, same order as the request
+# Cells in, scores out: {"run_id", "results": [{"h3_index", "status", "scores"}, ...]} in request order
 @app.post("/predict")
 def predict(req: PredictRequest, request: Request):
     t0 = time.perf_counter()
@@ -59,7 +59,7 @@ def predict(req: PredictRequest, request: Request):
                           "error_type": type(error).__name__, "status_code": 500,
                           "latency_ms": round((time.perf_counter() - t0) * 1000, 2)})
         raise
-    # One JSON log line per request (monitoring): Cloud Run puts it into Cloud Logging automatically, searchable by field, e.g. requests with a lot of cells whose image can't be used
+    # One JSON log line per request. Cloud Logging indexes the fields, e.g. to find requests with many unusable tiles.
     counts = Counter(r["status"] for r in results)
     unscored_count = len(results) - counts["ok"]
     fields.update({f"{name}_ms": round(timings[key] * 1000, 2)
@@ -73,7 +73,7 @@ def predict(req: PredictRequest, request: Request):
     return {"run_id": scorer.RUN_ID, "results": results}
 
 
-# Test endpoint: upload one image and score it directly, skips the cell index
+# For testing: score one uploaded image, bypassing the cell index
 @app.post("/predict_image")
 def predict_image(file: UploadFile):
     return {"run_id": scorer.RUN_ID, "scores": scorer.score_images([file.file.read()])[0]}

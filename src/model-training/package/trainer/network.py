@@ -1,6 +1,7 @@
 """
-The model's "blueprint": how to build the model, preprocess images, save and load weights. Training (task.py) and deployment (the API) both use this one file.
-Checkpoints store the trained encoder layers and head(s). New training uses build_multitask_model (29 outputs); the deployed single-head interface remains build_model. In deployment (scoring only):
+Model definition, preprocessing and weight loading, shared by training (task.py) and the model service.
+Checkpoints hold only the trained encoder layers and heads. Training uses build_multitask_model (29 outputs); build_model
+is the single-head interface. Scoring one tile:
     tf = eval_transform()
     model = build_model(15); load_weights(model, "best_model.pt"); model.eval()
     scores = model(tf(Image.open("tile.png").convert("RGB")).unsqueeze(0))[0]     # 15 scores, each 0 to 1
@@ -10,7 +11,7 @@ import torch
 from torch import nn
 
 BACKBONE = "dinov2_s"
-SOURCE = "vit_small_patch14_dinov2.lvd142m"      # name of the pretrained model DINOv2-S (downloaded automatically the first time, about 90 MB)
+SOURCE = "vit_small_patch14_dinov2.lvd142m"      # pretrained DINOv2-S, downloaded on first use (about 90 MB)
 HEAD_TYPE = "mlp"
 UNFREEZE_BLOCKS = 2
 EXPERIMENT = "dinov2_s-mlp-unfreeze2"
@@ -18,7 +19,7 @@ IMG_SIZE = 224                                    # image size the model sees: t
 PREPROCESSING = "resize 224, timm mean/std"      # saved in config.json
 
 
-# The model itself: an image goes in, the encoder turns it into 384 features, the linear layer computes 15 scores, sigmoid squashes them to 0-1
+# Single-head model: DINOv2 features (384) -> linear head -> sigmoid, so every score is 0 to 1
 class Regressor(nn.Module):
 
     def __init__(self, encoder, head):
@@ -29,9 +30,8 @@ class Regressor(nn.Module):
         return torch.sigmoid(self.head(self.encoder(x)))
 
 
-# Build the model. n_outputs = how many scores the model outputs (15 for us), returns the built model
-# The encoder is the original pretrained DINOv2-S (12 blocks), then a new linear layer on top
-# Freezing / unfreezing only matters for training: training only changes the last 2 blocks and the linear layer, the first 10 blocks stay put. Deployment doesn't train, so these lines do nothing there
+# Pretrained DINOv2-S (12 blocks) with a new linear head of n_outputs. Training only updates the last 2 blocks and the
+# head; the freezing has no effect when scoring.
 def build_model(n_outputs, unfreeze_blocks=2):
     enc = _build_encoder(unfreeze_blocks)
     return Regressor(enc, nn.Linear(enc.num_features, n_outputs))
@@ -40,7 +40,7 @@ def build_model(n_outputs, unfreeze_blocks=2):
 def _build_encoder(unfreeze_blocks=UNFREEZE_BLOCKS):
     enc = timm.create_model(SOURCE, pretrained=True, num_classes=0, img_size=IMG_SIZE)
     for p in enc.parameters():
-        p.requires_grad = False                                                       # freeze everything
+        p.requires_grad = False
     # Do not slice [-0:]: that would accidentally unfreeze every block.
     if unfreeze_blocks:
         for module in (enc.blocks[-unfreeze_blocks:], enc.norm, enc.fc_norm):
@@ -75,14 +75,14 @@ def build_multitask_model():
     return MultitaskRegressor(_build_encoder())
 
 
-# Image preprocessing: resize to 224x224, turn into numbers, normalize (subtract mean, divide by std)
-# Training and deployment must be exactly the same, otherwise scores quietly get worse
+# Preprocessing: resize to 224x224 and normalize with timm's mean and std. Training and deployment must match exactly,
+# or the scores quietly get worse.
 def preprocessing_config(encoder=None):
     enc = encoder if encoder is not None else timm.create_model(
         SOURCE, pretrained=False, num_classes=0, img_size=IMG_SIZE)
     cfg = timm.data.resolve_data_config({}, model=enc)
     cfg["crop_pct"] = 1.0                            # no cropping
-    cfg["input_size"] = (3, IMG_SIZE, IMG_SIZE)     # default is 518, change to 224 (3 RGB channels)
+    cfg["input_size"] = (3, IMG_SIZE, IMG_SIZE)     # DINOv2 defaults to 518
     return cfg
 
 
@@ -101,7 +101,7 @@ def trained_weights(model, names):
     return {k: v.cpu() for k, v in model.state_dict().items() if k in names}
 
 
-# Put best_model.pt onto the built model, and check that none of the trained parts are missing
+# Load best_model.pt into a built model and check that no trained layer is missing
 def load_weights(model, path):
     ck = torch.load(path, map_location="cpu", weights_only=False)
     res = model.load_state_dict(ck["weights"], strict=False)       # frozen encoder weights come from the original pretrained source

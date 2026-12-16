@@ -1,10 +1,7 @@
 """Cycleur console: who uses the app, who has an account, what they ask, and how the cluster is doing.
-
-Read only, and outside the serving path: it runs on your own computer (console.sh) and reads Firestore, Firebase Auth,
-Cloud Logging and the GKE control plane with your gcloud login. It never calls the API or the pods that serve riders,
-and it makes only reads (GET, list, query), so it cannot change a record or slow a ride.
-
-Standard library only, so it runs in the deployment image without installing anything.
+Read only and off the serving path: it runs on your computer with your gcloud login, never calls the API or the rider
+pods, and only reads, so it cannot change a record or slow a ride. Standard library only, so the deployment image
+runs it as is.
 """
 import base64
 import datetime as dt
@@ -38,7 +35,7 @@ _cache = {"at": 0.0, "data": None}
 _lock = threading.Lock()
 
 
-# ---- Google APIs, read only -------------------------------------------------------------------------------------
+# Google APIs, read only
 
 def token():
     if time.time() > _token["until"]:
@@ -139,8 +136,8 @@ KUBE_HOST = Path("/root/kubeconfig-host")  # console.sh mounts .local/kubeconfig
 
 
 def fresh_kubeconfig():
-    """deploy-k8s.sh rewrites .local/kubeconfig when the cluster is made again (new address, new certificate):
-    take the new one instead of asking a cluster that is gone. kubectl reads a writable copy, so it can keep its cache."""
+    """Pick up .local/kubeconfig after deploy-k8s.sh rewrites it for a recreated cluster, so kubectl never asks a cluster
+    that is gone. kubectl reads a writable copy so it can keep its cache."""
     target = Path(os.environ.get("KUBECONFIG", ""))
     if not (KUBE_HOST.is_file() and target.name):
         return
@@ -159,7 +156,7 @@ def kubectl(*args):
     return out.stdout
 
 
-# ---- Shaping --------------------------------------------------------------------------------------------------
+# Shaping the data for the page
 
 def ms(text):
     return dt.datetime.fromtimestamp(int(text) / 1000, dt.timezone.utc).isoformat() if text else None
@@ -330,7 +327,7 @@ def collect():
     return data
 
 
-# ---- Server: localhost only (console.sh publishes the port on 127.0.0.1) -------------------------------------------
+# The server binds 0.0.0.0 inside the container, but console.sh publishes the port on 127.0.0.1 only
 
 PAGE = Path(__file__).parent / "index.html"
 

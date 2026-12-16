@@ -1,5 +1,5 @@
-"""A road graph read into arrays (road_graph.from_tables, which network.py uses for its tiles): the same streets as in the
-Parquet files, without a Python object per edge."""
+"""road_graph.from_tables, which network.py uses for its tiles, must keep every street of the Parquet files in arrays
+instead of a Python object per edge."""
 import random
 
 import numpy as np

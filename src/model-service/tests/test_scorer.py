@@ -1,4 +1,4 @@
-"""How scorer.py finds each cell's tile and scores it (stand-ins: conftest.py)."""
+"""Tests for how scorer.py finds each cell's tile and scores it, using the stand-ins in conftest.py."""
 import io
 import time
 
@@ -23,7 +23,7 @@ def test_a_usable_tile_wins_when_a_cell_is_in_two_files():
 
 
 def test_a_region_tile_wins_over_the_dataset_tile_of_the_same_cell(bucket):
-    # region r2 has cell a too, with its own (black) tile: the region's is newer and makes its precomputed scores
+    # Region r2 also has cell a, with a black tile. The region's tile is newer and matches its precomputed scores.
     bucket.put("regions/r2/cells.parquet", cells(("a", "tiles/b.png", True, None)))
     scorer.INDEX = scorer.load_index()
     assert scorer.score_cells(["a"])[0]["scores"]["score_0"] == 0.0
@@ -49,7 +49,7 @@ def test_with_webp_a_region_cell_is_scored_from_its_webp_and_a_cell_without_one_
     region_with_webp(bucket)
     monkeypatch.setattr(scorer, "IMAGE_FORMAT", image_format)
     scorer.INDEX = scorer.load_index()
-    f, g, a = scorer.score_cells(["f", "g", "a"])                    # a: a dataset cell, which has no WebP: always its PNG
+    f, g, a = scorer.score_cells(["f", "g", "a"])                    # a is a dataset cell, so always its PNG
     assert (f["scores"]["score_0"], g["scores"]["score_0"], a["scores"]["score_0"]) == (f_score, 1.0, 1.0)
 
 
@@ -75,7 +75,7 @@ def test_images_are_scored_in_batches(monkeypatch):
 
 
 def test_the_model_gets_exactly_the_input_of_the_training_preprocessing(monkeypatch):
-    # resize on the CPU, ToTensor and Normalize on the device for the whole batch: the same numbers, bit for bit
+    # Resize on the CPU, then ToTensor and Normalize on the device, must match training bit for bit
     training = Compose([Resize(3), ToTensor(), Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])])
     for name, value in zip(("IMAGE_STEPS", "MEAN", "STD"), scorer.split_transform(training)):
         monkeypatch.setattr(scorer, name, value)

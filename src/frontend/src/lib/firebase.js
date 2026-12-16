@@ -1,16 +1,14 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { EmailAuthProvider, getAuth, GoogleAuthProvider, linkWithPopup, linkWithRedirect, reauthenticateWithCredential, reauthenticateWithPopup, signInWithPopup, signInWithRedirect } from 'firebase/auth';
 
-// Sign-in runs through this site's own /__/auth (next.config.js forwards it to the project's firebaseapp.com), so Google's
-// sign-in and the app share one site and a browser that blocks third-party storage (Safari, every browser on an iPhone)
-// cannot cut the way back. Plain-http hosts (local development) keep the firebaseapp.com helper from the build.
+// Sign-in runs through this site's /__/auth, proxied by next.config.js, so browsers that block third-party storage
+// (Safari, every iPhone browser) can still finish it. Plain-http hosts in local development keep firebaseapp.com.
 export function authDomainFor(location, fallback) {
     return location?.protocol === 'https:' && location.host ? location.host : fallback;
 }
 
-// Phones and tablets sign in by going to Google's page and coming back, not in a popup: an iPhone opens the popup as a new
-// tab (Chrome) or in Safari outside an app added to the home screen, and the page that opened it can lose track of it.
-// Only where sign-in runs through this site (above): the way back must not depend on another site's storage.
+// Phones and tablets sign in by redirect, not popup: an iPhone opens the popup as a separate tab and the opener can lose
+// track of it. Only where sign-in runs through this site, so the way back never depends on another site's storage.
 export function signsInByRedirect(location, navigator) {
     const ua = navigator?.userAgent || '';
     const handheld = /iPhone|iPad|iPod|Android/i.test(ua) || (/Macintosh/.test(ua) && navigator?.maxTouchPoints > 1);

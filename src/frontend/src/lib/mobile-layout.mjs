@@ -1,18 +1,15 @@
 export const PHONE_QUERY = '(max-width: 600px)';
-// The phone's conversation (MobileRideSheet) is one card over the map with the message box at its foot, closed or open:
-//   closed: the news line (what is happening, or what was said last) over the message box, the two floating as one card;
-//   half:   about half the screen, the map keeping the rest (where new routes are shown, to be compared on the map);
-//   full:   as tall as what is in it, up to just under the ride's points at the top; the messages scroll inside.
-// Open, it is never taller than what is in it, so with a few lines half and full are one height.
+// Heights of the phone's conversation card (MobileRideSheet). Closed shows the news line over the message box; half
+// leaves the map the rest of the screen for comparing routes; full reaches just under the ride's points. Open, the card
+// is never taller than its content, so with only a few lines half and full are the same.
 export const SHEET_HALF = 0.5;
 export const FLICK = 0.45;      // px per ms: let go faster than this, the card goes on at least one height that way
 const PROJECT_MS = 200;         // let go while moving, it settles near where that speed would carry it in this long
 const MIN_GAP = 48;             // two heights closer than this are one
 const NOTHING = 24;             // less than this above the closed card: nothing to open
 
-// The card's heights in pixels. bottom: where its bottom edge is (y, from the top of the screen); clear: the y its top stays
-// below (the ride's points); closed: its height closed (the news line and the message box, measured); open: the height
-// that shows all of it (its top bar, every line, the message box); layout: the screen's height.
+// The card's heights in pixels. bottom is the y of its bottom edge and clear the y its top must stay below. closed and
+// open are its measured heights when closed and with everything shown; layout is the screen's height.
 export function sheetHeights({ bottom, clear = 0, closed, open = Infinity, layout }) {
     const full = Math.max(closed, Math.min(open, bottom - clear));
     return { closed, half: Math.min(full, Math.max(Math.round(layout * SHEET_HALF), closed)), full };

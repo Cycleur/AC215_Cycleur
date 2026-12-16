@@ -39,8 +39,8 @@ def _events(turn):
             if turn["request"] is not None:
                 answer = loop.run(turn["request"], default_model(), TOOLS, emit)
             else:
-                # No route ticked: the knowledge base answers, with server-owned persistence. no_route: questions about
-                # the weather, sunset, hills or traffic are sent back to the map (rag-service NO_ROUTE_INSTRUCTION).
+                # No route ticked, so the knowledge base answers; the turn is still saved here. With no_route set, it
+                # sends weather, sunset, hill and traffic questions back to the map (rag-service NO_ROUTE_INSTRUCTION).
                 reply = forward("/chat", {"question": turn["public"].message, "n_results": 5, "no_route": True})
                 answer = {"type": "answer", "text": reply.get("answer"), "sources": reply.get("sources", [])}
             finished = [{**step, "live": False} for step in steps.values()]

@@ -1,8 +1,7 @@
-# model-service: tests with coverage, and the Docker image, when the scoring service changes. The same two jobs as
-# _python.yml, written out because of two differences:
-# - the tests install the small CPU build of torch (--no-sources skips the CUDA index in pyproject.toml), not the
-#   CUDA build of the image, which is gigabytes; the tests use a tiny stand-in network anyway (tests/conftest.py);
-# - the image needs artifacts/network.py, which is not in git: it is the training network, copied from model-training.
+# Tests and image build for model-service. Written out instead of using _python.yml for two reasons. The tests install
+# the small CPU build of torch rather than the multi-gigabyte CUDA one (--no-sources skips the CUDA index), since they
+# use a tiny stand-in network anyway. And the image needs artifacts/network.py, which is not in git and is copied
+# from model-training.
 name: model-service
 
 on:

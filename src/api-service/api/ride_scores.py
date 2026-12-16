@@ -1,10 +1,5 @@
-"""Live scores of a ride, kept a while after it was planned, so a follow-up message can change its chosen route
-(POST /route/refine) without scoring the cells again.
-
-Live scores are never kept in score_cache (each live request really asks the Model Service). These are kept per ride, keyed by
-the ride's id in the app and its prepared area, and read only by that ride's own refine requests. In memory: the API runs as
-one instance, and a restart or an idle instance only means the ride has to be planned again. Precomputed scores need none
-of this: score_cache already has them.
+"""Live scores of recent rides, so a follow-up message (POST /route/refine) can re-route without scoring the cells again.
+Kept in memory per ride and never in score_cache; losing them on a restart only means planning the ride again.
 """
 import threading
 import time
@@ -20,7 +15,7 @@ _lock = threading.Lock()
 
 
 def keep(key: tuple, scores: dict) -> None:
-    """scores: {h3 cell: 15 raw scores, NaN for none}."""
+    """Keep a ride's scores, given as {h3 cell: 15 raw scores, NaN where missing}."""
     ids = list(scores)
     matrix = np.array([scores[c] for c in ids], dtype=np.float32).reshape(len(ids), -1)
     with _lock:
@@ -31,8 +26,8 @@ def keep(key: tuple, scores: dict) -> None:
 
 
 def get(key: tuple, cell_ids: list[str]) -> np.ndarray | None:
-    """The kept scores of these cells (NaN rows for cells not kept), or None when the ride has none (expired or never kept).
-    Reading counts as a use: the scores are kept KEEP_S longer."""
+    """Kept scores for these cells, with NaN rows for cells not kept, or None if the ride has none or they expired.
+    Reading resets the KEEP_S timer."""
     with _lock:
         kept = _kept.get(key)
         if kept is None or time.monotonic() - kept[0] > KEEP_S:

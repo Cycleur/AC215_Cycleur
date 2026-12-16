@@ -1,26 +1,9 @@
-"""Loops through places: find the places that fit the preference first, then decide the shape.
+"""Loops through places: find the places that fit the preference first, then decide the loop's shape.
+Polygon loops (loops.py) fix the shape first, so none fits when the good roads lie elsewhere or water is in the way.
+Here every visit of 1 to 3 places on good stretches is ranked by how well its legs fit, and the best are routed as rides.
 
-The polygon loops of loops.py fix the shape first (a polygon in each of loops.HEADINGS directions) and then look for good roads
-near it; when the good roads lie elsewhere, or water or a barrier is in the way, none of them fits. Here:
-
-  1. places   up to N_PLACES nodes on stretches of good road (attractors.stretches), spread out, that a loop of the length
-              asked for can reach (the ride out and back through the node between REACH of the length)
-  2. legs     the cheapest leg between every two of them and the start, at sensitivity LEG_S (good roads where they are
-              cheap): one Dijkstra per place
-  3. order    every visit of 1 to 3 places whose legs add up to LENGTH of the length, ranked by how well its roads fit, less
-              the share ridden twice and the length error; the best REFINE that do not share most of their roads
-  4. route    each of those again as a ride through its places (loops.ride_path: legs avoid the roads already used)
-
-Without a preference (every mismatch the same) the places are spread over the area instead (farthest first): a loop of about
-the right length where no polygon fits (route_search.prepare_loop).
-
-A ride often goes up a road and comes back the same way, or beside it (a tail): trim() cuts a road ridden and at once ridden
-back, untail() a part of the ride that leaves a place, mostly runs beside itself and comes back to that place, when a short
-road joins its ends. tail_m() measures the longest tail left; route_search picks the loops with it (TAIL_WEIGHT).
-
-Measured on 66 starts in greater Boston (6, 10, 15 and 25 km, four preferences, 1028 rides): the best loop offered fits the
-preference better than the polygon loops alone, loops exist for the 35 % of 6 km starts where no polygon loop has the length,
-and 1-2 % of the best loops keep a tail longer than 600 m. It takes about 1.7 times the time of the polygon loops alone."""
+Measured on 66 starts around Boston, 1028 rides: a better fit than polygon loops alone, loops for the 35 % of 6 km starts
+that had none, about 1.7 times the time, and 1-2 % of the best loops still keep a tail over 600 m."""
 import heapq
 
 import numpy as np
@@ -41,16 +24,16 @@ SAME_ROADS = 0.75        # two visits sharing this share of their roads are the 
 REFINE = 8               # visits routed again as rides
 
 MIN_ROUNDNESS = 0.10     # a loop offered is at least this round (loops.MIN_ROUNDNESS is for polygon loops)
-MAX_DOUBLED = 0.15       # ... and at most this share of it runs beside another part of it (doubled())
-MAX_TAIL_M = 300.0       # a tail up to this long costs nothing ...
-TAIL_WEIGHT = 0.2        # ... a longer one this much match per kilometre beyond it
+MAX_DOUBLED = 0.15       # and at most this share of it runs beside another part of itself, see doubled()
+MAX_TAIL_M = 300.0       # a tail up to this long costs nothing
+TAIL_WEIGHT = 0.2        # a longer one costs this much match per km beyond MAX_TAIL_M
 
-STEP_M = 15.0            # untail: spacing of the points a ride is compared with itself at
-BESIDE_M = 40.0          # two points of a ride this close (and not neighbours along it) are the same way twice
+STEP_M = 15.0            # untail compares the ride with itself at points this far apart
+BESIDE_M = 40.0          # two points this close, and not neighbours along the ride, are the same way twice
 CLOSE_CUT_M = 80.0       # a tail begins and ends at places at most this far apart
 CONNECT_M = 100.0        # the road that joins them after the cut is at most this long
 TAIL_SHARE = 0.5         # share of the cut part that must run beside itself
-MAX_TAIL = 0.35          # of the ride: no longer part is cut
+MAX_TAIL = 0.35          # share of the ride; no longer part is cut
 MIN_PART_M = 60.0        # a part shorter than this along the ride is not a tail
 
 
@@ -159,7 +142,7 @@ def through_places(graph: Graph, s: int, allowed: np.ndarray, edge_mis: np.ndarr
 
 
 def trim(edges, nodes, leg_of):
-    """Cut the spurs: a road ridden and at once ridden back. (edges, nodes, leg_of) without them."""
+    """Cut spurs, where a road is ridden and at once ridden back. Returns (edges, nodes, leg_of) without them."""
     ke, kn, kl = [], [nodes[0]], []
     for e, node, leg in zip(edges, nodes[1:], leg_of):
         if ke and ke[-1] == e:
@@ -174,8 +157,8 @@ def trim(edges, nodes, leg_of):
 
 
 class Roads:
-    """The arcs a bike may ride, for the very short searches that join the ends of a cut (a plain Dijkstra that stops at
-    `limit` metres)."""
+    """The arcs a bike may ride, for the very short searches that join the ends of a cut.
+    A plain Dijkstra that stops at `limit` metres."""
 
     def __init__(self, graph: Graph, allowed: np.ndarray):
         direction = road_graph.one_way(graph)
@@ -207,9 +190,9 @@ class Roads:
 
 
 def untail(graph: Graph, roads: Roads, nodes, edges):
-    """Cut the tails: a part of the ride that leaves a place, mostly runs beside itself (back the same way, on the road next
-    to it, over the other side of a bridge, or round a small block and back) and returns to that place, when the two ends
-    are one junction or a short road (CONNECT_M) joins them. (nodes, edges); the start and the end stay."""
+    """Cut tails: parts of the ride that leave a place, mostly run beside themselves and come back, such as back along the
+    next road or round a small block. A tail is cut when its ends are one junction or a road of at most CONNECT_M joins
+    them. Returns (nodes, edges); the start and the end stay."""
     for _ in range(4):                                       # a cut can reveal another one
         xy = np.array(graph.route_coords(nodes, edges)) * [graph.kx, graph.ky]
         along = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]

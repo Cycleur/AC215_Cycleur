@@ -1,11 +1,11 @@
 import os
 from pathlib import Path
 
-# Regions come from tests/data/regions (Boston's region.json, graph, scores and cells) instead of the bucket, and the network
-# that serves Boston from tests/data/networks/boston (its graph cut into resolution-7 tiles); set before api is imported
+# Read regions and networks from the Boston fixtures in tests/data instead of the bucket.
+# These must be set before api is imported.
 os.environ.setdefault("REGIONS_ROOT", str(Path(__file__).parent / "data" / "regions"))
 os.environ.setdefault("NETWORKS_ROOT", str(Path(__file__).parent / "data" / "networks"))
-# The model's yardstick: 1,000 cells drawn from the current model's validation predictions (predictions.parquet)
+# Yardstick: 1,000 cells sampled from the model's validation predictions
 os.environ.setdefault("YARDSTICK_FILE", str(Path(__file__).parent / "data" / "yardstick.parquet"))
 
 import pytest  # noqa: E402
@@ -13,8 +13,8 @@ import pytest  # noqa: E402
 from api import regions, routing, score_cache  # noqa: E402
 from test_rides import database  # noqa: E402, F401  (the Firestore fake, for every test file that saves rides or memories)
 
-# The test regions and networks hold the scores of the model they were made with; data/baselines/manifest.json names the
-# model the app serves, which changes with every new model
+# Pin the model the test data was scored with. The served model comes from data/baselines/manifest.json and changes
+# with every release.
 regions.MODEL_RUN_ID = "dinov2_s-linear-seed42-ebcc811f"
 
 
@@ -28,7 +28,7 @@ def empty_score_cache():
 
 @pytest.fixture(autouse=True)
 def fresh_prepare():
-    """A graph one test prepared must not stand in for the (often monkeypatched) graph of the next."""
+    """A graph prepared by one test must not leak into the next, which often monkeypatches its own."""
     routing.clear_prepared()
     yield
     routing.clear_prepared()

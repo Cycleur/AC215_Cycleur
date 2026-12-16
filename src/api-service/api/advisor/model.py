@@ -1,14 +1,11 @@
 """The advisor's model: one Gemini call per loop turn, with tools. LLM_PROVIDER=mock swaps in an offline stand-in.
 
-api/llm.py stays as it is (one call, JSON out, for preference parsing); the advisor needs several calls and tool calls.
-ADVISOR_MODEL (and ADVISOR_LOCATION) choose the advisor's model on their own, for a model tuned to the advisor's way of
-speaking; without them it uses GEMINI_MODEL and GEMINI_LOCATION like the rest. Never point GEMINI_MODEL at such a model: the
-preference parser, the follow-up and the triage (api/preference_parser.py) must keep the base model's JSON answers.
+ADVISOR_MODEL and ADVISOR_LOCATION select a tuned model for the advisor alone. Never point GEMINI_MODEL at it, because
+the preference parser (api/preference_parser.py) needs the base model's JSON answers.
 
-A tuned model is served from an endpoint of its own, which can be slow at times, fail, or be taken down. So a call to it gets
-at most TUNED_TIMEOUT_S; when it fails or takes longer, the base model answers the same call, and the tuned model is skipped
-for TUNED_PAUSE_S (so that every turn does not wait for it again). A turn may switch models between two calls: each accepts
-the other's turns, thought signatures included (checked both ways on the tuned gemini-3.1-flash-lite, December 2026)."""
+The tuned endpoint can be slow or go down, so a call to it that fails or exceeds TUNED_TIMEOUT_S is answered by the base
+model instead. Switching mid-turn is safe: each model accepts the other's turns and thought signatures (checked both
+ways on the tuned gemini-3.1-flash-lite)."""
 import json
 import os
 import time
@@ -21,9 +18,9 @@ from api.llm import GENERATIVE_MODEL
 from api.logging import log_event
 
 MIN_TIMEOUT_S = 10      # Vertex AI rejects shorter server deadlines
-# A call to the tuned model normally takes 1-2 s (December 2026); after this long the base model answers instead
+# The tuned model normally answers in 1-2 s; after this long the base model answers instead
 TUNED_TIMEOUT_S = float(os.getenv("ADVISOR_TUNED_TIMEOUT_S", "12"))
-TUNED_PAUSE_S = float(os.getenv("ADVISOR_TUNED_PAUSE_S", "300"))     # the tuned model is not asked for this long after it failed
+TUNED_PAUSE_S = float(os.getenv("ADVISOR_TUNED_PAUSE_S", "300"))     # skip the tuned model this long after it fails
 
 
 @dataclass

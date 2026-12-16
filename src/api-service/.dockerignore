@@ -1,7 +1,5 @@
-# Things left out of the image at build time (works like .gitignore, but for Docker).
-# Background: ADD . /app in the Dockerfile puts the whole api-service folder into the image.
-#             The files below are caches or system files made automatically when running locally. The image doesn't need them, so leaving them out keeps the image cleaner and the build faster.
-# During development docker-compose mounts the code into the container. The mount is not affected by this file, only the built image is.
+# Left out of the image by ADD . /app: local caches and system files the image doesn't need.
+# Only the built image is affected; the docker-compose dev mount still sees everything.
 
 # Caches Python makes automatically at runtime
 __pycache__/

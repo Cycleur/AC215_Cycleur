@@ -1,6 +1,5 @@
 // The areas the app covers, from the API's regions: {region_id, name, bbox: [west, south, east, north], timezone, outline}.
-// outline is the shape of a whole state (a GeoJSON MultiPolygon, lon/lat, made by region-builder), or null for a region made
-// from a box: that region is its box. The map draws the outlines (dashed) and takes start and destination points inside them.
+// outline is a state's GeoJSON MultiPolygon in lon/lat, or null for a region that is just its box.
 
 // The rings of a region in Leaflet's order ([lat, lng]): its outline's polygons, else its box
 export function rings({ bbox: [w, s, e, n], outline }) {
@@ -35,8 +34,8 @@ export function areasOf(regions) {
 // The largest area that holds all the given points (undefined if none does)
 export const areaOf = (areas, ...points) => areas.find(a => points.every(p => holds(a, p)));
 
-// Where to search a typed place: {regionIds, near}. The area of `point` (a point already set, or the middle of the map),
-// with the places near that point first; when no area holds it (the map shows a whole country), every area, unranked.
+// Where to search a typed place: {regionIds, near}. Searches the area holding point, a set point or the map's centre, and
+// ranks places near it first. If no area holds it, every area is searched, unranked.
 export function searchArea(areas, point) {
     const area = point && areaOf(areas, point);
     if (area) return { regionIds: [area.region_id], near: { lat: point.lat, lng: point.lng } };

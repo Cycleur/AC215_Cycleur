@@ -1,28 +1,6 @@
-"""Road networks of a whole state, stored in tiles, of which a ride reads only the part it needs.
-
-Built by src/region-builder with src/routing-graph/tiles.py (the format is described there) in
-gs://<bucket>/networks/<network>/. Tiles are H3 cells (resolution 6, about 36 km2). Every region the app serves is listed in
-a network's network.json and routed on that network: the API has no other road graph, and a region no network lists is not
-served (not in /regions, UnknownGraphError for a ride or a place search).
-
-For a ride, area() joins the tiles around the two points into one Graph, the same kind of graph route_search works on:
-  1. the tiles on the line between the two points, and one ring of tiles around them;
-  2. the shortest route on those, of length L;
-  3. every tile that touches the ellipse in which a route of the allowed length can lie (sum of the straight distances to
-     the two points at most (1 + detour) x L), and one ring around them. A straight line is never longer than a road, so
-     no allowed route leaves these tiles. Adding tiles can only shorten L, and so shrink the ellipse: one step is enough.
-A ride whose tiles hold more than NETWORK_MAX_RIDE_NODES road nodes (network.json lists each tile's) is refused before any
-of them is read (NoRouteError too_large): its graph would not fit in the API's memory.
-Nothing is read ahead: the tiles of a ride are read when the ride is planned, READ_THREADS files at a time. Tiles and joined
-graphs are kept in memory (least recently used first out; NETWORK_MAX_TILES tiles, NETWORK_MAX_NODES nodes). network.json
-lists the tiles that have cells and, per model, scores (cell_tiles, score_tiles): the files of other tiles are not looked
-for. Each request's log says how many tiles it read and how long that took (graph_tiles_read, graph_read_ms, ...).
-
-Colours and matches are measured against the model's yardstick (api/yardstick.py), not against the network: the
-baselines/ folder that tiles.py writes is not read by the API.
-
-NETWORKS_ROOT=<folder> reads the same layout from disk (the tests: tests/data/networks). Without it, networks come from the
-bucket, unless REGIONS_ROOT is set (regions from disk): then there are no networks, and no region is served.
+"""Statewide road networks stored in H3 tiles of resolution 6, from which each ride reads only the part it needs.
+A region is served only if some network.json lists it; the format is described in src/routing-graph/tiles.py.
+Tiles are read when a ride is planned, never ahead, and kept in memory. NETWORKS_ROOT=<folder> reads them from disk.
 """
 import json
 import math
@@ -48,21 +26,19 @@ from api.road_graph import Graph, NoRouteError
 from api.schemas import DIMENSION_NAMES, TileScore
 
 ROOT = os.getenv("NETWORKS_ROOT")
-MAX_TILES = int(os.getenv("NETWORK_MAX_TILES", "400"))   # graph tiles kept in memory (a tile is a few MB)
+MAX_TILES = int(os.getenv("NETWORK_MAX_TILES", "400"))   # graph tiles kept in memory, a few MB each
 MAX_GRAPHS = 4                  # joined graphs kept (one per set of tiles)
-# Nodes of the joined graphs kept, here and in routing's prepared rides (about 650 bytes a node: a ride across Greater
-# Boston joins about a million). The newest graph is always kept.
+# Joined-graph nodes kept here and in routing's prepared rides, about 650 bytes each. A ride across Greater Boston joins
+# about a million. The newest graph is always kept.
 MAX_NODES = int(os.getenv("NETWORK_MAX_NODES", "3000000"))
-# The most road nodes one ride may join. Planning a ride takes about 1 GB per million nodes at its peak (measured on the
-# Massachusetts network, December 2026: 64 km Boston-Worcester 2.1 million nodes, 2.7 GB; a 200 km loop through Worcester
-# and Taunton 5.1 million, 4.9 GB). 4 million is a ride of about 140 km (Boston-Springfield, 3.6 million), or the densest
-# 300 tiles around Boston: with the caches above it stays within the API's 8 GiB.
+# Most road nodes one ride may join, so that with the caches above it stays within the API's 8 GiB. Planning peaks at
+# about 1 GB per million nodes: Boston-Worcester, 64 km, joins 2.1 million and peaks at 2.7 GB. 4 million is about 140 km.
 MAX_RIDE_NODES = int(os.getenv("NETWORK_MAX_RIDE_NODES", "4000000"))
 TOO_LARGE = "This ride covers too large an area for us to plan. Try a shorter ride, or stops closer together."
 MAX_CELL_TILES = 400            # tiles of cells with imagery, and of scores, kept
 EXTRA_RINGS = 3                 # rings of tiles added when the two points are not yet joined, before giving up
-SAMPLE_M = 1000.0               # spacing of the points that find the tiles under the ellipse (a tile is about 3.5 km across)
-READ_THREADS = 16               # files read at the same time (reading waits on the network, not on the CPU)
+SAMPLE_M = 1000.0               # spacing of the points that find the tiles under the ellipse; a tile is about 3.5 km across
+READ_THREADS = 16               # parallel file reads; reading waits on the network, not the CPU
 NODE_COLUMNS = ["node", "lon", "lat", "signal"]
 EDGE_COLUMNS = ["edge", "u", "v", "length_m", "cells", "coords", *road_graph.ATTRIBUTES]
 
@@ -107,7 +83,7 @@ def _note_read(kind: str, count: int, started: float) -> None:
 def _names() -> list[str]:
     if ROOT:
         return sorted(p.parent.name for p in Path(ROOT).glob("*/network.json"))
-    if regions.ROOT:
+    if regions.ROOT:                # regions from disk but no NETWORKS_ROOT: nothing is served
         return []
     try:
         blobs = regions._bucket().list_blobs(prefix="networks/", match_glob="networks/*/network.json")
@@ -134,7 +110,7 @@ def _served() -> dict:
 
 
 def of_region(region_id: str) -> "Network | None":
-    """The network that serves this region, or None (no network lists it: the region is not served)."""
+    """The network that serves this region, or None if no network lists it."""
     if not re.fullmatch(r"[a-z0-9_]+", region_id):
         return None
     return _served().get(region_id)
@@ -168,6 +144,8 @@ def _cache_put(cache: OrderedDict, key, value, limit: int):
 
 
 class Network:
+    """One statewide network: its tile index, plus in-memory caches of tiles, joined graphs, imagery lists and scores."""
+
     def __init__(self, network_id: str):
         data = _read(network_id, "network.json")
         if data is None:
@@ -175,11 +153,11 @@ class Network:
         self.id, self.info = network_id, json.loads(data)
         self.res = int(self.info["tile_res"])
         self.tiles = frozenset(self.info["tiles"])
-        # road nodes per tile, as network.json lists them (a tile also counts the far ends of its edges); none in an old one
+        # Road nodes per tile from network.json, counting the far ends of its edges; empty for older files
         listed = self.info["tiles"]
         self.tile_nodes = ({t: int(v["nodes"]) for t, v in listed.items() if isinstance(v, dict) and "nodes" in v}
                            if isinstance(listed, dict) else {})
-        # The tiles with cells, and per model with scores; None (look for every tile) in a network.json written before
+        # Tiles with cells, and per model with scores; None in older files, meaning look in every tile
         self.cell_tiles = frozenset(self.info["cell_tiles"]) if "cell_tiles" in self.info else None
         self.score_tiles = ({run: frozenset(t) for run, t in self.info["score_tiles"].items()}
                             if "score_tiles" in self.info else None)
@@ -190,7 +168,7 @@ class Network:
         self._rules = None
         self._lock = threading.RLock()
 
-    # ---------- the graph ----------
+    # The road graph.
 
     def _read_tile(self, tile: str):
         nodes = _table(self.id, f"graph/{tile}/nodes.parquet", NODE_COLUMNS)
@@ -200,7 +178,7 @@ class Network:
         return nodes, edges
 
     def _tiles_of(self, tiles) -> list:
-        """(nodes, edges) of every tile, in the order given: those not in memory are read at the same time."""
+        """(nodes, edges) of every tile, in the order given. Tiles not in memory are read in parallel."""
         with self._lock:
             kept = {}
             for tile in tiles:
@@ -225,14 +203,14 @@ class Network:
         return self._rules
 
     def graph(self, tiles) -> Graph:
-        """These tiles joined into one Graph. Nodes and edges are numbered from 0 in the order of their network-wide
-        numbers (graph.node_ids, graph.edge_ids)."""
+        """These tiles joined into one Graph. Nodes and edges are numbered from 0 in network-wide id order, and
+        graph.node_ids and graph.edge_ids map them back."""
         key = frozenset(tiles) & self.tiles
         with self._lock:
             if key in self._graphs:
                 self._graphs.move_to_end(key)
                 return self._graphs[key]
-        size = sum(self.tile_nodes.get(tile, 0) for tile in key)        # road nodes, before any tile is read
+        size = sum(self.tile_nodes.get(tile, 0) for tile in key)        # from network.json, so no tile is read for a refused ride
         if size > MAX_RIDE_NODES:
             record_fields(ride_nodes=size)
             raise NoRouteError(TOO_LARGE, "too_large", nodes=size, max_nodes=MAX_RIDE_NODES)
@@ -264,8 +242,8 @@ class Network:
         return h3.latlng_to_cell(lat, lon, self.res)
 
     def warm(self, lon: float, lat: float, rings: int, model_run_id: str) -> int:
-        """Read the roads, precomputed scores and aerial-cell lists of the tiles within `rings` of a point into memory, so
-        the first ride there does not wait for them (presentation mode, api/showcase.py). Returns how many tiles."""
+        """Preload roads, precomputed scores and imagery lists of the tiles within `rings` of a point, for presentation mode.
+        Returns the number of tiles."""
         tiles = sorted(self._ring({self.tile_of(lon, lat)}, rings) & self.tiles)
         self._tiles_of(tiles)
         cells = [h3.cell_to_center_child(tile, self.res + 1) for tile in tiles]     # one cell of a tile reads its tables
@@ -282,7 +260,7 @@ class Network:
         a, b = self.tile_of(*start), self.tile_of(*end)
         try:
             return set(h3.grid_path_cells(a, b))
-        except h3.H3BaseException:                      # no grid path (rare, across a pentagon): sample the line
+        except h3.H3BaseException:                      # no grid path, rare near a pentagon, so sample the line
             steps = max(2, int(_metres(start, end) // SAMPLE_M) + 2)
             return {self.tile_of(start[0] + (end[0] - start[0]) * f, start[1] + (end[1] - start[1]) * f)
                     for f in np.linspace(0, 1, steps)}
@@ -310,7 +288,7 @@ class Network:
 
     @staticmethod
     def _base(graph, s, t, via=(), radius=None):
-        """The shortest route from s to t as a ride takes it (road_graph.walking, also at the via nodes), or None."""
+        """The shortest route from s to t as a ride takes it, walking allowed near the ends and via nodes, or None."""
         ride = road_graph.walking(graph, s, t, radius, via=via)
         try:
             return road_graph.shortest_path(ride, ride.length, s, t)
@@ -319,8 +297,9 @@ class Network:
                 road_graph.release(ride)
 
     def area(self, start, end, max_detour=None, max_extra_m=None) -> Graph:
-        """The graph a ride from start to end (lon, lat) is planned on: every road an allowed route can use.
-        NoRouteError: outside_coverage, too_far_from_road or not_connected."""
+        """The graph a ride from start to end (lon, lat) is planned on, holding every road an allowed route can use.
+        It covers the tiles under the ellipse whose distances to both ends add up to the allowed length, since a straight
+        line is never longer than a road. Raises NoRouteError: outside_coverage, too_far_from_road or not_connected."""
         for which, point in (("start", start), ("end", end)):
             if not self._ring({self.tile_of(*point)}) & self.tiles:
                 raise NoRouteError(f"The {which} is outside the area we cover.", "outside_coverage", which=which)
@@ -331,12 +310,13 @@ class Network:
         for _ in range(EXTRA_RINGS):
             if base is not None:
                 break
-            wanted = self._ring(wanted) & self.tiles                    # the road between them goes around: look wider
+            wanted = self._ring(wanted) & self.tiles                    # the connecting road goes around, so look wider
             graph = self.graph(wanted)
             s, _, t, _ = road_graph.snap_points(graph, start, end)
             base = self._base(graph, s, t)
         if base is None:
             raise NoRouteError("No road connects the start and the destination.", "not_connected")
+        # More tiles can only shorten the base route and shrink the ellipse, so one pass is enough.
         length = float(graph.length[base[1]].sum())
         reach = (1 + route_search.detour_limit(length, max_detour, max_extra_m)) * length
         need = self.ellipse_tiles((graph.lon[s], graph.lat[s]), (graph.lon[t], graph.lat[t]), reach) & self.tiles
@@ -349,9 +329,8 @@ class Network:
                 raise NoRouteError(f"The {which} is outside the area we cover.", "outside_coverage", which=which, index=i)
 
     def area_through(self, points, max_detour=None, max_extra_m=None) -> Graph:
-        """The graph a ride through points (lon, lat) is planned on (route_search.prepare_through): the tiles along every leg and
-        under the ellipses in which a leg of an allowed ride lies. The ride's base route is not known yet; it is taken to be at
-        most loops.BASE_BOUND times as long as the plain legs together."""
+        """The graph a ride through points (lon, lat) is planned on: the tiles along every leg and under each leg's ellipse.
+        The base route is not known yet, so it is assumed to be at most loops.BASE_BOUND times the plain legs together."""
         self._covered(points)
         pairs = list(zip(points[:-1], points[1:]))
         wanted = set()
@@ -362,7 +341,7 @@ class Network:
             graph = self.graph(wanted)
             nodes = loops.snap_all(graph, points)
             bases = None
-            for step in road_graph.WALK_STEPS:                        # a start or a via point inside a one-way maze: walk farther
+            for step in road_graph.WALK_STEPS:                        # walk farther from a point inside a one-way maze
                 bases = [self._base(graph, a, b, nodes, step * road_graph.WALK_M) if a != b else ([a], []) for a, b in zip(nodes[:-1], nodes[1:])]
                 if all(base is not None for base in bases):
                     break
@@ -370,7 +349,7 @@ class Network:
                 break
             if attempt == EXTRA_RINGS:
                 raise NoRouteError("No road connects these points.", "not_connected")
-            wanted = self._ring(wanted) & self.tiles                    # the road between them goes around: look wider
+            wanted = self._ring(wanted) & self.tiles                    # the connecting road goes around, so look wider
         plain = [float(graph.length[base[1]].sum()) for base in bases]
         total = sum(plain)
         extra = (1 + route_search.detour_limit(total, max_detour, max_extra_m)) * loops.BASE_BOUND * total - total
@@ -391,7 +370,7 @@ class Network:
         need = self.ellipse_tiles((graph.lon[s], graph.lat[s]), (graph.lon[s], graph.lat[s]), 2 * loops.search_radius(loop_m)) & self.tiles
         return graph if need <= wanted else self.graph(wanted | need)
 
-    # ---------- cells and scores ----------
+    # Cells and scores.
 
     def _by_tile(self, cells) -> dict:
         groups = {}
@@ -400,8 +379,8 @@ class Network:
         return groups
 
     def _cell_tables(self, kind: str, cache: OrderedDict, key, tiles, listed, read_one, convert) -> dict:
-        """{tile: convert(its table), or None without one} for these tiles: from memory, else read at the same time.
-        key(tile): the cache key. listed: the tiles that have a file (None: unknown, look for all)."""
+        """{tile: convert(table), or None if the tile has no file}, from memory or read in parallel.
+        key(tile) gives the cache key; `listed` holds the tiles that have a file, or None to look in all of them."""
         with self._lock:
             known = {tile: cache[key(tile)] for tile in tiles if key(tile) in cache}
         missing = [tile for tile in tiles if tile not in known]

@@ -1,14 +1,14 @@
 #!/bin/bash
-# Find out which zone can really start an L4 GPU right now (run it on the Mac, with your gcloud login)
+# Find out which zone can really start an L4 GPU right now. Run it on the Mac with your gcloud login.
 #
-#   sh gpu-probe.sh --quota                 read only: quotas (L4 limit / used per region, global GPU limit)
+#   sh gpu-probe.sh --quota                 read only: L4 quota per region and the global GPU limit
 #   sh gpu-probe.sh --list                  read only: zones that have L4
-#   sh gpu-probe.sh                         try it: start a machine with 1 L4 in each zone of us-central1, us-east4 in turn, delete it at once, stop at the first that works
-#   sh gpu-probe.sh --all                   try it: every zone (each machine is deleted before the next try)
+#   sh gpu-probe.sh                         try each zone of us-central1 and us-east4 in turn, stop at the first that works
+#   sh gpu-probe.sh --all                   try every zone
 #   sh gpu-probe.sh --regions "us-central1 us-west1 us-east1"     other regions
 #
-# Trying really creates a machine (g2-standard-4 comes with 1 L4), deleted after a few tens of seconds, about 1 cent each time.
-# No external IP, 10 GB disk; Ctrl+C halfway still deletes the machine.
+# Each try really creates a g2-standard-4 with one L4 (no external IP, 10 GB disk) and deletes it after a few tens of
+# seconds, about 1 cent a try. Ctrl+C halfway still deletes the machine.
 
 set -u
 PROJECT="${PROJECT:-organic-victory-508017-v9}"

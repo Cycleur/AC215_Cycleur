@@ -1,4 +1,4 @@
-# api-service: tests with coverage, and the Docker image (see _python.yml), when the API changes.
+# Tests and image build for api-service when the API changes. The jobs live in _python.yml.
 name: api-service
 
 on:

@@ -1,6 +1,4 @@
-# Python packages this container needs (like a shopping list)
-# Exact versions are locked into uv.lock by `uv lock`; the image build installs exactly what uv.lock says, so you, teammates and Vertex all get the same env
-# After changing this, run `uv lock` again
+# Dependencies for this container. uv.lock pins the exact versions the image installs; run `uv lock` after editing.
 [project]
 name = "greenpath-data-collector"
 version = "0.1.0"
@@ -9,8 +7,8 @@ requires-python = ">=3.12"
 dependencies = [
     "fsspec>=2026.9.0",
     "gcsfs>=2026.10.1",                    # read/write the bucket
-    "google-auth>=2.62.0",                 # finds the current identity automatically (locally your account, in the cloud the service account)
-    "google-cloud-secret-manager>=2.24.0", # in the cloud, gets the Mapillary token from Secret Manager
+    "google-auth>=2.62.0",                 # picks up your gcloud login locally, the job's service account on Vertex
+    "google-cloud-secret-manager>=2.24.0", # Mapillary token on Vertex
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.3",
     "numpy>=2.4.6",

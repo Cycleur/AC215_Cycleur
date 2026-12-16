@@ -1,25 +1,21 @@
-"""What the satellite scores say about the land along a route, for the ride advisor ("will I pass any grass?"): for each of
-the 15 dimensions, how much of it the route has and where along the route it is high.
-
-Measured on the model's own yardstick (api/yardstick.py), the scale the map's colours use: a score is placed between the
-yardstick's 2nd and 98th percentile of that dimension (0 and 1). Only a route whose cells were scored has it: a route planned
-without a wish reads no scores, and is left without (the advisor then says it has no estimate). The scores see land cover
-from above: grass is lawns, parks, sports fields and meadows alike, public or not, and has no names."""
+"""What the satellite scores say about the land along a route, for ride advisor questions like "will I pass any grass?".
+Each dimension is measured on the model's yardstick (api/yardstick.py), the same 0..1 scale as the map colours.
+The scores see land cover from above, so grass means lawns, parks and fields alike, with no names."""
 import numpy as np
 
 from api.road_graph import Graph
 from api.route_search import STRETCH
 from api.schemas import DIMENSION_NAMES
 
-HIGH = 0.6                 # a road is high in a dimension from here on (0..1 on the yardstick)
-MIN_SCORED = 0.5           # with less of the route scored than this, nothing is said
+HIGH = 0.6                 # a road counts as high in a dimension from here, on the 0..1 yardstick
+MIN_SCORED = 0.5           # share of the route that must be scored before anything is said
 GAP_M = 100.0              # two high runs closer than this are one stretch
 MIN_STRETCH_M = 200.0      # a shorter stretch is not worth naming
-MAX_STRETCHES = 3          # the longest ones, given in route order
+MAX_STRETCHES = 3          # keep the longest, listed in route order
 
 
 def _edge_scores(graph: Graph, cells: np.ndarray, X: np.ndarray, edges: np.ndarray) -> np.ndarray:
-    """(edges, dims) mean raw score of the scored cells under each edge; NaN where none of them is scored."""
+    """Mean raw score of the scored cells under each edge, shape (edges, dims); NaN where none is scored."""
     full = np.full((len(graph.cell_list), X.shape[1]), np.nan)
     full[cells] = X
     counts = graph.ptr[edges + 1] - graph.ptr[edges]
@@ -48,10 +44,9 @@ def _stretches(high: np.ndarray, start: np.ndarray, end: np.ndarray) -> list[lis
 
 
 def along(graph: Graph, cells: np.ndarray, X: np.ndarray, edges, reference: np.ndarray) -> dict[str, dict]:
-    """{dimension: {"level", "high_share", "stretches"}} for a route (edges in route order); {} when too little is scored.
-
-    level: the length-weighted mean along the route on the yardstick (0..1); high_share: the share of the route that is
-    high (at least HIGH); stretches: where it is high, [from, to] metres from the start."""
+    """Summary per dimension for a route given as edges in route order, or {} when too little is scored.
+    Each entry has the length-weighted mean `level`, the `high_share` of the route at or above HIGH,
+    and the `stretches` where it is high, as [from, to] metres from the start."""
     edges = np.asarray(edges, dtype=np.int64)
     if not len(edges) or X is None or not len(X) or not len(reference):
         return {}
@@ -60,7 +55,7 @@ def along(graph: Graph, cells: np.ndarray, X: np.ndarray, edges, reference: np.n
     end = np.cumsum(length)
     start, total = end - length, float(end[-1])
     lo, hi = np.percentile(reference, STRETCH, axis=0)
-    span = np.where(hi - lo > 1e-9, hi - lo, np.inf)               # a dimension the yardstick does not spread is 0
+    span = np.where(hi - lo > 1e-9, hi - lo, np.inf)               # a dimension with no spread on the yardstick scales to 0
     scaled = np.clip((scores - lo) / span, 0, 1)
     out = {}
     for d, name in enumerate(DIMENSION_NAMES):

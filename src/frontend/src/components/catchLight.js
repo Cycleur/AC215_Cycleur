@@ -1,11 +1,8 @@
-// The message box catching the scanning light. In the home video (tools/landscape-video) a light sweeps out across the
-// landscape 13 times in its 81 s loop; as each sweep fades out in the distance, light gathers at both ends of the box
-// and flows along its top and bottom edges towards the middle (slowly at first, quicker as it goes), turning from blue
-// to pink to a pale bright yellow, thinning into a fine bright line that fades as it arrives. Meanwhile the box and its
-// ideas list swell gently and spring back. The layers it animates are in Home.jsx, their looks in global.css (.catch).
-// Only transforms and opacity move, so it stays smooth.
+// The home message box "catching" the scanning light. As each sweep in the home video fades out, light flows from both
+// ends of the box to the middle, shifting from blue to pink to yellow, while the box swells and springs back.
+// The layers are in Home.jsx and styled in global.css (.catch); only transforms and opacity animate, so it stays smooth.
 
-// The video's light: these must match render.html (SECONDS, SWEEPS)
+// Must match SECONDS and SWEEPS in render.html (tools/landscape-video)
 export const SCAN = {
     seconds: 81,
     sweeps: 13,
@@ -26,8 +23,8 @@ export function passedCue(prev, now) {
 const TRAVEL = 1300;                                  // ms from the ends to the middle
 const TOTAL = 1750;                                   // until the last of the light has faded
 const FLOW = 'cubic-bezier(0.55, 0.04, 0.82, 0.55)';  // slow off the ends, quicker towards the middle
-// When each layer is lit, as [offset of TOTAL, opacity]: the wide, thick light at the ends hands over to the diffuse
-// halo and the fine bright line towards the middle, and those fade as the light arrives
+// Opacity keyframes per layer as [offset of TOTAL, opacity]. The thick light at the ends hands over to the halo and the
+// fine line towards the middle, which fade as the light arrives.
 const LIT = {
     'halo near': [[0, 0], [0.12, 0.62], [0.48, 0.62], [0.76, 0]],
     'halo far': [[0, 0], [0.16, 0], [0.46, 0.6], [0.8, 0.6], [0.98, 0]],
@@ -45,7 +42,7 @@ const SPRING = 'linear(0, 0.0597, 0.2115, 0.4147, 0.6332, 0.8383, 1.0099, 1.137,
 
 const frames = list => list.map(([offset, opacity]) => ({ offset, opacity }));
 
-// Play it once on the box's wrapper (`search`, which holds the .catch layers); returns the animations, to cancel
+// Play the catch once on the box wrapper that holds the .catch layers. Returns the animations so they can be cancelled.
 export function playCatch(search) {
     const running = [];
     const run = (el, keyframes, options) => running.push(el.animate(keyframes, options));
@@ -59,8 +56,8 @@ export function playCatch(search) {
             [...sweep.children].forEach((b, i) => run(b, frames(COLOURS[i]), { duration: TRAVEL, easing: 'ease-in-out', fill: 'forwards' }));
         }
     }
-    // The box and its list together, on their own scale (the page's rise-in animation is left alone): it starts to swell
-    // while the light is still travelling, is fullest as the light arrives, then springs back
+    // Swell the box and its list with `scale`, which leaves the page's rise-in transform alone. Fullest as the light
+    // arrives, then spring back.
     run(search, [
         { scale: '1', easing: 'cubic-bezier(0.37, 0, 0.63, 1)' },
         { scale: '1.016', offset: 0.4, easing: SPRING },

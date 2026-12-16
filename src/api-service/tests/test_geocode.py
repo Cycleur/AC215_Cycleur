@@ -235,7 +235,7 @@ def test_several_regions_are_searched_at_once_and_places_between_them_left_out(g
     assert client.post("/geocode", json={"q": "park", "region_id": "east", "region_ids": []}).status_code == 422
 
 
-# ---- A tapped point's name ----------------------------------------------------------------------------------------------
+# A tapped point's name
 
 @pytest.fixture
 def naming(monkeypatch):

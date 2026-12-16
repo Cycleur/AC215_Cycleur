@@ -1,15 +1,9 @@
 """Climb along the chosen route, from bare-earth terrain (no buildings or trees), public domain, no key.
 
-Heights come from the Terrain Tiles on AWS: elevation as PNG tiles, which in the US are the USGS 3D Elevation Program
-(10 m, 3 m where flown). A few tiles per route, read in about 0.3 s. If they cannot be read, the USGS service itself is
-asked, as before: the same data, but slow and sometimes down (measured 2026-11-27: answers took 5 to 17 s, 1 in 4 was a
-502 or 504; 2026-12-13: 3 to 12 s, 2 failures in about 20).
-
-Measured against the USGS service on 2026-12-13 (Boston, Seattle, Pittsburgh, Denver, New Orleans, a 26 km ride): the
-heights differ by about 1 m on average, the total climb by 0 to 4 m, the steepest climb by less than 1 point.
-
-Why not Open-Meteo's elevation: its 90 m surface model includes buildings and trees, which invents climbs in a city
-(measured 2026-11-27: the flat Back Bay jumped between 5 and 15 m, and Beacon Hill came out as two steps)."""
+Heights come from the AWS Terrain Tiles, which in the US are USGS 3DEP data; a route needs a few tiles, read in about
+0.3 s. If the tiles fail, the USGS service is asked instead. It agrees within about 1 m but is slow and flaky: 3 to 17 s
+per answer, and up to 1 in 4 calls was a 502 or 504. Open-Meteo's 90 m surface model is not used because buildings and
+trees invent climbs in a city (the flat Back Bay jumped between 5 and 15 m)."""
 import io
 import json
 import math
@@ -76,9 +70,8 @@ def from_tiles(points: tuple[tuple[float, float], ...]) -> list[float]:
         fx, fy = x - x0, y - y0
         h = (at(x0, y0) * (1 - fx) * (1 - fy) + at(x0 + 1, y0) * fx * (1 - fy)
              + at(x0, y0 + 1) * (1 - fx) * fy + at(x0 + 1, y0 + 1) * fx * fy)
-        # Below sea level is the sea floor of a bay or harbour under a bridge (the Golden Gate came out at -108 m),
-        # never the road: count it as the water's surface. Dry land below the sea (New Orleans, -2 m) loses nothing
-        # that matters for a climb.
+        # Below sea level is the sea floor under a bridge, not the road (the Golden Gate came out at -108 m), so clamp
+        # to the water's surface. Dry land below sea level, like New Orleans at -2 m, loses nothing that matters here.
         heights.append(max(h, 0.0))
     return heights
 

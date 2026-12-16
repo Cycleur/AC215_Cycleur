@@ -13,12 +13,12 @@ export default function AuthCallout({ onGuest, onExplore }) {
     if (user || !ready) return null;
     async function google() {
         setSigningIn(true); setFailure('');
-        // Given up after a while (a sign-in tab that never comes back), the button returns and can be tried again
+        // waitForSignIn gives up after a while, e.g. when the sign-in tab never comes back, so the button can be tried again
         try { await waitForSignIn(googleSignIn().then(() => refreshUser())); }
         catch (error) { setFailure(messageFor(error, user?.isAnonymous)); }
         finally { setSigningIn(false); }
     }
-    // A Google sign-in under way holds only its own button: guest, the map and email stay open while it waits
+    // A pending Google sign-in disables only its own button; guest, map and email stay usable
     const disabled = !ready || busy;
     return <div className="home-auth" aria-label="Sign in or explore Cycleur" aria-busy={busy || signingIn}>
         <div className="home-auth-actions">

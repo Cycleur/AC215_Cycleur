@@ -1,8 +1,7 @@
 /** @type {import('next').NextConfig} */
-// devIndicators: false hides the Next.js badge in the corner during local development (it never shows in production)
-// Firebase's sign-in helper pages are served from this site's own /__/auth, forwarded unchanged to the project's
-// firebaseapp.com (Firebase's "proxy auth requests" option for browsers that block third-party storage). lib/firebase.js
-// sets the authDomain to this site, so Google sign-in never leaves the site the app runs on, on Cloud Run or GKE.
+// devIndicators: false hides the Next.js badge during local development.
+// Firebase's sign-in helper pages under /__/auth are proxied to the project's firebaseapp.com, so Google sign-in stays on
+// the app's own domain even in browsers that block third-party storage. lib/firebase.js sets authDomain to match.
 const FIREBASE_HELPER = 'https://organic-victory-508017-v9.firebaseapp.com';
 
 module.exports = {

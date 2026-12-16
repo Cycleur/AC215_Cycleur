@@ -1,45 +1,35 @@
 'use client';
-// The tour's overlay (lib/tutorial.mjs has the steps): the page dims, except the parts the step is about; a card beside them
-// says what they are and what to do. Every part is lit the same way: a cut-out a few pixels larger than the part all round, its
-// corners following the part's, with a clean edge (softened over a pixel or two, never a glow that runs into the text next to
-// it); a route on the map lights along its line, softly, and (like anything lit on the map) under the panels over the map. Only the parts the step asks for
-// can be pressed (the rest of the page waits under the dim); pressing elsewhere nudges the card. A part is lit once it is in place (a panel sliding in is lit when it
-// has arrived, not before) and its lit place then follows it as it moves; the card comes in with the light. From one step to
-// the next nothing glides: the step's lit places fade out as the next one's fade in, and the card fades in at its new place.
-// The map stays the rider's to zoom (not to drag: the step frames it), and the conversation to scroll.
+// The tour's overlay; lib/tutorial.mjs has the steps. The page dims except the parts a step is about, and a card beside
+// them says what to do. Only those parts take presses; pressing elsewhere nudges the card.
+// A part is lit only once it has settled in place, and its light then follows it. Between steps the lights cross-fade.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DEMO, PARTS, progressOf, textOf } from '@/lib/tutorial.mjs';
 
 const GAP = 14;                         // between a part and the card
 const EDGE = 10;                        // the card keeps this far from the window's edges
-const GROW = 6;                         // every lit place reaches this far past its part, all round (px), so the part is lit
-                                        //   right to its edges, its shadow too
+const GROW = 6;                         // px a lit place reaches past its part, so its edges and shadow are lit too
 const FEATHER = 1.2;                    // the lit place's edge is softened over about twice this (px)
-const LINE_BLUR = 5;                    // a route on the map: lit along its line (a little wider: global.css), fading softly
-                                        //   into the dim
-// The softening is worked out only round what is lit (the filters' regions are fitted to it as it changes): over the whole
-// window, a big screen spent several frames on each change and the dim came in in bands
+const LINE_BLUR = 5;                    // blur on a route lit along its line, so it fades softly into the dim
+// The blur filters' regions are fitted to what is lit. Over the whole window, a big screen took several frames per change
+// and the dim came in in bands.
 const LINE_PAD = 13 + 3 * LINE_BLUR + 4;   // past a route's traced line: half the lit line's width, and its fade
 const EDGE_PAD = 3 * FEATHER + 2;          // past a lit place
-const ROUND = 12;                       // a part with no corners of its own: its lit place's corners are at least this round
+const ROUND = 12;                       // minimum corner radius for a lit part that has none of its own
 const SETTLE_FRAMES = 3;                // a part is lit once it has held still (place and fade) for this many frames,
 const SETTLE_MAX_MS = 1200;             //   or after this long, whatever it does
-const CARD_WAIT_MS = 1600;              // a step whose parts never show: its card comes in after this anyway (a step whose
-                                        //   routes are traced once the map has glided there waits longer: its cardWait)
+const CARD_WAIT_MS = 1600;              // if a step's parts never show, its card comes in after this anyway; cardWait overrides
 const FADE_MS = 240;                    // a lit place fading out is removed after this (global.css .tour-hole fades for less)
-// On a phone (mobile): the card runs the width of the screen, docked at the bottom, at the top (under the points) or right
-// beside its part (lib/tutorial.mjs forPhone), never over what the step is about. Lit places have corners at least as
-// round as the message box's where the part has none of its own, else its own. Parts are lit as on a computer (the part a
-// step asks to tap is lit by itself, the rest of the screen under the one dim): nothing drawn round them.
+// On a phone the card runs the width of the screen, docked at the top, the bottom or beside its part, never over what
+// the step is about (forPhone in lib/tutorial.mjs).
 const PHONE_EDGE = 12;                  // the card keeps this far from the screen's sides and its bottom (past the safe area)
-const PHONE_ROUND = 25 + GROW;          // a lit place's corners, a part with none of its own: the message box's (25px), grown
-const PRESS_PAD = GROW + 2;             // what is to be tapped can be pressed this far past it (past its lit place's edge)
+const PHONE_ROUND = 25 + GROW;          // corner radius for a lit part without its own: the message box's 25px, grown
+const PRESS_PAD = GROW + 2;             // a part to tap also takes presses this far past its edges
 const SVG = 'http://www.w3.org/2000/svg';
-// (a computer) the panels over the map: a route or a part lit on the map stays dim under them
+// Panels over the map on a computer. Anything lit on the map stays dim under them.
 const COVERS = '#sidebar, .convo[data-open="true"], .dock .route-picker, .dock .composer, .ctl-button, .legend[data-visible="true"], '
     + '.mb-panel, .map-legend, .street-viewer, .status';
 
-// a part on screen: its box (a traced line, only needs a length)
+// A part's box if it is on screen; a traced line only needs a length
 const visible = el => {
     const r = el.getBoundingClientRect();
     return (el.classList.contains('tour-trace') ? r.width + r.height > 0 : r.width > 0 && r.height > 0) ? r : null;
@@ -53,7 +43,7 @@ function find(selector, every) {
     }
     return hits;
 }
-// a rounded rectangle, as a path (drawn with the window's rectangle, evenodd: a hole)
+// A rounded rectangle as a path. Drawn evenodd inside the window's rectangle, it cuts a hole.
 const roundRect = ({ x, y, w, h, r }) => {
     const k = Math.max(0, Math.min(r, w / 2, h / 2));
     return `M${x + k} ${y}H${x + w - k}A${k} ${k} 0 0 1 ${x + w} ${y + k}V${y + h - k}A${k} ${k} 0 0 1 ${x + w - k} ${y + h}`
@@ -70,9 +60,8 @@ function lookOf(el) {
     }
     return looks.get(el);
 }
-// A part's lit place, or a route traced on the map (line: its path and where the map is, lit along it). Every part the same way:
-// GROW past its box all round, its corners GROW rounder than its own (so the edge runs parallel to the part's; a circle stays a
-// circle); a part with no frame of its own (a list, a group) gets round corners.
+// A part's lit place: GROW past its box, with corners GROW rounder so the edge stays parallel and a circle stays a circle.
+// Unframed parts such as lists get round corners. A traced route is lit along its line instead.
 function holeOf({ el, r }, mobile = false) {
     if (el.classList.contains('tour-trace')) {
         const at = el.ownerSVGElement.getBoundingClientRect();
@@ -83,7 +72,7 @@ function holeOf({ el, r }, mobile = false) {
     const radius = circle ? r.width / 2 + GROW : look.framed ? look.r + GROW : Math.max(mobile ? PHONE_ROUND : ROUND, look.r + GROW);
     return { x: r.left - GROW, y: r.top - GROW, w: r.width + 2 * GROW, h: r.height + 2 * GROW, r: radius };
 }
-// a box round a part (a phone: what can be pressed), pad out from it all round, its corners following the part's
+// A box pad px round a part, its corners following the part's; on a phone, the area that takes presses
 function padOf({ el, r }, pad) {
     const look = lookOf(el);
     const circle = Math.abs(r.width - r.height) < 1 && look.r >= r.width / 2 - 1;
@@ -128,8 +117,7 @@ function placeCard(a, cw, ch, place, W, H) {
     return { x: clampX(a.x + a.w + GAP), y: clampY(a.y) };       // nowhere fits: over the part's edge, inside the window
 }
 
-// Where the card goes on a phone: full width, docked (a: the box round the step's lit places; strip: the points at the top;
-// safe: the screen's safe area)
+// Where the card docks on a phone, full width. a is the box round the lit places, strip the points row at the top.
 function dockCard(dock, a, ch, H, strip, safe) {
     const top = safe.top + 8, bottom = H - safe.bottom - PHONE_EDGE;
     const y = dock === 'bottom' ? bottom - ch
@@ -151,8 +139,8 @@ export function TourRing({ at, colour, label, onPress }) {
     );
 }
 
-// Routes on the map a step is about (the two compared, the stretch a change made), traced along their lines so the overlay can
-// light just them: lines are paths of points in the map's pixels ({x, y} each, from the map's project). Nothing is drawn.
+// Invisible paths along the routes a step is about, so the overlay can light just them. lines are lists of {x, y} in the
+// map's pixels.
 export function TourTrace({ lines }) {
     const paths = (lines || []).map(points => {
         let d = '', last = null;
@@ -167,7 +155,7 @@ export function TourTrace({ lines }) {
     return <svg className="tour-traces" aria-hidden="true">{paths.map((d, i) => <path key={i} className="tour-trace" d={d} />)}</svg>;
 }
 
-// How well each route fits, as bars (a step's compare: the state's {caption, rows: [{label, colour, fit 0..1, km}], note})
+// How well each route fits, as bars. data: {caption, rows: [{label, colour, fit 0..1, km}], note}
 function Compare({ data }) {
     return (
         <div className="tour-compare">
@@ -245,9 +233,8 @@ function PhotoTray({ onDrop }) {
     );
 }
 
-// step: the step shown (lib/tutorial.mjs), index its place; state: the page's (for the words); busy: an answer or a change is
-// being worked on ("Do it for me" waits). onNext, onSkip, onDo ("Do it for me"), onPhoto, onPlan (the last step's "Plan my
-// first ride").
+// step and index come from lib/tutorial.mjs; state is the page's, used for the step's wording. busy means an answer or a
+// change is in progress, so "Do it for me" waits. onPlan is the last step's "Plan my first ride".
 export default function Tutorial({ step, index, state, busy, onNext, onSkip, onDo, onPhoto, onPlan, mobile = false, onCard }) {
     const svg = useRef(null);
     const card = useRef(null);
@@ -270,7 +257,7 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
         const c = card.current;
         if (!c) return;
         const H = window.innerHeight;
-        // (a phone: a card above a part of the conversation goes above all of it, not over its other lines)
+        // on a phone, a card above part of the conversation goes above all of it
         const sheet = mobile && step.dock === 'above' ? document.querySelector('.mobile-sheet')?.getBoundingClientRect() : null;
         const a = sheet && anchor.current && anchor.current.y >= sheet.top - GROW - 1 ? { ...anchor.current, y: sheet.top } : anchor.current;
         const to = mobile
@@ -278,8 +265,7 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
             : placeCard(anchor.current, c.offsetWidth, c.offsetHeight, step.place, window.innerWidth, H);
         const at = `${Math.round(to.x)}px ${Math.round(to.y)}px`;
         if (c.style.translate !== at) c.style.translate = at;
-        // a phone's map frames the step's places clear of the card (a computer's, the routes under a card at the top of the
-        // map): the page is told where it is
+        // tell the page where the card is, so the map can frame the step's places clear of it
         if (onCard && (mobile || step.place === 'top-centre')) {
             const box = { top: Math.round(to.y), bottom: Math.round(to.y + c.offsetHeight), H };
             const was = told.current;
@@ -287,10 +273,8 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
         }
     };
 
-    // Every frame: where the step's parts are now. A part's lit place follows it; a place of the last step that this one does
-    // not light at the same spot fades out, and this step's new places fade in once their parts are in place (shown, and
-    // still for a few frames: a panel that slides in is lit when it has arrived). The card comes in with the first of them.
-    // (a layout effect: the first frame is measured and the new card placed before the step is drawn, so it fades in there)
+    // Every frame, find the step's parts and move their lights with them. Lights the new step does not share fade out, and
+    // new ones fade in once their part has settled. A layout effect, so the first frame places the card before paint.
     useLayoutEffect(() => {
         let raf = 0;
         const scrolled = new WeakSet();
@@ -308,7 +292,7 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
         const began = performance.now();
         let ready = false;
         const drawn = {};                       // what was last written (the block, the view)
-        // the softening filters' regions, fitted to what they soften whenever a lit place is added, moved or removed
+        // refit the blur filters' regions whenever a light is added, moved or removed
         let fitted = false;
         const soft = svg.current?.querySelector('#tour-soft'), edge = svg.current?.querySelector('#tour-edge');
         const fitTo = (filter, groups, pad) => {
@@ -334,20 +318,19 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
         let first = true;
         const frame = () => {
             const W = window.innerWidth, H = window.innerHeight;
-            // (a phone step whose words are sent shows what to read: the whole conversation, while the answer comes and once in)
+            // once a phone step's message is sent, light the whole conversation so the answer can be read
             const spots = (live.current.done || live.current.busy) && step.sentSpot ? step.sentSpot : step.spot;
             const measure = () => spots.flatMap(sel => find(sel, step.every).map((hit, i) => ({ key: `${sel}#${i}`, sel, hit })));
             let found = measure();
-            // on a phone, what the step asks to tap (its own list, lit with it or inside what is lit). One
-            // in the conversation waits while the conversation places itself (it opens, and keeps its newest line in view
-            // meanwhile: MobileRideSheet data-settling), then is brought to the middle and lit
+            // On a phone, the parts the step asks to tap. One inside the conversation waits until the sheet stops moving
+            // (MobileRideSheet's data-settling), then is scrolled to the middle and lit.
             const placing = el => {
                 const sheet = el.closest('.mobile-sheet');
-                // (a glow that loops on the sheet is not it moving)
+                // a looping glow on the sheet does not count as moving
                 return !!sheet && ('settling' in sheet.dataset || 'dragging' in sheet.dataset
                     || sheet.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity));
             };
-            // (once its words are sent, a step may let the conversation be touched instead: to scroll the answer, global.css)
+            // once its message is sent, a step may let the conversation be touched instead, to scroll the answer
             const sent = (live.current.done || live.current.busy) && step.sentPress;
             const pressing = () => (mobile && (sent || !live.current.done) ? (sent ? step.sentPress : step.press || []).flatMap(sel => find(sel, true).map((hit, i) => ({ key: `${sel}#${i}`, sel, hit })))
                 .filter(p => sent || !placing(p.hit.el)) : []);
@@ -362,8 +345,7 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
                     if (f.hit.r.top < s.top + room || f.hit.r.bottom > s.bottom - room) { f.hit.el.scrollIntoView({ block: 'center', behavior: 'auto' }); moved = true; }
                 }
             }
-            // ...and on a phone, what is to be tapped is kept there (the conversation may still be finding its place): all of it
-            // in one list, together, measured afresh
+            // ...and on a phone, keep everything to tap in view together, since the conversation may still be moving
             const lists = new Map();
             for (const p of pressed) {
                 const scroller = p.hit.el.closest('.convo-scroll');
@@ -396,9 +378,8 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
                     }
                 }
                 if (!entry) {
-                    // not lit yet: only once the part is in place (shown, and its place and fade unchanged for a few frames;
-                    // a part in the conversation, once the conversation has stopped moving and scrolling itself too, so
-                    // its light never lands short and drifts the rest of the way)
+                    // Light a part only once it is shown and has held still for a few frames, and for a part in the
+                    // conversation, once that has stopped moving too. Otherwise the light lands short and drifts after it.
                     if (mobile && f.hit.el.matches('.mobile-sheet *') && placing(f.hit.el)) { settling.delete(f.key); continue; }
                     const now = performance.now();
                     const shown = shownOf(f.hit.el);
@@ -411,7 +392,7 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
                     settling.delete(f.key);
                     const path = document.createElementNS(SVG, 'path');
                     path.setAttribute('class', hole.line ? 'tour-hole line' : 'tour-hole');
-                    // (a computer) a part on the map (a street photo, the ring) is lit under the panels over the map, as a route is
+                    // on a computer, a part on the map is lit under the panels, as a route is
                     const onMap = !mobile && !hole.line && !!f.hit.el.closest('.map-wrap') && !f.hit.el.matches(COVERS);
                     (hole.line ? lines : onMap ? mapHoles : holes)?.appendChild(path);
                     entry = { path, onMap };
@@ -435,29 +416,28 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
             for (const key of settling.keys()) if (!seen.has(key)) settling.delete(key);
             if (!fitted) fit();
             const shown = [...lit.current.values()];
-            // (a computer) a step's own part for the card (anchor): the card waits for its light
+            // on a computer, a step's anchor part holds back the card until it is lit
             const own = !mobile && step.anchor ? lit.current.get(`${step.anchor}#0`) || null : undefined;
-            // the card comes in with the light (a step lighting nothing: at once; parts that never show: after a while)
+            // the card comes in with the light, at once if the step lights nothing, or after a timeout
             if (!ready && ((own === undefined ? shown.length : own) || !spots.length || performance.now() - began > (step.cardWait ?? CARD_WAIT_MS))) {
                 ready = true;
                 card.current?.setAttribute('data-ready', '');
             }
             // only the parts to press can be pressed: on a phone those found now
             const press = pressed.map(p => ({ ...p, ring: padOf(p.hit, PRESS_PAD) }));
-            // written only when they change: a still step redraws nothing (a phone repaints the whole dim for any change)
+            // write only on change; a phone repaints the whole dim for any change
             const cut = mobile ? press.map(p => roundRect(p.ring)) : shown.filter(e => e.hole.open).map(e => roundRect(e.hole));
             const blockD = `M0 0H${W}V${H}H0Z` + cut.join(''), view = `0 0 ${W} ${H}`;
             if (block && blockD !== drawn.block) { block.setAttribute('d', blockD); drawn.block = blockD; }
             if (svg.current && view !== drawn.view) { svg.current.setAttribute('viewBox', view); drawn.view = view; }
-            // (a computer) a route or a part lit on the map runs under the panels over it (the points, the message box, the
-            // conversation, the map's buttons): they stay dim over it, as if the light were under them
+            // on a computer, panels over the map stay dim over a lit route, as if the light ran under them
             if (cover) {
                 const covers = shown.some(e => e.hole.line || e.onMap)
                     ? [...document.querySelectorAll(COVERS)].map(el => { const r = el.getBoundingClientRect(); return r.width && r.height ? roundRect({ x: r.left, y: r.top, w: r.width, h: r.height, r: lookOf(el).r }) : ''; }).join('')
                     : '';
                 if (covers !== drawn.cover) { cover.setAttribute('d', covers); drawn.cover = covers; }
             }
-            // the card goes beside the first part (or the step's own), or (whole) beside all of them
+            // the card goes beside the anchor or the first part, or beside all of them for a whole step
             anchor.current = step.whole || mobile ? unionOf(shown.filter(e => !e.hole.line || step.whole).map(e => e.hole))
                 : own !== undefined ? own?.hole || null : shown[0]?.hole || null;
             place();
@@ -467,16 +447,15 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
         return () => cancelAnimationFrame(raf);
     }, [step]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-    // The step shown, on the page's root: some steps lock parts of the page in CSS (global.css, the tour)
+    // Expose the step on the root element, so the CSS can lock parts of the page per step
     useEffect(() => {
         const root = document.documentElement;
         root.dataset.tourStep = step.id;
         return () => { delete root.dataset.tourStep; };
     }, [step.id]);
 
-    // On a computer the screen holds still: the map is neither dragged nor zoomed (each step frames it, page.jsx, so what the
-    // step is about is in the open part, clear of the panels), and a pinch does not zoom the page; a list (the conversation)
-    // still scrolls under the wheel, to read it. A press anywhere outside the step's parts nudges the card.
+    // On a computer the screen holds still: each step frames the map, so neither it nor the page zooms, but the
+    // conversation still scrolls under the wheel. A press outside the step's parts nudges the card.
     const poke = () => setNudge(v => ({ id: step.id, n: v.id === step.id ? v.n + 1 : 1 }));
     const under = (x, y) => document.elementsFromPoint(x, y).find(el => !el.closest('.tour'));
     useEffect(() => {
@@ -513,22 +492,22 @@ export default function Tutorial({ step, index, state, busy, onNext, onSkip, onD
         <div className="tour" data-step={step.id} data-dim={step.dim === false ? 'off' : 'on'} data-phone={mobile || undefined} data-dock={mobile ? step.dock || 'centre' : undefined}>
             <svg ref={svg} className="tour-layer" aria-hidden="true">
                 <defs>
-                    {/* a part's lit place: a clean edge, softened over a pixel or two (it already reaches past the part) */}
+                    {/* a lit part: a clean edge, softened over a pixel or two */}
                     <filter id="tour-edge" filterUnits="userSpaceOnUse" x="0" y="0" width="0" height="0">
                         <feGaussianBlur stdDeviation={FEATHER} />
                     </filter>
-                    {/* a route's: fading softly into the dim (its regions: fitted to what is lit, above) */}
+                    {/* a lit route fades softly into the dim; both filter regions are fitted in the frame loop */}
                     <filter id="tour-soft" filterUnits="userSpaceOnUse" x="0" y="0" width="0" height="0">
                         <feGaussianBlur stdDeviation={LINE_BLUR} />
                     </filter>
                     <mask id="tour-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
                         <rect width="100%" height="100%" fill="#fff" />
                         <g className="tour-lines" filter="url(#tour-soft)" />
-                        {/* (a computer) the parts lit on the map, under the panels too */}
+                        {/* on a computer, parts lit on the map, drawn under the panels */}
                         {!mobile && <g className="tour-under" filter="url(#tour-edge)" />}
-                        {/* (a computer) the panels over the map stay dim over a lit route: it runs under them */}
+                        {/* on a computer, panels over the map stay dim over a lit route */}
                         {!mobile && <path className="tour-cover" fill="#fff" />}
-                        {/* (a phone's screen is sharp enough without the softening, and redraws much cheaper) */}
+                        {/* phones skip the blur: their screens are sharp enough without it, and redraws are much cheaper */}
                         <g className="tour-holes" filter={mobile ? undefined : 'url(#tour-edge)'} />
                     </mask>
                 </defs>

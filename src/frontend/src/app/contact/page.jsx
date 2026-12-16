@@ -30,7 +30,7 @@ export default function Contact() {
                     {ADVISORS.map(name => <li key={name}>{name}</li>)}
                 </ul>
             </section>
-            {/* where Cycleur is made: the school's shield, its name and the course, in one ink (the shield a mask: public/seas-shield.png) */}
+            {/* School and course credit in one ink; the shield is a CSS mask of public/seas-shield.png */}
             <section className="info-school" aria-label="Harvard School of Engineering and Applied Sciences, Advanced Practical Data Science">
                 <span className="info-school-shield" aria-hidden="true" />
                 <span className="info-school-rule" aria-hidden="true" />

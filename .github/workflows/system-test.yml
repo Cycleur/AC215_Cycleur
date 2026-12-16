@@ -1,9 +1,9 @@
-# System test: start the real frontend and API containers (docker-compose.ci.yml: no keys, no cloud) and go through the
-# app as a user would (tests/system): open the page, plan a route and read its stream to the end, get refused without
-# signing in. On every pull request, and on pushes that change the frontend, the API or the test itself.
+# End-to-end test: start the real frontend and API containers from docker-compose.ci.yml (no keys, no cloud) and use
+# the app as a user would (tests/system). Runs on every PR and on pushes that touch the frontend, the API or the test.
 name: System test
 
 on:
+  workflow_call:          # deploy-gke.yml runs it before deploying
   pull_request:
   push:
     paths:
@@ -22,7 +22,7 @@ jobs:
       - name: Build and start the app (waits until both containers are healthy)
         run: docker compose -f docker-compose.ci.yml up --build --detach --wait
       - name: Run the system test
-        run: pipx run pytest -v tests/system      # the test uses only the standard library and pytest
+        run: pipx run pytest -v tests/system      # the test needs only pytest and the standard library
       - name: Show the containers' logs
         if: failure()
         run: docker compose -f docker-compose.ci.yml logs

@@ -1,15 +1,9 @@
-// The tour (components/Tutorial.jsx): a guided first ride, step by step. Each step points at a part of the page (spot: CSS
-// selectors; the first one places the card), says what it is, and either waits for the rider to do one thing there
-// (kind 'do': only the `open` parts can be pressed; "Do it for me" does it) or goes on with Next. every: each part a selector
-// names is shown (all the street photos), not only the first; whole: the card goes beside all of them, not the first. A
-// part a step lets the rider press is one of its spots too (inside a bigger one, it adds no light of its own: the list is lit
-// as one, and only Best match in it can be pressed). A step is passed by
-// itself once done(state) holds; with then: 'next' it stays, with its done text and a Next button, so the answer can be read.
-// anchor (a computer): the card goes beside the part this selector names, whatever else the step lights.
-// skip(state) leaves a step out (no street photos on the route, nothing changed by the refinement). compare names a part of
-// the state the card shows as bars (how well routes fit). fill: words the tour types into the message box for the rider to
-// send (no choices on the card). cardWait: how long the card waits for its parts to be lit (ms; routes on the map are lit once
-// the map has glided there). The state is what the page knows (tourState in app/page.jsx).
+// The tour's steps; components/Tutorial.jsx draws them. Each step lights the parts its CSS selectors name (spot) and either
+// waits for the rider to act there (kind 'do': only the `open` parts take presses, and "Do it for me" does it) or moves on
+// with Next. A step passes once done(state) holds; with then: 'next' it stays so the answer can be read.
+// every lights every match of a selector, whole puts the card beside all of them, and anchor picks the part the card sits
+// beside. skip(state) leaves a step out, compare names state shown as bars, fill is text the tour types into the message
+// box, and cardWait is how long in ms the card waits for its lights. The state is tourState in app/page.jsx.
 
 // The demo ride: a loop out past a place and back, in an area with scores made in advance, so it plans in seconds. The words
 // and the wish Gemini read from them (with the photo) are fixed: the demo gives the same routes every time.
@@ -81,7 +75,7 @@ export const TOUR = [
     // the shortest way against the best match, on the map (both routes) and in numbers
     { id: 'compare', part: 4, kind: 'next', spot: ['.tour-trace'], every: true, whole: true, dim: false, place: 'left', title: 'Better for what you asked', compare: 'compare',
         body: s => s.compare?.text || '', skip: s => !s.compare, cardWait: 4000 },
-    // (a computer: the card left of all the photos, as left of the routes above, so it covers none of them)
+    // on a computer the card sits left of all the photos, as for the routes above, so it covers none of them
     { id: 'photos', part: 4, kind: 'do', spot: ['.shot-card'], open: ['.shot-card'], every: true, whole: true, place: 'left', title: 'See it from the street',
         body: 'Photos from along the route, where it fits your wish best. Open one.', done: s => s.viewer, skip: s => s.noShots },
     { id: 'look', part: 4, kind: 'next', spot: ['.street-viewer'], open: ['.street-viewer'], place: 'auto', title: 'Look around',
@@ -111,15 +105,11 @@ export const TOUR = [
 
 export const stepAt = i => TOUR[i] || null;
 
-// ---- On a phone (≤600px) the same steps, laid out for a small screen. The card never covers what a step is about: it docks
-// at the bottom of the screen, at the top (under the points), or right beside its part, full width. sheet: how the
-// conversation is set for the step: 'away' (off the bottom: the card takes its place and the map frames the step's places
-// above it), 'closed' (the message box alone) or 'half' (open half way, so the card fits above it); unset, as the rider left it.
-// Parts are lit as on a computer: what the step is about, or asks to tap, by itself (a route's card, a button, the message
-// box), else the conversation whole, as one rounded card (sentSpot: what a step lights once its words are sent, to read the
-// answer as it comes; sentPress: what can be touched then: the conversation, to scroll the answer). press: what can be
-// pressed. fill: words typed into the message box, sent with ↑. map: what the map frames ('demo': the demo's points;
-// 'route': the route clicked; 'shortest': the shortest way round), clear of the card.
+// On a phone (≤600px) the same steps, laid out for a small screen. The card docks full width at the bottom, at the top
+// under the points, or beside its part, never over what the step is about. sheet sets the conversation for the step:
+// 'away' (off the bottom, with the map framing the step's places above the card), 'closed' or 'half'; unset leaves it.
+// press lists what can be pressed. sentSpot and sentPress take over once the step's words are sent, so the answer can be
+// read and scrolled. map says what the map frames: the 'demo' points, the clicked 'route', or the 'shortest' way round.
 const SHEET = '.mobile-sheet';
 const SEND = '.mobile-sheet .send';
 const BOX = '.mobile-sheet .composer';
@@ -202,7 +192,7 @@ export const textOf = (step, state, busy) => {
     return typeof step.body === 'function' ? step.body(state) : step.body;
 };
 
-// How far along: the part's place among the parts that are not the welcome or the end
+// Progress as {n, total} steps, with the welcome step at 0
 export const progressOf = i => ({ n: Math.max(0, Math.min(i, TOUR.length - 1)), total: TOUR.length - 1 });
 
 // Shown by itself the first time a rider with no rides opens the app (once per account in this browser); Help › Take the tour

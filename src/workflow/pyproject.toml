@@ -1,5 +1,4 @@
-# Python packages this container needs: only for defining, compiling and submitting the pipeline, no data processing
-# Exact versions are locked into uv.lock by `uv lock`; if you change this, run `uv lock` again
+# Only what defining, compiling and submitting the pipeline needs. Run `uv lock` after changing this.
 [project]
 name = "greenpath-workflow"
 version = "0.1.0"

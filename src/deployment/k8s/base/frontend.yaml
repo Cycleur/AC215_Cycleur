@@ -5,7 +5,7 @@ metadata:
   name: frontend
   labels: { app: frontend }
 spec:
-  replicas: 2 # two copies, so the page keeps loading whatever happens to a node
+  # No replicas here: the HPA in autoscaling.yaml keeps 2 to 4 copies, so one crash never takes it down
   selector:
     matchLabels: { app: frontend } # the glue: the Service uses the same label
   template:

@@ -1,24 +1,21 @@
 'use client';
-// The card that floats above a route line: its name, length and match. Hovering a line shows it; clicking pins it.
-// On a pinned card, a round button flows out of its right end like a drop of liquid (the shapes sit under an SVG "goo"
-// filter that blurs them and sharpens the alpha again, so they merge while close and pull apart as it moves): a check
-// that chooses this route (the conversation follows it, the other routes fade). It flows out by itself once the card is up.
+// The card that floats above a route line with its name, length and match. Hovering a line shows it; clicking pins it.
+// A pinned card grows a round check button that chooses the route. Both sit under an SVG "goo" filter, so the button
+// seems to flow out of the card like a drop of liquid.
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 import { ROUTE_LABELS } from './palette';
 import { useRouteColours } from './routeColours';
 
 const EXIT_MS = 200;
-const DROP_MS = 240;          // after the card has sprung out, the check flows out of it
+const DROP_MS = 240;          // the check flows out this long after the card springs out
 
-// show: whether the card should be visible; point: {x, y} pixels of the anchor on the line (kept while it leaves);
-// pinned: clicked (the actions are available); delay: ms before it appears (lets the routes grow first).
-// label: the route's name, when it is not the planner's (a changed ride: "Original", "Small change", ...)
-// actionLabel: what the check does, when it is not choosing the route (on an earlier version: use that version again)
-// detour: show how much longer than the base it is (not for a loop of a length, whose plain loop is not shown)
+// point: {x, y} of the anchor on the line, kept while the card leaves. delay: ms before it appears, so the routes grow
+// first. label: a name other than the planner's, such as "Original" on a changed ride. actionLabel: what the check does
+// when it is not choosing the route. detour: show the extra length over the base; off for loops, whose base is hidden.
 export default function RouteInfo({ route, label, show, point, pinned, chosen, delay = 0, actionLabel, onChoose, detour = true }) {
     const [mounted, setMounted] = useState(show);
-    const [open, setOpen] = useState(false);            // the check is out (a moment after the card is pinned)
+    const [open, setOpen] = useState(false);            // the check is out, shortly after the card is pinned
     const colours = useRouteColours().ui;
     const last = useRef(point);
     if (point) last.current = point;

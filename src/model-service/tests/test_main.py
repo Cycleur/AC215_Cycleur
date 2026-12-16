@@ -1,4 +1,4 @@
-"""The Model Service's HTTP endpoints (main.py) and their log lines (stand-ins: conftest.py)."""
+"""Tests for main.py's endpoints and their log lines, using the stand-ins in conftest.py."""
 import json
 
 import pytest

@@ -27,8 +27,6 @@ from attributes import edge_attributes, restriction, tags_of
 CONFIG = Path(__file__).resolve().parents[1] / "data-collector" / "configs" / "1026_Full_data.yaml"
 
 
-# ---------- Pure helpers (unit-tested) ----------
-
 # Metres per degree of longitude / latitude at this latitude (flat-earth approximation, fine for a city)
 def metres_per_degree(lat):
     return 111320.0 * math.cos(math.radians(lat)), 110540.0
@@ -68,8 +66,6 @@ def largest_component(u, v, n):
     return labels == np.bincount(labels).argmax()
 
 
-# ---------- Reading OSM ----------
-
 def bbox_of(city, config=CONFIG):
     import yaml
     for area in yaml.safe_load(Path(config).read_text(encoding="utf-8"))["areas"]:
@@ -78,16 +74,14 @@ def bbox_of(city, config=CONFIG):
     raise KeyError(f"{city} is not in {config}")
 
 
-# pyrosm reads the whole state file and keeps what falls inside the bounding box (slow, a few minutes); bbox None keeps
-# everything (a whole state: 20 GB of memory or more)
+# pyrosm reads the whole state file and keeps what falls inside bbox, which takes a few minutes.
+# bbox None keeps the whole state and needs 20 GB of memory or more.
 def read_network(pbf, bbox, network_type="cycling"):
     import pyrosm
     osm = pyrosm.OSM(str(pbf), bounding_box=None if bbox is None else list(bbox))
     nodes, edges = osm.get_network(network_type=network_type, nodes=True)
     return nodes, edges, read_restrictions(osm)
 
-
-# ---------- Building ----------
 
 # Turn restrictions from the relations pyrosm read: (from way, via OSM node, to way, "no" | "only")
 def read_restrictions(osm):
@@ -139,8 +133,6 @@ def build_graph(nodes, edges, h3_res=10, step_m=40.0, restrictions=()):
                 restrictions=pd.DataFrame(turns, columns=["from_way", "via", "to_way", "kind"]))
     return out_nodes, out_edges, info
 
-
-# ---------- Command line ----------
 
 def main():
     ap = argparse.ArgumentParser()

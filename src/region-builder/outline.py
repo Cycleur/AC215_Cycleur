@@ -1,20 +1,17 @@
-"""
-The outline of a region on the map: the shape of where its road cells are, for a whole state (prepare --network) instead of
-the box around it. The app draws it, and only takes start and destination points inside it (src/frontend/src/lib/areas.mjs).
-Written to gs://<bucket>/regions/<region>/outline.json; a region made from a box has none and is drawn as its box.
-"""
+"""Outline of a whole-state region (prepare --network): the shape of its road cells, which the map draws instead of a box.
+The app only accepts start and destination points inside it (src/frontend/src/lib/areas.mjs). Box regions have none."""
 import h3
 from shapely.geometry import MultiPolygon, Polygon, shape
 from shapely.ops import unary_union
 
-RES = 8              # the cells are merged as their resolution-8 parents (about 0.7 km2 each): the outline follows the roads to about 500 m
-TOLERANCE = 0.003    # degrees (about 300 m): the shape is widened by this much, then simplified by as much, so it still holds every parent
+RES = 8              # merge cells as their res-8 parents (about 0.7 km2), so the outline follows the roads to about 500 m
+TOLERANCE = 0.003    # degrees, about 300 m. Widening before simplifying by the same amount keeps every parent inside.
 DECIMALS = 4         # about 10 m
 
 
 def outline(cells, res=RES, tolerance=TOLERANCE) -> dict:
-    """A GeoJSON MultiPolygon (lon, lat) around these H3 cells: their parents at res merged, holes filled (a lake or a forest
-    without roads stays inside), widened and simplified by tolerance. Massachusetts: one polygon of about 1,400 points."""
+    """GeoJSON MultiPolygon (lon, lat) around these H3 cells, with holes filled so a lake or roadless forest stays inside.
+    Massachusetts comes out as one polygon of about 1,400 points."""
     parents = list({h3.cell_to_parent(h, res) for h in cells})
     assert parents, "no cells to draw an outline around"
     merged = shape(h3.cells_to_h3shape(parents).__geo_interface__)

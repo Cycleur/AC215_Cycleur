@@ -1,13 +1,6 @@
-"""Warm GPUs for live demos.
-
-Warming sets the Model Service's Cloud Run minimum to WARM_INSTANCES, so live scores are computed by all its GPUs at once.
-Without it a live request mostly gets the one instance that happens to be up: a new GPU instance needs about 40 s, longer
-than the request. The minimum goes back to 0 MAX_S after warming (long enough for a talk with its demos, used or not), or
-when turned off (the Live mode switch in Help). Warming and turning off need GPU_WARM_PASSWORD (set from .env when the API is deployed).
-
-A Cloud Scheduler job calls /gpu/tick every minute (src/deployment/README.md), so the GPUs are turned off even when nobody
-has the page open. The state is kept in this process: the API runs as a single instance, so every tick reaches it. A restarted process knows of no warm-up, so its next tick turns the GPUs off: losing the state can cost a
-warm-up, never money. For the same reason a minimum set by hand (gcloud, console) is also set back to 0 by the next tick.
+"""Warm GPUs for live demos by raising the Model Service's Cloud Run minimum to WARM_INSTANCES.
+A cold GPU instance needs about 40 s, longer than a request. The minimum goes back to 0 after MAX_S or when turned off.
+State lives in this process, so a restart can cost a warm-up but never leaves the GPUs running.
 """
 import hmac
 import os
@@ -20,7 +13,7 @@ from google.auth.transport.requests import AuthorizedSession
 from api.logging import log_event
 
 WARM_INSTANCES = 6              # the Model Service's maximum (our L4 GPU quota)
-MAX_S = 90 * 60                 # off after this long (1.5 hours)
+MAX_S = 90 * 60                 # off after 1.5 hours
 STARTUP_S = 60                  # about how long new GPU instances take to be ready
 MAX_FAILURES, LOCK_S = 5, 10 * 60   # wrong passwords in a row before warming is refused for LOCK_S
 MODEL_SERVICE = "projects/{project}/locations/us-east4/services/greenpath-model-service"
@@ -35,7 +28,7 @@ class WarmError(Exception):
         self.status = status
 
 
-# ---------- the Model Service's minimum on Cloud Run ----------
+# The Model Service's minimum instance count on Cloud Run.
 
 def _url() -> str:
     return "https://run.googleapis.com/v2/" + MODEL_SERVICE.format(project=os.environ["GCP_PROJECT"])
@@ -61,7 +54,7 @@ def set_min(count: int) -> None:
     session.patch(_url(), params={"updateMask": "scaling"}, json={"scaling": scaling}, timeout=60).raise_for_status()
 
 
-# ---------- warming, activity, turning off ----------
+# Warming and turning off, both behind GPU_WARM_PASSWORD.
 
 def _check(password: str) -> None:
     expected = os.getenv("GPU_WARM_PASSWORD")
@@ -106,7 +99,8 @@ def off(password: str) -> dict:
 
 
 def tick() -> dict:
-    """Every minute (Cloud Scheduler): turn the GPUs off when on for MAX_S, or not warmed here."""
+    """Called every minute by Cloud Scheduler, even with no page open. Sets the minimum back to 0 after MAX_S or when
+    this process did not warm it, which also resets a minimum set by hand."""
     on = _state["on"]
     if on and time.time() - _state["started"] < MAX_S:
         return status()
@@ -114,7 +108,7 @@ def tick() -> dict:
     if current > 0:
         _turn_off("on for 1.5 h" if on else "not warmed by this API process")
     else:
-        _state["on"] = False         # already at 0 (e.g. a model deploy): nothing to keep
+        _state["on"] = False         # already at 0, for example after a model deploy
     return status()
 
 

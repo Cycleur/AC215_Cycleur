@@ -22,7 +22,7 @@ export default function AuthProvider({ children }) {
     const [session, setSession] = useState(0);
     const [visitorText, setVisitorText] = useState('');
     const [entry, setEntry] = useState(null);
-    const [returnFailure, setReturnFailure] = useState('');   // why a sign-in by redirect (phones) failed, for the dialog
+    const [returnFailure, setReturnFailure] = useState('');   // error from a redirect sign-in (phones), shown in the dialog
     const uid = useRef(null);
     const guestJob = useRef(null);
     const historyFlush = useRef(null);
@@ -57,8 +57,8 @@ export default function AuthProvider({ children }) {
                     }
                 });
             });
-            // Back from Google's page (phones sign in by redirect, lib/firebase.js): a successful sign-in has already
-            // arrived above; a failed sign-in or guest upgrade is told in the account dialog, as a popup's failure is.
+            // Phones sign in by redirect (lib/firebase.js). A successful return already arrives via onIdTokenChanged;
+            // a failed sign-in or guest upgrade is shown in the account dialog, like a popup failure.
             getRedirectResult(auth).catch(error => { setReturnFailure(messageFor(error, auth.currentUser?.isAnonymous)); setModal(true); });
         } catch { setError('Could not initialize sign-in. Check the Firebase web configuration.'); setReady(true); }
         return () => { stopBefore?.(); stopToken?.(); resetAuthSession(); };
@@ -122,9 +122,9 @@ export default function AuthProvider({ children }) {
     }
     // Only authenticated application state mounts; the public hero needs no API requests.
     return <AuthContext.Provider value={{ user, ready, busy, error, entry: entry || (visitorText ? { view: 'home', text: visitorText } : null), deleting, removeAccount, registerHistoryFlush, consumeEntry: () => { setEntry(null); setVisitorText(''); },
-        // openAccount(): sign in (or the account); 'manage': the account's details; 'switch': sign in to another account
+        // openAccount() opens sign-in or the account; pass 'manage' for account details or 'switch' to add an account
         openAccount: mode => setModal(typeof mode === 'string' ? mode : true),
-        // Pending ride saves, written before the page leaves for Google's sign-in page (phones)
+        // Writes pending ride saves before a phone leaves for Google's sign-in page
         flushHistory: () => historyFlush.current?.(),
         refreshUser: async () => {
             const current = firebaseAuth().currentUser;

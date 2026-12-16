@@ -11,8 +11,8 @@ import { useAuth } from './AuthProvider';
 import Avatar, { displayName } from './Avatar';
 import { Icon } from './icons';
 
-// start: 'switch' opens on signing in to another account (Add account in the account card)
-// failure: why a sign-in by redirect failed (phones come back to the page from Google's page), shown when it opens
+// start='switch' opens on adding another account (Add account in the account card).
+// failure is the error from a redirect sign-in, which phones use; it is shown when the dialog opens.
 export default function AuthModal({ onClose, start, failure: returned = '' }) {
     const { user, logout, refreshUser, removeAccount, deleting, flushHistory } = useAuth();
     const [mode, setMode] = useState('login');
@@ -21,7 +21,7 @@ export default function AuthModal({ onClose, start, failure: returned = '' }) {
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState('');
     const [failure, setFailure] = useState(returned);
-    // A Google sign-in under way holds only its own button: the others (guest, email, close) stay usable while it waits
+    // A pending Google sign-in disables only its own button; guest, email and close stay usable
     const [connecting, setConnecting] = useState(false);
     const [switchAccount, setSwitchAccount] = useState(false);
     const [adding, setAdding] = useState(start === 'switch');
@@ -62,7 +62,7 @@ export default function AuthModal({ onClose, start, failure: returned = '' }) {
     const guest = user?.isAnonymous;
     async function google() {
         setConnecting(true); setFailure(''); setNotice('');
-        // A sign-in that finishes after the wait below gave up still signs in and closes the dialog
+        // If the sign-in finishes after waitForSignIn gives up, it still signs in and closes the dialog
         const attempt = googleSignIn(switchAccount || adding, flushHistory).then(async () => { await refreshUser(); onClose?.(); });
         try { await waitForSignIn(attempt); } catch (error) { setFailure(messageFor(error, guest)); }
         finally { setConnecting(false); }

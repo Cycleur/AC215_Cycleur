@@ -1,7 +1,6 @@
 'use client';
-// Behind Contact: the home screen's landscape, moving (the same looping video as the home screen on a computer;
-// its night grade in the dark theme). With reduced motion, or where the browser will
-// not autoplay (iOS Low Power Mode), its first frame stays as a still picture.
+// The moving home landscape behind the Contact page, with its night grade in the dark theme. With reduced motion or no
+// autoplay (iOS Low Power Mode) the first frame stays as a still.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 const FILES = {

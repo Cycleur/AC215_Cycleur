@@ -1,4 +1,4 @@
-"""Presentation mode (api/showcase.py): the warm-ups are replaced, and a clock that tests move by hand."""
+"""Presentation mode (api/showcase.py), with fake warm-ups and a clock the tests move by hand."""
 import time
 from types import SimpleNamespace
 

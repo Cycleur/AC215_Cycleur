@@ -1,33 +1,23 @@
-"""Score fewer cells: a coarse look first, the cells that decide the route afterwards ("sampling").
+"""Score fewer cells ("sampling"): one cell per H3 block first, then every cell of the blocks the likely routes cross.
+Scoring takes about half of a ride's time, and neighbouring cells score alike (correlation 0.74), so unscored cells are
+filled from the nearest scored ones. Only rides from one point to another are sampled.
 
-The Model Service scores a cell from its aerial tile, and that takes about half of a ride's time. A route only depends on the
-cells under the roads it can take, and the score of a cell is close to that of its neighbours (the correlation is 0.74 between
-cells next to each other, 0.16 eight cells away). So not every cell has to be scored:
-
-  1. The cells are grouped in blocks: the 7 cells that share one H3 parent (one resolution coarser). One cell per block is scored.
-  2. The cells that were not scored take the mean of the nearest scored cells (fill).
-  3. A cheap look finds where routes would go on that field: the shortest route and the cheapest routes at a few sensitivities
-     ("fast"), and also the routes through the stretches of road that fit the preference, as the search offers them ("careful").
-  4. Every cell of the blocks those routes cross is scored (the blocks are "fine" where it matters), the rest is filled again.
-
-Measured on the Boston test network (8 pairs x 8 preferences, search on the filled field, judged on the true scores):
-  fast     scores 28 % of the cells; the best route fits 0.013 of match worse than with every cell scored (27 % of the rides
-           lose more than 0.02, 14 % more than 0.05); the look takes 0.03 s
-  careful  scores 64 % of the cells; no loss (-0.004: the extra routes found are as good); the look takes 0.7 s
-Cells without an aerial tile are never sampled: they have no score either way. Only rides from one point to another are
-sampled; rides through points and loops score every cell."""
+Measured on the Boston test network, 8 pairs x 8 preferences, against every cell scored:
+  fast     scores 28 % of the cells, best route's match 0.013 worse, look takes 0.03 s
+  careful  also routes through the good stretches, scores 64 % of the cells with no loss, look takes 0.7 s
+"""
 import h3
 import numpy as np
 
 from api import attractors, road_graph, route_search
 
-RING_MAX = 6                                  # a cell with no scored cell this many rings around it takes the mean of all scored cells
-LOOK_SENSITIVITIES = (1.0, 8.0, 64.0, 512.0)  # the cheap look: the cheapest route at each of these (and the shortest route)
+RING_MAX = 6                                  # beyond this many rings, fall back to the mean of all scored cells
+LOOK_SENSITIVITIES = (1.0, 8.0, 64.0, 512.0)  # sensitivities tried by the cheap look, besides the shortest route
 
 
 def first_pass(ids: list[str], usable: set[str]) -> list[str]:
-    """One cell for each block of the usable cells: the block's centre cell, else its first usable cell (in the order of ids,
-    which puts the cells nearest to the shortest route first)."""
+    """One usable cell per block: its centre cell if usable, else the first in `ids`, which lists cells near the shortest
+    route first."""
     chosen: dict[str, str] = {}
     for cell in ids:
         if cell not in usable:
@@ -41,9 +31,8 @@ def first_pass(ids: list[str], usable: set[str]) -> list[str]:
 
 
 def fill(ids: list[str], scores: dict[str, np.ndarray], usable: set[str]) -> dict[str, np.ndarray]:
-    """Estimated scores for the usable cells that were not scored: the mean of the scored cells in the nearest ring around them
-    (all scored cells where there is none within RING_MAX rings). A scored cell whose row is NaN (the model could not score it)
-    is neither used nor estimated."""
+    """Estimates for unscored usable cells, the mean of the scored cells in the nearest ring that has any.
+    Cells the model returned NaN for are neither used nor estimated."""
     have = {c: v for c, v in scores.items() if not np.isnan(v).any()}
     if not have:
         return {}
@@ -63,8 +52,8 @@ def fill(ids: list[str], scores: dict[str, np.ndarray], usable: set[str]) -> dic
 
 
 def look(graph: road_graph.Graph, prep: route_search.Prepared, edge_mis: np.ndarray, places: bool = False) -> np.ndarray:
-    """The roads the routes of a cheap look use: the shortest route and the cheapest route at each of LOOK_SENSITIVITIES, and
-    with `places` also the routes through the good stretches of road (attractors.py), as the search offers them."""
+    """Edges used by a cheap look: the shortest route and the cheapest route at each of LOOK_SENSITIVITIES.
+    With `places`, also the routes through the good stretches of road (attractors.py)."""
     edges = set(prep.base_edges)
     for sensitivity in LOOK_SENSITIVITIES:
         path = road_graph.shortest_path(graph, graph.length * (1 + sensitivity * edge_mis), prep.s, prep.t, prep.allowed)
@@ -85,5 +74,5 @@ def whole_blocks(ids: list[str], usable: set[str], graph: road_graph.Graph, edge
 
 
 def sampled(prep: route_search.Prepared) -> bool:
-    """Whether a ride can be sampled: a ride from one point to another (not through points, not a loop)."""
+    """True for a ride from one point to another. Rides through points and loops score every cell."""
     return not prep.anchors and not prep.rides

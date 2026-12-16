@@ -24,8 +24,8 @@ def speed(ctx: ToolContext) -> float:
 
 
 def wait_minutes(args: dict, now: datetime) -> int:
-    """Minutes from `now` until the rider sets off: from start_at (a clock time, worked out here so the model never has to
-    do the sum) or else start_in_minutes. A clock time already past is tomorrow's, unless it has only just gone."""
+    """Minutes from `now` until the rider sets off, from start_at or else start_in_minutes. The clock time is converted
+    here so the model never does the sum; one already past means tomorrow, unless it has only just gone."""
     if (clock := CLOCK.fullmatch(str(args.get("start_at") or ""))) and clock[1]:
         hour, minute, half = int(clock[1]), int(clock[2] or 0), (clock[3] or "").lower()
         if half and 1 <= hour <= 12:

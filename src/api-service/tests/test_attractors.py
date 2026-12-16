@@ -117,7 +117,7 @@ def test_a_preference_nothing_fits_changes_nothing(setup):
     assert result.options == {} and not result.improved
 
 
-# ---------- Refining a chosen route through the stretches that fit (near_ride) ----------
+# Refining a chosen route through the stretches that fit: near_ride
 
 def test_a_ride_like_the_given_one_goes_through_the_stretch_it_does_not_take(setup):
     g, prep, X = setup
@@ -148,7 +148,7 @@ def test_a_change_goes_through_the_stretch_the_sweep_cannot_find(setup, monkeypa
     assert shorter.options == {}                       # "shorter" looks for no detour
 
 
-# ---------- road_graph.Through: the rides through every node from two searches ----------
+# road_graph.Through: the rides through every node from two searches
 
 def _check_ride(g, edges, allowed, nodes):
     """The edges join the nodes one after the other, are allowed, and none is ridden against a one-way street."""
@@ -200,7 +200,7 @@ def test_a_ride_through_a_node_may_walk_the_bike_near_the_ends():
             _check_ride(ride, edges, allowed, nodes)
 
 
-# ---------- A ride through via points: one leg at a time through a stretch (attractors.through_legs) ----------
+# A ride through via points, one leg at a time through a stretch: attractors.through_legs
 # S -- V -- D, each leg's direct road 1000 m. The second leg may also go V - P - Q - D (1600 m): its 400 m P - Q has tree
 # canopy, but 1200 m of plain road against the direct road's 1000, so no sensitivity makes it the cheapest leg.
 #   edge 0 S-V 1000, 1 V-D 1000 (plain), 2 V-P 600 (plain), 3 P-Q 400 (canopy), 4 Q-D 600 (plain)
@@ -277,8 +277,8 @@ def test_a_ride_through_points_is_offered_the_leg_the_sweep_cannot_find(monkeypa
 
 @pytest.mark.parametrize("max_detour, long_ride", [(0.75, False), (0.2, True)])
 def test_a_long_ride_through_points_skips_the_options_without_attractors(monkeypatch, max_detour, long_ride):
-    """A ride that may grow by more than SHORT_OPTIONS_MIN_DETOUR fills up its options (penalty method) before the attractor
-    routes are made and does not search again; a longer ride makes the attractor routes first, with fewer via nodes."""
+    """A ride allowed more than SHORT_OPTIONS_MIN_DETOUR fills its options with the penalty method before the attractor
+    routes and does not search again. A longer ride builds the attractor routes first, with fewer via nodes."""
     g, prep, X = via_setup(max_detour)
     assert (prep.max_detour <= route_search.SHORT_OPTIONS_MIN_DETOUR) == long_ride
     calls = []

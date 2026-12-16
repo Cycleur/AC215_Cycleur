@@ -114,7 +114,7 @@ def test_a_ride_through_points_is_not_a_route_from_s_to_t():
     assert err.value.code == "too_far_from_road" and err.value.info["which"] == "via" and err.value.info["index"] == 1
 
 
-# ---------- A loop from a length ----------
+# A loop from a length
 
 def grid(n=31, step_m=300.0):
     """n x n roads, step_m apart, around (-71.1, 42.35); returns (graph, centre node)."""
@@ -180,7 +180,7 @@ def test_a_start_off_the_roads_has_no_loop():
     assert err.value.code == "too_far_from_road"
 
 
-# ---------- The request ----------
+# The request
 
 def test_the_request_says_which_kind_of_ride_it_is():
     o, d, v = Coordinate(lat=42.35, lon=-71.1), Coordinate(lat=42.36, lon=-71.09), Coordinate(lat=42.355, lon=-71.095)
@@ -220,7 +220,7 @@ def test_the_real_boston_graph_plans_loops_and_rides_through_points(monkeypatch)
         assert plan.status_code == 200 and plan.json()["shortest"]["distance_m"] == routes[0]["distance_m"]
 
 
-# ---------- a destination where the origin is ----------
+# A destination where the origin is
 
 START = {"lat": 42.3736, "lon": -71.1097}
 

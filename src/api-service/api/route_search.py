@@ -1,22 +1,6 @@
 """Preference-aware route search on the road graph.
-
-Steps (see plan_route in routing.py for the orchestration):
-  1. prepare(): snap, shortest route, detour ellipse and the H3 cells under it. Needs no preference and no scores,
-     so the cells can be sent to the Model Service while Gemini parses the text.
-  2. search(): predicted scores + preference -> per-cell mismatch -> per-edge cost -> routes.
-     Cost of an edge = length x (1 + s x mismatch). Several sensitivities s give several candidate routes. Three of them
-     are offered, spread over the allowed extra length (20 %, 50 % and 100 % of the maximum detour), clearly different
-     from each other and from the shortest route (they run along each other for at most MAX_OVERLAP of their length) and in length (at least
-     MIN_LENGTH_STEP apart), each longer one fitting the preference better than the shorter ones. When the preference
-     does not yield three such routes, different routes are added with a penalty method; an added route that fits better
-     than the shortest one must keep that order too (longer = fits better), so a request may get fewer than three options.
-     Routes through the stretches of road that fit best are made apart (attractors.py); a ride through via points gets them
-     one leg at a time, and the short options it would get without them stay candidates (see search()).
-
-The preference weights are split into a direction (what to look for, scaled so the largest weight is 1) and an
-intensity (the largest absolute weight). Mismatch uses the direction only. The intensity chooses which offered route is
-recommended, among the ones worth their length (_worth_it: each step up in length buys MIN_GAIN_PER_DETOUR of match per
-unit of detour); when none is, the shortest route is recommended.
+prepare() needs no preference or scores, so cells are scored while Gemini reads the text. search() costs each edge
+length x (1 + s x mismatch) and sweeps s; up to three distinct options are offered, each longer one fitting better.
 """
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -33,30 +17,28 @@ from api.road_graph import Graph, NoRouteError
 SENSITIVITIES = tuple(0.25 * 2 ** (k / 2) for k in range(25))      # 0.25 ... 1024
 OPTION_NAMES = ("efficient", "balanced", "preferred")
 WANTED_OPTIONS = len(OPTION_NAMES)      # every request should get this many options besides the shortest route
-# The search area is fixed once the two points are known: routes at most this much longer than the shortest one. The extra
-# length is also capped in metres, or a long trip would cover (and score) the whole area.
+# The search area is fixed by the two points: routes at most MAX_DETOUR longer than the shortest one, and at most
+# MAX_EXTRA_M metres longer, or a long trip would cover and score the whole area.
 MAX_DETOUR = 0.5
 MAX_EXTRA_M = 2000.0
 TIER_FRACTIONS = (0.2, 0.5, 1.0)        # the three options are the best routes within these fractions of the maximum detour
 MIN_GAIN = 0.005                        # a route improves on the shortest one only if its match is higher by this much
-MIN_GAIN_PER_DETOUR = 0.1               # a route is recommended only if every step up in length buys this much match per unit of detour (+1 point per +10 %)
+MIN_GAIN_PER_DETOUR = 0.1               # to be recommended, each step up in length must buy this much match per unit of detour
 ALTERNATIVE_SENSITIVITY = 8             # the s used to look for different routes when the preference gives too few
-MAX_OVERLAP = 0.7                       # two offered routes (or an option and the shortest route) may run along each other for at most this part of the shorter one
+MAX_OVERLAP = 0.7                       # offered routes, the shortest included, may share at most this part of the shorter one
 RELAXED_OVERLAP = 0.85                  # last resort, when the road network holds no three routes that differ by MAX_OVERLAP
 NEAR_M = 60.0                           # streets closer than this count as the same street: parallel streets one block apart look alike on the map
-NEAR_BOUND = float(np.nextafter(NEAR_M, np.inf))    # KD-tree queries stop beyond NEAR_M (only "within NEAR_M" matters)
+NEAR_BOUND = float(np.nextafter(NEAR_M, np.inf))    # KD-tree queries can stop just beyond NEAR_M
 MIN_LENGTH_STEP = 0.03                  # two options should differ in length by at least this fraction of the shortest route
 PENALTIES = (1.1, 1.2, 1.35, 1.5, 2.0, 3.0, 5.0, 10.0)   # cost factor per route already using a road, tried from gentle to strong
 MISSING_MISMATCH = 0.5      # cells without a prediction count as neither good nor bad
-RIDE_SENSITIVITIES = SENSITIVITIES[::2]        # a ride through points tries every other s (the sweep's bisection needs one s -> t route)
-LOOP_SENSITIVITIES = (1.0, 8.0, 64.0)          # a loop from a length: per heading, besides s = 0
-USE_ATTRACTORS = True       # also offer routes through the stretches of road that fit the preference (api/attractors.py); False: the sweep alone
-SHORT_OPTIONS_MIN_DETOUR = 0.25     # a ride through points that may grow by more than this share (prep.max_detour) keeps the options it
-                                    # gets without attractors (sweep + fill-ins) next to the attractor routes; a longer ride (the
-                                    # default 10 km cap leaves it <= 25 %: about 40 km and more) skips that step, it costs time
-LONG_RIDE_MAX_VIA = 24              # such a long ride tries this many attractor via points in all, shared by its legs by length
-                                    # (a shorter ride: attractors.MAX_VIA per leg)
-PLACE_LOOPS = True          # a loop from a length also goes through the places that fit, tails cut (api/place_loops.py); False: polygons alone
+RIDE_SENSITIVITIES = SENSITIVITIES[::2]        # every other s, since the sweep's bisection needs one s -> t route
+LOOP_SENSITIVITIES = (1.0, 8.0, 64.0)          # tried per heading for a loop from a length, besides s = 0
+USE_ATTRACTORS = True       # also offer routes through the stretches that fit best (attractors.py); False uses the sweep alone
+SHORT_OPTIONS_MIN_DETOUR = 0.25     # a ride through points allowed more detour than this keeps its sweep options beside the
+                                    # attractor routes; longer rides, about 40 km and up, skip that step to save time
+LONG_RIDE_MAX_VIA = 24              # attractor via points such a long ride tries in all, shared by its legs by length
+PLACE_LOOPS = True          # loops from a length also go through the places that fit (place_loops.py); False uses polygons alone
 MAX_SNAP_M = road_graph.COVERAGE_MARGIN_M   # a point farther than this from every road gets no route (too_far_from_road)
 
 
@@ -74,7 +56,7 @@ class Prepared:
     prepare_ms: float = 0.0  # time spent loading the graph and preparing, filled in by the caller for diagnostics
     graph: Graph | None = field(default=None, repr=False, compare=False)    # the graph this ride runs on (road_graph.walking)
     # Rides through points (loops.py); empty for a ride from s to t.
-    anchors: tuple = ()      # the nodes the ride goes through, in order (the start first, the end last; a loop ends where it began)
+    anchors: tuple = ()      # nodes the ride goes through in order, start first and end last
     base_legs: tuple = ()    # the legs of the base route (edge lists)
     base_shape: tuple = (0.0, None)      # loops.shape of the base route
     # A loop from a length: one ride per heading, the Network over all of them and what is known at s = 0
@@ -115,8 +97,8 @@ class SearchResult:
 
 
 def detour_limit(base_length: float, max_detour: float | None = None, max_extra_m: float | None = None) -> float:
-    """The largest extra length, as a fraction of the shortest route: max_detour, but at most max_extra_m metres
-    (defaults MAX_DETOUR and MAX_EXTRA_M; the rider can choose others in the app)."""
+    """The largest extra length as a fraction of the shortest route: max_detour, capped at max_extra_m metres.
+    They default to MAX_DETOUR and MAX_EXTRA_M; the rider can change them in the app."""
     fraction = MAX_DETOUR if max_detour is None else max_detour
     metres = MAX_EXTRA_M if max_extra_m is None else max_extra_m
     return min(fraction, metres / base_length) if base_length > 0 else fraction
@@ -124,7 +106,8 @@ def detour_limit(base_length: float, max_detour: float | None = None, max_extra_
 
 def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], max_detour: float | None = None,
             max_extra_m: float | None = None) -> Prepared:
-    """start, end: (lon, lat). max_detour, max_extra_m: the two caps of detour_limit (the smaller one wins)."""
+    """Snap the ride, find the shortest route and the detour ellipse, and list the cells under it, nearest first.
+    start and end are (lon, lat); max_detour and max_extra_m are the two caps of detour_limit."""
     s, s_m, t, t_m = road_graph.snap_points(graph, start, end)          # too_far_from_road beyond MAX_SNAP_M
     if s == t:
         raise _need_loop_length()
@@ -163,18 +146,17 @@ class _Plain:
 
 
 def prepare_through(graph: Graph, points, max_detour: float | None = None, max_extra_m: float | None = None) -> Prepared:
-    """A ride through points (lon, lat): the start, the via points, the end (the start again for a loop).
+    """A ride through points (lon, lat): the start, the via points and the end, which is the start again for a loop.
 
-    The base route is the ride at s = 0: its legs one after the other, each leg priced with the penalty for the roads the earlier
-    ones used (loops.ride_path), so a loop's way back is already a different road. Its length B replaces the shortest route's:
-    the extra length allowed is detour_limit(B). A leg may use all of it, so leg i may be as long as its plain shortest route
-    plus (1 + detour) x B - L0 (L0: the plain legs together); the allowed edges are those of these ellipses."""
+    The base route is the ride at s = 0, each leg priced with the penalty for roads the earlier legs used, so a loop's
+    way back is already a different road. Its length B sets the extra length allowed, detour_limit(B). Any leg may use all
+    of it, so leg i may be as long as its plain shortest route plus (1 + detour) x B - L0, L0 being the plain legs together."""
     nodes = loops.snap_all(graph, points)
     s, t = nodes[0], nodes[-1]
     snap_m = (graph.snap(*points[0])[1], graph.snap(*points[-1])[1])
     shared = graph
     pairs = list(zip(nodes[:-1], nodes[1:]))
-    for step in road_graph.WALK_STEPS:            # a start or a via point inside a one-way maze: walk farther until the legs connect
+    for step in road_graph.WALK_STEPS:            # walk farther from a point inside a one-way maze until the legs connect
         graph = ride = road_graph.walking(shared, s, t, step * road_graph.WALK_M, via=nodes[1:-1])
         plain, forward, bases = [], [], []
         for a, b in pairs:
@@ -205,7 +187,7 @@ def prepare_through(graph: Graph, points, max_detour: float | None = None, max_e
 
     around = region(lambda p: 2 * p + 1000.0)                    # roomy enough for the base ride
     made = loops.ride_path(_Plain(graph, around), graph, graph.length, nodes, loops.Pricer(graph, around, nodes))
-    if made is None:                                              # (cannot happen: the plain legs lie inside it)
+    if made is None:                                              # cannot happen, since the plain legs lie inside it
         made = (([nodes[0]] + [x for n, _ in bases for x in n[1:]], [e for _, es in bases for e in es]), [list(es) for _, es in bases])
     (base_nodes, base_edges), legs = made
     base_length = float(graph.length[base_edges].sum())
@@ -241,9 +223,8 @@ def _place_loops(graph: Graph, s: int, allowed: np.ndarray, edge_mis: np.ndarray
 
 
 def _cleaned(graph: Graph, roads: place_loops.Roads, c: Candidate, edge_mis: np.ndarray) -> Candidate:
-    """c without its spurs and tails (place_loops.trim and untail): a new Candidate, or c itself when nothing is cut. The share
-    close to itself is kept (loops.shape measures it between legs, which a cut no longer has); the roundness is measured again
-    when a tail is cut."""
+    """c without its spurs and tails, as a new Candidate, or c itself when nothing is cut.
+    The close share is kept, since loops.shape measures it between legs that a cut no longer has; roundness is re-measured."""
     edges, nodes, _ = place_loops.trim(c.edges, c.nodes, [0] * len(c.edges))
     if not edges:
         return c
@@ -264,9 +245,9 @@ def _cleaned(graph: Graph, roads: place_loops.Roads, c: Candidate, edge_mis: np.
 
 
 def _choose_loops(graph: Graph, base: Candidate, pool: list[Candidate], loop_m: float) -> list[Candidate]:
-    """Up to WANTED_OPTIONS loops, distinct as routes: first the ones about the right length that do not run close to or
-    beside themselves (place_loops.MAX_DOUBLED) and are round enough, then the ones that are merely not the way out again;
-    each time the best fitting first, less what its longest tail costs (place_loops.tail_cost)."""
+    """Up to WANTED_OPTIONS distinct loops, best fit first after the cost of their longest tail.
+    Loops of about the right length that are round enough and do not double back come first, then those that are merely
+    not the way out again."""
     fit = {id(c): c.match - place_loops.tail_cost(graph, c.nodes, c.edges) for c in pool}
     chosen: list[Candidate] = []
     for strict in (True, False):
@@ -281,11 +262,9 @@ def _choose_loops(graph: Graph, base: Candidate, pool: list[Candidate], loop_m: 
 
 
 def prepare_loop(graph: Graph, start: tuple[float, float], loop_m: float) -> Prepared:
-    """A loop of about loop_m metres from one point: loops.HEADINGS rides (see loops.py), each through the corners of a polygon
-    that lies in another direction. The base route is the roundest of them at s = 0 that has about the right length and does not
-    run close to itself; the Network over all the headings is kept in the Prepared for search(). When no polygon has the length
-    (water, a dead end or a barrier around the start) and PLACE_LOOPS is on, the base route is a loop through places spread
-    over the area (place_loops.py, without a preference)."""
+    """A loop of about loop_m metres from one point, tried as loops.HEADINGS rides through polygons in different directions.
+    The base route is the roundest at s = 0 with about the right length that does not run close to itself. When no polygon
+    has the length, as with water or a barrier around the start, it is a loop through places spread over the area."""
     s, s_m, _, _ = road_graph.snap_points(graph, start, start)
     shared = graph
     graph = ride = road_graph.walking(graph, s, s)
@@ -344,11 +323,11 @@ def _nearest_first(graph: Graph, cells: np.ndarray, route: list[list[float]]) ->
     return cells[np.argsort(dist, kind="stable")]
 
 
-# ---------- Preference -> mismatch ----------
+# Preference to mismatch.
 
-# The part of the reference the 0..1 match spans: below the 2nd percentile is mismatch 1, above the 98th is 0. Measured
-# against the country-wide yardstick, 10..90 put up to 45 % of Greater Boston's cells at the top for shade (none could be
-# told apart); 2..98 leaves 14 % there, and routes detour less (docs/routing/baseline-experiment.md).
+# The reference percentiles the 0..1 match spans: below the 2nd is mismatch 1, above the 98th is 0. With 10..90, up to 45 %
+# of Greater Boston's cells hit the top for shade and could not be told apart; 2..98 leaves 14 % there, and routes detour
+# less. See docs/routing/baseline-experiment.md.
 STRETCH = (2, 98)
 
 
@@ -359,13 +338,12 @@ def split_preference(weights: np.ndarray) -> tuple[np.ndarray, float]:
 
 
 def cell_mismatch(X: np.ndarray, direction: np.ndarray, must_have: list[int], reference: np.ndarray | None = None) -> np.ndarray:
-    """Raw scores (cells, dims) -> mismatch in [0, 1] per cell (0 = best for this preference); NaN rows stay NaN.
+    """Raw scores (cells, dims) to a mismatch in [0, 1] per cell, 0 being best for this preference; NaN rows stay NaN.
 
-    Cells are standardized against the reference scores (the app passes the model's yardstick, api/yardstick.py), or
-    against the scored cells of X when there is none. The weighted sum is then stretched so the STRETCH[0] percentile of
-    the reference is mismatch 1 and the STRETCH[1] percentile is 0, which keeps the cost scale of s the same from request
-    to request. With a reference, a cell's mismatch does not depend on the other cells in X, so it can be computed batch
-    by batch."""
+    Cells are standardized against `reference`, the model's yardstick in the app, or against X's scored cells without one.
+    The weighted sum is stretched so the reference's STRETCH percentiles map to 1 and 0, keeping the cost scale of s the
+    same across requests. With a reference, a cell's mismatch does not depend on the other cells, so batches can be
+    coloured one by one."""
     base = X if reference is None else reference
     base = base[~np.isnan(base).any(axis=1)]
     scored = ~np.isnan(X).any(axis=1)
@@ -391,7 +369,7 @@ def edge_mismatch(graph: Graph, cell_mis: np.ndarray) -> np.ndarray:
     return np.add.reduceat(values, graph.ptr[:-1]) / np.diff(graph.ptr)
 
 
-# ---------- Routes ----------
+# Routes.
 
 def _candidate(graph: Graph, path, edge_mis: np.ndarray, sensitivity: float = 0.0) -> Candidate:
     nodes, edges = path
@@ -408,9 +386,8 @@ def recommend(intensity: float, available: list[str]) -> str:
 
 
 def _densify(xy: np.ndarray, first: np.ndarray, spacing: float) -> np.ndarray:
-    """Points along the pieces xy[i] -> xy[i + 1] (i in first), at most `spacing` apart, piece by piece: the same numbers
-    as np.vstack([np.linspace(a, b, max(2, int(np.hypot(*(b - a)) // spacing) + 1)) for each piece]), computed the way
-    np.linspace computes them, without a Python loop."""
+    """Points at most `spacing` apart along the pieces xy[i] -> xy[i + 1] for i in `first`, without a Python loop.
+    The numbers match np.linspace(a, b, max(2, int(np.hypot(*(b - a)) // spacing) + 1)) for each piece, stacked."""
     a, b = xy[first], xy[first + 1]
     d = b - a
     n = np.maximum(2, (np.hypot(d[:, 0], d[:, 1]) // spacing).astype(np.int64) + 1)
@@ -463,16 +440,16 @@ def _distinct(graph: Graph, candidate: Candidate, others: list[Candidate], max_o
 
 
 def _in_order(c: Candidate, routes: list[Candidate], base_match: float) -> bool:
-    """c keeps the options in order (longer = fits better) among the routes that fit better than the shortest one
-    (base_match). A route that fits no better than the shortest one only offers other streets."""
+    """Whether c keeps the options in order, longer meaning better fit, among the routes that beat base_match.
+    A route that fits no better than the shortest one only offers other streets, so it always passes."""
     if c.match <= base_match + MIN_GAIN:
         return True
     return all((c.length_m - o.length_m) * (c.match - o.match) > 0 for o in routes if o.match > base_match + MIN_GAIN)
 
 
 def _worth_it(shortest: Candidate, routes: list[Candidate], base_length: float) -> list[Candidate]:
-    """The routes worth their length, shortest first: each fits better than the one kept before it (the shortest route
-    first) by MIN_GAIN, and by MIN_GAIN_PER_DETOUR for every unit of detour it adds."""
+    """The routes worth their length, shortest first. Each must beat the one kept before it, starting from the shortest
+    route, by MIN_GAIN and by MIN_GAIN_PER_DETOUR per unit of detour it adds."""
     kept, last = [], shortest
     for c in sorted(routes, key=lambda c: (c.length_m, -c.match)):
         if c.match >= last.match + max(MIN_GAIN, MIN_GAIN_PER_DETOUR * (c.length_m - last.length_m) / base_length):
@@ -483,13 +460,11 @@ def _worth_it(shortest: Candidate, routes: list[Candidate], base_length: float) 
 
 def _select(graph: Graph, shortest: Candidate, improving: list[Candidate], base_length: float, max_detour: float,
             best_then_short: bool = False) -> list[Candidate]:
-    """Up to WANTED_OPTIONS routes that fit the preference better than the shortest one, spread over the allowed extra length.
+    """Up to WANTED_OPTIONS routes that fit better than the shortest one, spread over the allowed extra length.
 
-    Every option is clearly different from the shortest route and from the others (overlap below MAX_OVERLAP), and no option
-    is beaten by another on both length and match: sorted by length the options also rise in match, so each step up in
-    length buys a better match.
-    best_then_short: the budgets in the order 100 %, 20 %, 50 % (default: largest first). A ride through points: a route
-    with one leg through a stretch of good road often contains a shorter option, and the middle budget would shut it out."""
+    Every option differs clearly from the shortest route and the others, and sorted by length the options rise in match.
+    best_then_short orders the budgets 100 %, 20 %, 50 % instead of largest first: on a ride through points, a route with
+    one leg through a good stretch often contains a shorter option that the middle budget would shut out."""
     chosen: list[Candidate] = []
 
     def fits(c):
@@ -498,7 +473,7 @@ def _select(graph: Graph, shortest: Candidate, improving: list[Candidate], base_
                         for o in chosen))
 
     fractions = (TIER_FRACTIONS[-1], *TIER_FRACTIONS[:-1]) if best_then_short else tuple(reversed(TIER_FRACTIONS))
-    for fraction in fractions:   # the best route within each budget, the largest budget first: the best route is never shut out by a similar, worse one
+    for fraction in fractions:   # largest budget first, so the best route is never shut out by a similar, worse one
         limit = (1 + fraction * max_detour) * base_length + 1e-6
         pool = [c for c in improving if c.length_m <= limit and fits(c)]
         if pool:
@@ -513,8 +488,8 @@ def _select(graph: Graph, shortest: Candidate, improving: list[Candidate], base_
 
 def _fill(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: Candidate, chosen: list[Candidate],
           network: road_graph.Network | None = None, path_fn=None, accept=None) -> list[Candidate]:
-    """Routes that merely differ (_alternatives), enough to fill chosen up to WANTED_OPTIONS: lengths spread out first, then
-    without the spacing, then (a short trip in a tight street grid) routes that look more alike (RELAXED_OVERLAP)."""
+    """Routes that merely differ, enough to fill chosen up to WANTED_OPTIONS. Tries spread-out lengths first, then any
+    length, then routes that look more alike (RELAXED_OVERLAP), which a short trip in a tight street grid may need."""
     added: list[Candidate] = []
     for step, max_overlap in ((MIN_LENGTH_STEP, MAX_OVERLAP), (0.0, MAX_OVERLAP), (0.0, RELAXED_OVERLAP)):
         need = WANTED_OPTIONS - len(chosen) - len(added)
@@ -525,16 +500,13 @@ def _fill(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: Candidat
 
 def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: list[Candidate], need: int, min_step: float = 0.0,
                   max_overlap: float = MAX_OVERLAP, network: road_graph.Network | None = None, path_fn=None, accept=None) -> list[Candidate]:
-    """Different routes inside the detour limit (penalty method): the roads of the routes taken so far get more expensive,
-    so the next shortest path goes elsewhere. They still lean towards the preference through the edge costs.
+    """Different routes inside the detour limit, by the penalty method: roads of the routes taken so far cost more, so the
+    next shortest path goes elsewhere while still leaning towards the preference.
 
-    For each route the penalty grows until the path is different enough (MAX_OVERLAP); the gentlest penalty that works is
-    kept, so the route stays as short and as close to the preference as it can. A route that is too long is dropped.
-    min_step: the new route must differ in length from every route taken by this fraction of the shortest route.
-    max_overlap: how far the new route may run along any route taken.
-    network: the Network of prep.allowed, when the caller has built it already.
-    path_fn: finds the route for a cost instead of network.path from s to t (a ride through points).
-    accept: a route is added only if accept(route) (a ride through points: it does not run along itself)."""
+    The penalty grows until the path differs by max_overlap, and the gentlest one that works is kept. min_step is the
+    length difference required from every taken route, as a fraction of the shortest route. `network` may pass a Network
+    of prep.allowed already built; path_fn replaces network.path for a ride through points, and accept(route) can reject
+    a route, such as one that runs along itself."""
     if path_fn is None:
         network = network or road_graph.Network(graph, prep.allowed, keep=(prep.s, prep.t))
     limit = (1 + prep.max_detour) * prep.base_length + 1e-6
@@ -565,15 +537,12 @@ def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: lis
 
 def _sweep(graph: Graph, network: road_graph.Network, prep: Prepared, edge_mis: np.ndarray, known, base: np.ndarray | None = None,
            slope: np.ndarray | None = None) -> list:
-    """The cheapest route (nodes, edges) or None for every sensitivity, in SENSITIVITIES order, with fewer Dijkstras than
-    sensitivities.
+    """The cheapest route, (nodes, edges) or None, for every s in SENSITIVITIES, with fewer Dijkstras than sensitivities.
 
-    A route costs length + s x (length x mismatch): a straight line in s. The cheapest cost over all routes, the lowest
-    of these lines, is therefore concave in s, and a route that is the cheapest at two sensitivities is the cheapest at
-    every one between them. So the routes of the first and the last sensitivity are found first, an interval whose two
-    ends have different routes is halved, and the sensitivities inside an interval whose ends have the same route get
-    that route without a search. known: routes (edge lists) from s to t, for the bounds of Dijkstra. base, slope: an edge
-    costs base + s x slope instead (refine() adds a toll off the original route to the length), still a straight line in s."""
+    A route's cost is a straight line in s, so the cheapest cost over all routes is concave in s, and a route that is
+    cheapest at two sensitivities is cheapest at every one between them. The two ends are searched first, intervals whose
+    ends differ are halved, and the rest take their ends' route. `known` holds s -> t routes that bound Dijkstra.
+    With base and slope an edge costs base + s x slope instead, still linear in s; refine() uses this for its toll."""
     n = len(SENSITIVITIES)
     paths, routes = [None] * n, list(known)
 
@@ -643,13 +612,11 @@ def shortest_only(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarr
 
 def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, must_have: list[int] = (),
            reference: np.ndarray | None = None, add_alternatives: bool = False) -> SearchResult:
-    """X: raw predicted scores for prep.cells (NaN rows = no prediction); weights: one per dimension, in -1..1.
+    """Routes for a preference. X holds raw scores for prep.cells, NaN where unscored; weights are one per dimension in -1..1.
 
-    reference: raw scores that cells are measured against (the app: the model's yardstick; default: the scored cells of X).
-    add_alternatives: when fewer than WANTED_OPTIONS different routes fit the preference, add routes that merely differ
-    (see _alternatives). A ride also gets routes through the stretches of road that fit best (attractors.py, USE_ATTRACTORS),
-    which the sweep never takes when reaching them costs more plain road than they save; a ride through points gets them one
-    leg at a time (attractors.through_legs)."""
+    `reference` is what cells are measured against, the model's yardstick in the app. With add_alternatives, routes that
+    merely differ fill the options when too few fit the preference. Routes through the best-fitting stretches are added
+    too (attractors.py), since the sweep never takes them when reaching them costs more plain road than they save."""
     intensity, mismatch, edge_mis, shortest = _measure(graph, prep, X, weights, must_have, reference)
     if prep.rides:
         return _search_loops(graph, prep, edge_mis, shortest, mismatch, intensity)
@@ -699,9 +666,8 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
         if USE_ATTRACTORS:
             long_ride = prep.max_detour <= SHORT_OPTIONS_MIN_DETOUR
             if add_alternatives and not long_ride:
-                # The options of the sweep alone, filled up, stay candidates: a route with one leg through a stretch is often
-                # longer and runs along one of them, and would shut it out of the options (_distinct). The fill-ins made here
-                # are the ones the options are filled up from below (no second search).
+                # Keep the sweep's own options, filled up, as candidates: a route with one leg through a stretch is
+                # often longer and runs along one of them, and would shut it out. The fill-ins are reused below.
                 first = _select(graph, shortest, [c for c in found.values() if improves(c)], prep.base_length, prep.max_detour)
                 fill_ins = _fill(graph, prep, edge_mis, shortest, first, network, path_fn, accept)
                 for c in fill_ins:
@@ -718,8 +684,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
             if path is not None and tuple(path[1]) not in found:
                 found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
         if USE_ATTRACTORS:
-            # The sweep minimises the metres that do not fit, so it never goes out of its way to a few roads that do: routes
-            # through those roads are made apart (see attractors.py)
+            # The sweep never goes out of its way to the few roads that fit, so routes through them are made apart
             for nodes, edges, s in attractors.routes(graph, prep.s, prep.t, prep.allowed, edge_mis, limit):
                 if tuple(edges) not in found:
                     found[tuple(edges)] = _candidate(graph, (nodes, edges), edge_mis, s)
@@ -728,16 +693,16 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
                      best_then_short=bool(prep.anchors) and USE_ATTRACTORS)
     candidates = list(found.values())
     if add_alternatives and fill_ins is not None:
-        # a ride through points made its fill-ins before the attractor routes: fill up from those, the ones that differ by
-        # MAX_OVERLAP first, then by RELAXED_OVERLAP
+        # A ride through points made its fill-ins before the attractor routes, so fill up from those, the ones that differ
+        # by MAX_OVERLAP first, then by RELAXED_OVERLAP
         for max_overlap in (MAX_OVERLAP, RELAXED_OVERLAP):
             for c in fill_ins:
                 if (len(chosen) < WANTED_OPTIONS and not any(c is o for o in chosen)
                         and _distinct(graph, c, [shortest, *chosen], max_overlap) and _in_order(c, chosen, shortest.match)):
-                    chosen.append(c)          # (a candidate already: it is in found)
+                    chosen.append(c)          # already a candidate, since it is in found
     elif add_alternatives:
-        # Fill up to three with routes that differ (penalty method). An added route that fits better than the shortest one
-        # keeps the order of such options (_in_order: longer = fits better).
+        # Fill up to three with routes that differ, by the penalty method. An added route that fits better than the
+        # shortest one must keep the options in order, longer meaning better fit.
         extra = _fill(graph, prep, edge_mis, shortest, chosen, network, path_fn, accept)
         chosen += extra
         candidates += extra
@@ -753,37 +718,31 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
                         intensity, mismatch, candidates, improved)
 
 
-# ---------- Refining a chosen route ----------
-# A message after a route was chosen ("more water", "shorter") changes that route rather than planning again: on the same
-# roads and scores, every metre off the original route pays a toll on top of the usual cost, so the routes found leave it
-# only where another way fits the new wish better, more or less of it depending on the toll. Of these, the bigger change is
-# the one that fits best, and the small change the one that leaves the original least while still gaining a fair share.
-#
-# The sweep alone seldom beats an original that was itself found through attractors: it keeps to roads that cost less than
-# the ones they replace, so it never leaves the original to ride through a park beside it. Two things are added (not for
-# "shorter"). Legs through the stretches that fit the new wish, nearest first, still paying the toll (attractors.near_ride).
-# And joining: every route found leaves the original in a few places (departures), some of which gain and some lose, and
-# on a long ride one local detour seldom moves the match of the whole ride by MIN_GAIN. So the departures that gain are put
-# into the original together, one after the other (_joined): each step is a route of its own, from a few local changes to
-# many, all on the original elsewhere.
+# Refining a chosen route.
+# A follow-up such as "more water" changes the chosen route instead of planning again. On the same roads and scores every
+# metre off the original pays a toll, so routes leave it only where another way fits the new wish better. The bigger
+# change is the best fit; the small change leaves the original least while still gaining a fair share.
+# The sweep alone never leaves the original for a park beside it, so except for "shorter" two things are added: legs
+# through fitting stretches (attractors.near_ride), and the gaining departures of all routes joined into the original one
+# after another (_joined), since one local detour seldom moves a long ride's match by MIN_GAIN.
 
-REFINE_TOLLS = (0.25, 1.0, 4.0)     # what a metre off the original costs on top of its length: each toll gives its own routes
+REFINE_TOLLS = (0.25, 1.0, 4.0)     # extra cost per metre off the original; each toll gives its own routes
 REFINE_SMALL_SHARE = 0.4            # the small change gains at least this share of what the best route keeping the original gains
-REFINE_SMALL_CHANGE = 0.05          # ... and leaves this share of the original's length or more, when some route does (0.25 and
-                                    # no floor: small changes of a few hundred metres, too small to see on a long ride)
-REFINE_KEEP = 0.4                   # ... and keeps at least this share of the original (on real rides the routes that gain most
-                                    # often leave nearly all of it: they stay the bigger change)
-REFINE_EXTRA = 0.15             # by default a refined route is at most this much longer than the original ...
-REFINE_EXTRA_M = 5000.0         # ... and at most this many metres longer (the smaller one wins); never beyond the ride's own limit
+REFINE_SMALL_CHANGE = 0.05          # and changes at least this share of the original's length when some route does; without a
+                                    # floor, small changes of a few hundred metres were too small to see on a long ride
+REFINE_KEEP = 0.4                   # and keeps at least this share of the original; on real rides the routes that gain most
+                                    # often leave nearly all of it, and they stay the bigger change
+REFINE_EXTRA = 0.15             # by default a refined route is at most this much longer than the original
+REFINE_EXTRA_M = 5000.0         # and at most this many metres longer, whichever is smaller, never beyond the ride's own limit
 REFINE_SHORTER = 0.97           # "shorter": at most this share of the original's length
 REFINE_MIN_CHANGE_M = 150.0     # a refined route leaves the original for at least this many metres
-REFINE_SENSITIVITIES = RIDE_SENSITIVITIES[::2]    # a ride through points, followed by via legs and joining: the sweep tries every
-                                                  # other s (they find the rest; on real rides the same changes, in two thirds of
-                                                  # the time). "shorter" has neither and keeps RIDE_SENSITIVITIES
+REFINE_SENSITIVITIES = RIDE_SENSITIVITIES[::2]    # with via legs and joining after it, a ride through points sweeps every
+                                                  # other s; on real rides this found the same changes in two thirds of the
+                                                  # time. "shorter" has neither and keeps RIDE_SENSITIVITIES
 REFINE_VIA_TOLLS = (4.0, 1.0)       # a leg through a stretch that fits (attractors.near_ride) is the cheapest under these tolls
-REFINE_VIA_S = 16.0                 # ... plus this s x mismatch (good roads where cheap); the lowest toll and s = 0 seldom gain
-REFINE_MAX_VIA = 96                 # via points tried per leg, the stretches nearest to the original first (48: on some long
-                                    # rides no small change beside the bigger one; 128: no better than 96)
+REFINE_VIA_S = 16.0                 # plus this s x mismatch; the lowest toll and s = 0 seldom gained
+REFINE_MAX_VIA = 96                 # via points tried per leg, nearest stretches first; 48 missed the small change on some
+                                    # long rides, and 128 was no better
 ON_ROUTE_M = 6.0                # a road is part of the original route when its ends and its middle lie this close to its line
 
 
@@ -794,7 +753,7 @@ class CannotRefine(ValueError):
 @dataclass
 class RefineResult:
     original: Candidate
-    options: dict[str, Candidate]     # "efficient": the small change and "preferred": the bigger change, or one "balanced"; or none
+    options: dict[str, Candidate]     # "efficient" and "preferred" for the small and bigger change, a single "balanced", or none
     recommended: str                  # an option, or "shortest" (the original) when there is none
     intensity: float
     mismatch: np.ndarray              # per cell of Prepared.cells, under the new wish
@@ -804,8 +763,8 @@ class RefineResult:
 
 
 def refine_limit(original_m: float, prep: Prepared, length: str = "same") -> float:
-    """The longest a refined route may be: "same" REFINE_EXTRA / REFINE_EXTRA_M over the original, "longer" the ride's own
-    limit (detour_limit, the same area that was scored), "shorter" REFINE_SHORTER of the original."""
+    """The longest a refined route may be. "same" allows REFINE_EXTRA or REFINE_EXTRA_M over the original, "longer" the
+    ride's own limit over the area already scored, and "shorter" REFINE_SHORTER of the original."""
     ride = (1 + prep.max_detour) * prep.base_length + 1e-6
     if length == "shorter":
         return min(ride, REFINE_SHORTER * original_m)
@@ -815,9 +774,9 @@ def refine_limit(original_m: float, prep: Prepared, length: str = "same") -> flo
 
 
 def _paths(graph: Graph, prep: Prepared, edges=None):
-    """(network, path_fn(cost) -> (nodes, edges) or None, pricer) for the ride over these edges (default prep.allowed): from s
-    to t, or through its points (loops.ride_path; pricer: its loops.Pricer, None from s to t). path_fn.legs keeps the legs of
-    the routes it made: id(their edges) -> the edges of each leg."""
+    """(network, path_fn, pricer) for the ride over these edges, default prep.allowed, from s to t or through its points.
+    path_fn(cost) returns (nodes, edges) or None, and path_fn.legs maps id(edges) of each route it made to its legs.
+    pricer is the ride's loops.Pricer, or None from s to t."""
     if prep.rides:
         raise CannotRefine("A loop planned from a length cannot be changed yet. Describe the ride again instead.")
     edges = prep.allowed if edges is None else edges
@@ -845,8 +804,8 @@ def _paths(graph: Graph, prep: Prepared, edges=None):
 
 
 def original_route(graph: Graph, prep: Prepared, coords, edge_mis: np.ndarray, path_fn=None) -> Candidate:
-    """The chosen route, given as its line [[lon, lat], ...] (as the app received it), back on the ride's roads: the roads
-    that lie along the line, joined from start to end. CannotRefine when the line does not follow this ride's roads."""
+    """Map the chosen route's line [[lon, lat], ...], as the app received it, back onto the ride's roads.
+    Raises CannotRefine when the line does not follow this ride's roads."""
     line = np.asarray(coords, dtype=float) * [graph.kx, graph.ky]
     if len(line) < 2:
         raise CannotRefine("The chosen route has no line.")
@@ -884,13 +843,12 @@ def _within(graph: Graph, prep: Prepared, limit: float) -> np.ndarray:
 
 def refine(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, coords, must_have: list[int] = (),
            reference: np.ndarray | None = None, length: str = "same", tolls=REFINE_TOLLS) -> RefineResult:
-    """Change the chosen route (coords, its line) for a new wish (weights, must_have) and length ("same", "longer", "shorter").
+    """Change the chosen route, given as its line, for a new wish and a length of "same", "longer" or "shorter".
 
-    For each toll the sweep of sensitivities runs on the roads within refine_limit, an edge costing length x (1 + toll if it is
-    off the original) + s x length x mismatch. Except for "shorter", legs through the stretches that fit the new wish are added
-    (attractors.near_ride) and the departures that gain are joined (_joined; see above). The routes that leave the original for
-    at least REFINE_MIN_CHANGE_M and fit the new wish better (for "shorter": are shorter) are the pool; refine_options picks
-    from it. tolls=() only measures the original."""
+    For each toll the sensitivity sweep runs on the roads within refine_limit, an edge costing
+    length x (1 + toll if off the original) + s x length x mismatch. Except for "shorter", via legs and joined departures
+    are added as described above. Routes that leave the original for at least REFINE_MIN_CHANGE_M and fit better, or are
+    shorter for "shorter", form the pool for refine_options. tolls=() only measures the original."""
     intensity, mismatch, edge_mis, _ = _measure(graph, prep, X, weights, must_have, reference)
     network, path_fn, pricer = _paths(graph, prep)
     original = original_route(graph, prep, coords, edge_mis, path_fn)
@@ -958,8 +916,8 @@ def refine(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, coo
 
 
 class _Departure(NamedTuple):
-    """Where a route leaves the original: from its node at position `first` of the original's leg `leg` to the one at `last`,
-    over nodes and edges instead; d_length, d_mismatch: what that changes in the length and in sum(length x mismatch)."""
+    """Where a route leaves the original's leg `leg`, from node position `first` to `last`, over `nodes` and `edges`.
+    d_length and d_mismatch are the changes in length and in sum(length x mismatch)."""
     leg: int
     first: int
     last: int
@@ -970,8 +928,8 @@ class _Departure(NamedTuple):
 
 
 def _departures(graph: Graph, edge_mis: np.ndarray, original, routes) -> list[_Departure]:
-    """The departures of these routes (nodes, the edges of each leg) from the original (nodes, the edges of each leg), each
-    once. A leg is compared with the same leg of the original; one that rides the original's roads in another order gives none."""
+    """Each distinct departure of these routes from the original, both given as (nodes, edges of each leg).
+    A leg is compared with the same leg of the original; one that rides the original's roads in another order gives none."""
     nodes, legs = original
     parts = attractors.leg_nodes(nodes, legs)
     on = []                     # per leg: its edges, and where each of its nodes lies along it
@@ -1015,10 +973,10 @@ def _departures(graph: Graph, edge_mis: np.ndarray, original, routes) -> list[_D
 
 
 def _joined(graph: Graph, original: Candidate, legs, routes, edge_mis: np.ndarray, limit: float):
-    """Routes made of the original and the departures of these routes that gain, joined one after the other: [(nodes, edges,
-    legs)]. Twice: the departures that gain most first, and those that gain most per metre off the original first (the small
-    changes). A departure joins when it does not overlap one joined before, keeps the route within the limit, raises its match
-    and passes no node twice in a leg (two departures may cross); each step is a route."""
+    """Routes made by joining the gaining departures into the original one after another, as [(nodes, edges, legs)].
+    Two orders are tried: biggest gain first, and biggest gain per metre off the original first, for small changes.
+    A departure joins if it does not overlap an earlier one, stays within the limit, raises the match and passes no node
+    twice in a leg; every step is a route."""
     departures = _departures(graph, edge_mis, (original.nodes, legs), routes)
     length, mis = original.length_m, (1 - original.match) * original.length_m
     gains = {id(d): mis / length - (mis + d.d_mismatch) / (length + d.d_length) for d in departures}
@@ -1058,10 +1016,11 @@ def _splice(parts, legs, chosen: list[_Departure]):
 
 
 def refine_options(original: Candidate, pool: list, changed: dict, shorter: bool = False) -> dict:
-    """The changes offered from the pool (changed: id(route) -> metres off the original). The bigger change ("preferred") is
-    the best fitting route, however much of the original it leaves. The small change ("efficient") keeps at least REFINE_KEEP
-    of the original and fits worse than the bigger one: of those, the one leaving the original least among the ones that gain
-    at least REFINE_SMALL_SHARE of what the best of them gains and leave REFINE_SMALL_CHANGE of the original (if any do). With no small change the one option is "balanced"."""
+    """The changes offered from the pool, where `changed` maps id(route) to metres off the original.
+    The bigger change, "preferred", is the best fitting route. The small change, "efficient", changes less and fits worse
+    than the bigger one, keeps at least REFINE_KEEP of the original and gains at least REFINE_SMALL_SHARE of what the best
+    such route gains. Of those it changes the least, preferring changes of at least REFINE_SMALL_CHANGE.
+    With no small change the one option is "balanced"."""
     if not pool:
         return {}
     best = lambda routes: max(routes, key=lambda c: (round(c.match, 6), -c.length_m))      # noqa: E731
@@ -1078,9 +1037,9 @@ def refine_options(original: Candidate, pool: list, changed: dict, shorter: bool
 
 
 def _search_loops(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: Candidate, mismatch: np.ndarray, intensity: float) -> SearchResult:
-    """A loop from a length: the loops of every heading at s = 0 and, with a preference, at a few higher s. The options are the
-    best fitting ones that are about the right length, do not run close to themselves and are round enough, each from a
-    different part of the area (distinct as routes), so the three differ by direction. The base route is not among them."""
+    """A loop from a length: the loops of every heading at s = 0 and, with a preference, at a few higher s.
+    The options are the best fitting loops of about the right length that are round and do not double back, each distinct,
+    so they differ by direction. The base route is not among them."""
     shortest.close, shortest.roundness = prep.base_shape
     found = {tuple(shortest.edges): shortest}
     for anchors, (path, _, (close, roundness)) in prep.zero.items():
@@ -1104,7 +1063,7 @@ def _search_loops(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: 
                 found[tuple(made[0][1])] = c
     chosen: list[Candidate] = []
     if PLACE_LOOPS:
-        # Loops through the places that fit as well; every loop without its spurs and tails, then picked (_choose_loops)
+        # Add loops through the places that fit, cut every loop's spurs and tails, then pick with _choose_loops
         made = _place_loops(graph, prep.s, prep.allowed, edge_mis, prep.loop_m) if intensity > 0 else []
         roads = place_loops.Roads(graph, prep.allowed)
         trimmed = {}
@@ -1131,7 +1090,7 @@ def _search_loops(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: 
 
 SPOTS_MAX = 8                       # places offered along a route for a street photo (the app shows the best three that have one)
 SPOT_GAP_MIN_M, SPOT_GAP_MAX_M = 200.0, 600.0     # two places are at least route length / 6 apart, within these limits
-SPOT_MAX_MISMATCH = 0.5             # a stretch that fits worse than this (or is unscored: MISSING_MISMATCH) is not a place to show
+SPOT_MAX_MISMATCH = 0.5             # a stretch that fits worse than this, unscored ones included, is not shown
 
 
 def spots(graph: Graph, edges: list[int], edge_mis: np.ndarray, k: int = SPOTS_MAX) -> list[tuple[float, float, float, float]]:

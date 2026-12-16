@@ -1,15 +1,14 @@
 """
-GreenPath labeler (was the 02 notebook): scores a data-collector dataset with Gemini, 16 dimensions at 1-5 per image.
-Aerial tiles: every cell. Street view: only cells with photos, averaged per cell. The cell scores are the labels Y the model learns.
+GreenPath labeler: scores a data-collector dataset with Gemini, 16 dimensions at 1-5 per image. Aerial tiles cover every
+cell; street photos cover only the cells that have them and are averaged per cell. The cell scores are the model's labels.
 
-Usage:
   python cli.py --dataset 1026_Full_data --areas city_ma_boston_big sub_ma_hadley_farm
   python cli.py --dataset 1026_Full_data --areas all --no-qc
   python cli.py --dataset 1026_Full_data --areas all --max-images 5     # only 5 new images per bbox, to check scores and cost first
 
-Scored images are never rescored or paid for twice, so a rerun continues where it stopped. Output goes to datasets/{dataset}/labels/
-aerial_{prompt}_{model}/ and street_{prompt}_{model}/ (tile_labels/ or image_labels/ = raw scores per image, cell_labels/ = 0-1 scores per cell).
-A new prompt version or model gets a new folder, old results are not touched.
+Scored images are never rescored or paid for twice, so a rerun continues where it stopped. Results go to
+datasets/{dataset}/labels/aerial_{prompt}_{model}/ and street_{prompt}_{model}/, with raw per-image scores in tile_labels/
+or image_labels/ and 0-1 cell scores in cell_labels/. A new prompt version or model gets a new folder.
 """
 import argparse, base64, datetime, hashlib, io, json, os, re, textwrap, threading, time
 from collections import Counter
@@ -30,7 +29,7 @@ from PIL import Image
 from pydantic import BaseModel, create_model
 from tqdm import tqdm
 
-# 16 dimensions: listed only here, the names must match the two rule files (prompts) exactly (checked below)
+# The 16 dimensions, defined only here. load_prompt checks that both prompts use exactly these names.
 DIMS = ["tree_canopy", "forest_environment", "grassland", "open_landscape", "farmland_pastoral", "water_access", "hilly_terrain",
         "historic_character", "architectural_character", "street_enclosure", "urban_density", "commercial_district",
         "road_width", "industrial_area", "visual_clutter", "scenic_appeal"]
@@ -49,9 +48,8 @@ def log_event(event, message, severity="INFO", **fields):
                       "event": event, "request_id": None, "trace_id": None, **fields}), flush=True)
 
 
-# ==================== Status records ====================
-# Aerial / street for each bbox has only two results: complete (all scored) / incomplete (not finished because of a temporary problem like rate limit, busy server, network, rerun it)
-# Problems with the image itself (Gemini says unusable, broken image) are not incomplete, they go in each image's unusable_reason
+# Per-bbox status. A step is complete, or incomplete because of a temporary problem (rate limit, busy server, network)
+# and worth a rerun. Problems with an image itself go in that image's unusable_reason instead.
 STEPS = {}                                                # {area_id: {"aerial" / "street": {"status": ..., "reason": ...}}}
 
 def mark(area_id, step, status, reason=""):
@@ -63,7 +61,7 @@ def step_status(area_id, step):
     return STEPS.get(area_id, {}).get(step, {}).get("status")
 
 def why(err):
-    # turn one image's error into a one-line reason; otherwise give the raw error (most likely a code or file problem)
+    # One-line reason for an image's error. Anything unrecognised is likely a code or file problem, so show it raw.
     if "429" in err or "RESOURCE_EXHAUSTED" in err:
         return "rate limited (HTTP 429): lower --workers"
     if re.search(r"\b50\d\b|UNAVAILABLE|INTERNAL", err):
@@ -73,7 +71,8 @@ def why(err):
     return f"error: {err[:150]}"
 
 def check_done(area_id, step, want, got, errors):
-    # want = images to score in this bbox, got = images already scored (incl. earlier runs). All scored, then complete; otherwise incomplete + reason (same reasons are counted together)
+    # want is the images to score in this bbox, got the ones scored so far, earlier runs included. If any are left the
+    # step is incomplete, with a count per reason.
     left = int((~want.isin(got)).sum())
     if not left:
         mark(area_id, step, "complete")
@@ -83,7 +82,7 @@ def check_done(area_id, step, want, got, errors):
     mark(area_id, step, "incomplete", f"{left} of {len(want)} images not scored: {reason}")
     return False
 
-# Timing: at the end of each big step, print how many minutes this step and the whole run took
+# Minutes taken by each big step and by the whole run.
 T0 = T_LAST = time.time()
 TIMES = {}
 def tick(step):
@@ -93,7 +92,7 @@ def tick(step):
     log_event("labeler_progress", f"⏱ {step}: {TIMES[step]:.1f} min (total {(T_LAST - T0) / 60:.1f} min)")
 
 
-# ==================== 1. Load dataset ====================
+# Loading the dataset
 def area_files(folder):
     # which bbox files are in a folder: {area_id: path}
     return {p.rsplit("/", 1)[-1][:-len(".parquet")]: p for p in fs.find(f"{BUCKET}/{DS}/{folder}")}
@@ -112,7 +111,7 @@ def row_counts(folder):
         return dict(zip(have, ex.map(lambda p: pq.ParquetFile(fs.open(p)).metadata.num_rows, have.values())))
 
 def progress():
-    # progress table: one row per bbox, counts the files actually in the bucket (no matter who ran them)
+    # One row per bbox, counted from the files in the bucket, whoever wrote them.
     aer, st = row_counts(f"labels/{AERIAL_ID}/tile_labels"), row_counts(f"labels/{STREET_ID}/image_labels")
     return pd.DataFrame([dict(area_id=a["area_id"], type=a["area_type"],
                               cells=int((cells.area_id == a["area_id"]).sum()),
@@ -130,7 +129,7 @@ def setup(args):
     AERIAL_ID, STREET_ID = f"aerial_{AERIAL_PROMPT}_{MODEL}", f"street_{STREET_PROMPT}_{MODEL}"   # label folder name = image type + prompt version + model
     QC_DIR = f"qc/labels-{datetime.datetime.now():%Y%m%d-%H%M%S}"   # QC figures: keep a local copy, then upload to {DS}/qc/ in the bucket
 
-    # which bboxes to score this time: the bbox list comes from manifest.json written by data-collector; bboxes not collected yet are skipped
+    # The bbox list comes from data-collector's manifest.json; bboxes not collected yet are skipped.
     areas = json.load(fs.open(gs(f"{DS}/manifest.json")))["config"]["areas"]
     by_id = {a["area_id"]: a for a in areas}
     missing = [x for x in args.areas if x != "all" and x not in by_id]
@@ -146,8 +145,8 @@ def setup(args):
     if sv is None:
         sv = pd.DataFrame(columns=["image_id", "cell_id", "h3_index", "area_id", "compass", "captured_at", "lat", "lon", "image_path"])
 
-    # connect to Gemini (Vertex AI) with the current identity: locally your gcloud login, in the cloud the job's service account; no API key needed
-    # project: from env var GOOGLE_CLOUD_PROJECT (group project, can use gemini-2.5-flash); locally from .env, in the cloud passed in by the pipeline
+    # Gemini on Vertex AI with the current identity (your gcloud login locally, the job's service account in the cloud),
+    # so no API key. GOOGLE_CLOUD_PROJECT is the group project, from .env locally or set by the pipeline.
     project = os.environ.get("GOOGLE_CLOUD_PROJECT") or google.auth.default()[1]
     LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1")
     client = genai.Client(vertexai=True, project=project, location=LOCATION)
@@ -155,9 +154,9 @@ def setup(args):
     log_event("labeler_progress", progress().to_string())
 
 
-# ==================== 2. Load scoring rules (prompt) ====================
+# Scoring rules (prompts)
 def load_prompt(version, label_dir):
-    # look for local prompts/{version}.txt first (on first use it is uploaded to prompts/ in the bucket to share); if not local, read the bucket copy
+    # Prefer the local prompts/{version}.txt and share it to the bucket on first use; otherwise read the bucket copy.
     local, shared = os.path.join("prompts", f"{version}.txt"), f"prompts/{version}.txt"
     if os.path.exists(local):
         text = open(local, encoding="utf-8").read()
@@ -172,7 +171,7 @@ def load_prompt(version, label_dir):
     # dimensions in the rules (lines starting with "name - ") must match DIMS exactly
     found = set(re.findall(r"^([a-z_]+) - ", text, flags=re.M))
     assert found == set(DIMS), f"{shared} and DIMS differ. Only in DIMS: {set(DIMS) - found}. Only in the prompt: {found - set(DIMS)}"
-    # keep a copy of the rules in the label folder; if the existing copy differs from the current rules, the rules changed without a new version number, so stop
+    # Keep a copy in the label folder. If that copy differs, the rules changed without a new version, so stop.
     copy_rel = f"{label_dir}/prompt.txt"
     if fs.exists(gs(copy_rel)):
         assert fs.open(gs(copy_rel), "rb").read().decode("utf-8") == text, \
@@ -184,8 +183,7 @@ def load_prompt(version, label_dir):
     return text
 
 
-# ==================== 3. Gemini scoring ====================
-# Gemini must answer in this format (JSON): usable or not, reason if unusable, 16 integer scores, rationale
+# Gemini scoring. Every answer must be JSON in this shape.
 Scores = create_model("Scores", **{d: (int, ...) for d in DIMS})
 
 class ImageLabel(BaseModel):
@@ -195,14 +193,14 @@ class ImageLabel(BaseModel):
     rationale: str
 
 class FatalAPIError(RuntimeError):
-    pass                                                  # setup problem (not logged in, no permission, model doesn't exist): stop right away, don't waste money
+    pass                                                  # a setup problem (login, permission, model): stop at once rather than waste money
 
 FATAL_HINTS = {401: "not logged in: gcloud auth application-default login",
                403: "Vertex AI API not enabled, no billing, or no permission",
                404: "model not available in this region: change --model or GOOGLE_CLOUD_LOCATION"}
 
 def score_image(rel_path, prompt, min_score, tries=6):
-    # score one image (one Gemini request). min_score: street 1, aerial 0 (0 = can't tell from above)
+    # One Gemini request. min_score is 1 for street and 0 for aerial, where 0 means it can't be told from above.
     data = fs.open(gs(rel_path), "rb").read()
     mime = "image/png" if rel_path.endswith(".png") else "image/jpeg"
     cfg = types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json", response_schema=ImageLabel,
@@ -227,7 +225,7 @@ def score_image(rel_path, prompt, min_score, tries=6):
         except genai_errors.APIError as e:
             if e.code in FATAL_HINTS:
                 raise FatalAPIError(f"{e.code}: {FATAL_HINTS[e.code]}") from e
-            if e.code == 400:                             # a problem with just this image (e.g. broken image): mark it unusable, no retry, not counted as unfinished
+            if e.code == 400:                             # a problem with this image alone: mark it unusable, no retry
                 return dict(usable=False, unusable_reason=f"Gemini refused this image (HTTP 400): {str(e)[:120]}", **{d: 0 for d in DIMS},
                             rationale="", input_tokens=0, output_tokens=0, scored_at=now())
             last = e; time.sleep(2 ** k)                  # 429 / 5xx: wait 1, 2, 4, 8, 16, 32 s and retry
@@ -236,8 +234,8 @@ def score_image(rel_path, prompt, min_score, tries=6):
     raise RuntimeError(f"gave up on {rel_path}: {repr(last)[:200]}")
 
 def score_all(todo, key, path_col, prompt, min_score, out_rel):
-    # batch scoring: only images not yet in out_rel; WORKERS requests at a time; save every 50 images, so a rerun can continue
-    # a single failure is recorded and skipped; setup problems (401 / 403 / 404) stop everything right away
+    # Scores the images not yet in out_rel, WORKERS at a time, saving every 50 so a rerun can continue.
+    # A single failure is recorded and skipped; a setup problem (401, 403, 404) stops everything.
     done = pd.read_parquet(gs(out_rel)) if fs.exists(gs(out_rel)) else pd.DataFrame(columns=[key])
     todo = todo[~todo[key].isin(done[key])]
     if MAX_IMAGES:
@@ -275,10 +273,10 @@ def score_all(todo, key, path_col, prompt, min_score, out_rel):
     return done, errors
 
 
-# ==================== 4. Aerial scoring (all cells) ====================
+# Aerial scoring, every cell
 def label_aerial(prompt):
-    # for each bbox: score the usable aerial tiles into tile_labels/; only when all are scored, save cell scores into cell_labels/
-    # conversion: (score - 1) / 4 gives 0-1; 0-score dimensions and unusable images become null (skipped in training, not treated as 0)
+    # Scores each bbox's usable tiles into tile_labels/ and writes cell_labels/ once all are scored. (score - 1) / 4
+    # maps to 0-1; a 0 score or an unusable image becomes null, which training skips rather than reading as 0.
     aer_dir = f"{DS}/labels/{AERIAL_ID}"
     tile_list, aer_list = [], []
     for a in RUN:
@@ -286,7 +284,7 @@ def label_aerial(prompt):
         log_event("labeler_progress", f"{a['area_id']}: {len(tiles)} aerial tiles")
         raw, errors = score_all(tiles, "cell_id", "tile_path", prompt, 0, f"{aer_dir}/tile_labels/{a['area_id']}.parquet")
         if not check_done(a["area_id"], "aerial", tiles.cell_id, raw.cell_id, errors) or raw.empty:
-            continue                                      # not finished: don't save cell scores yet (save after a rerun fills the gaps)
+            continue                                      # not finished: cell scores wait until a rerun fills the gaps
         lab = tiles[["cell_id", "h3_index"]].merge(raw, on="cell_id", how="left")
         use = lab.usable.fillna(False).astype(bool)
         lab["n_images"], lab["n_usable"] = 1, use.astype(int)
@@ -303,9 +301,9 @@ def label_aerial(prompt):
     return tile_scores, aerial_labels
 
 
-# ==================== 5. Street view scoring (only cells with street view) ====================
+# Street view scoring, only cells with photos
 def label_street(prompt):
-    # for each city bbox: score the picked street photos into image_labels/ (suburbs have no street view, skipped)
+    # Scores each bbox's selected street photos into image_labels/; bboxes without photos are skipped.
     st_dir = f"{DS}/labels/{STREET_ID}"
     img_list = []
     for a in RUN:
@@ -321,7 +319,8 @@ def label_street(prompt):
     for d in DIMS:
         mine[d] = pd.to_numeric(mine[d])
 
-    # cell score = mean of the usable photos (up to 4) per dimension, then converted to 0-1; cells with fewer than MIN_USABLE_IMAGES usable photos are null
+    # A cell's score is the mean of its usable photos (up to 4), mapped to 0-1. Cells with fewer than MIN_USABLE_IMAGES
+    # usable photos get null.
     joined = mine.merge(sv[["image_id", "cell_id", "h3_index", "area_id"]], on="image_id")
     g = joined[joined.usable].groupby(["cell_id", "h3_index", "area_id"])
     agg = g[DIMS].mean().join(g[DIMS].std(ddof=0).add_suffix("_std")).join(g.size().rename("n_usable")).reset_index()
@@ -333,7 +332,7 @@ def label_street(prompt):
         labels[d] = ((labels[d] - 1) / 4).where(enough)
         labels[f"{d}_std"] = (labels[f"{d}_std"] / 4).where(enough)
     labels = labels[["cell_id", "h3_index", "area_id", "n_images", "n_usable", *DIMS, *[f"{d}_std" for d in DIMS]]]
-    # only save bboxes that are fully scored (otherwise cells missing a few scores would look like "not enough usable photos")
+    # Only save fully scored bboxes; otherwise a cell missing a few scores would look like it lacks usable photos.
     for area_id, part in labels.groupby("area_id"):
         if step_status(area_id, "street") == "complete":
             part.drop(columns="area_id").assign(updated_at=now()).to_parquet(gs(f"{st_dir}/cell_labels/{area_id}.parquet"), index=False)
@@ -343,9 +342,9 @@ def label_street(prompt):
     return mine, labels
 
 
-# ==================== 6. Summary ====================
+# Summary
 def summary():
-    # write a meta.json in each label folder: model, prompt version, images scored, tokens, estimated cost (counts all bboxes in the bucket, so it's right whoever runs last)
+    # A meta.json per label folder, counted over every bbox in the bucket so it is right whoever runs last.
     fs.invalidate_cache()                                 # clear the file listing cache so files just written show up
     for label_id, version, folder in [(AERIAL_ID, AERIAL_PROMPT, "tile_labels"), (STREET_ID, STREET_PROMPT, "image_labels")]:
         files = fs.find(f"{BUCKET}/{DS}/labels/{label_id}/{folder}")
@@ -362,7 +361,7 @@ def summary():
             json.dump(meta, f, indent=2)
         log_event("labeler_progress", f"{label_id}: {meta['bboxes']} bboxes, {meta['images_scored']} images scored, estimated cost ${meta['est_cost_usd']}")
 
-    # incomplete list: scored images < images to score means not finished (no matter who ran it), with reasons and rerun args you can copy
+    # List the unfinished bboxes, whoever ran them, with reasons and --areas args to copy for a rerun.
     prog, bad = progress(), {}
     log_event("labeler_progress", "\n" + prog.to_string())
     for area_id, r in prog.iterrows():
@@ -379,7 +378,7 @@ def summary():
         log_event("labeler_progress", "\nNo incomplete bboxes.")
 
 
-# ==================== 7. QC figures (saved to local qc/ and {DS}/qc/ in the bucket) ====================
+# QC figures, saved to local qc/ and to {DS}/qc/ in the bucket
 def save_fig(name):
     plt.savefig(f"{QC_DIR}/{name}", dpi=100, bbox_inches="tight")
     plt.close()
@@ -389,8 +388,8 @@ def qc(tile_scores, aerial_labels, mine, labels):
     ok = mine[mine.usable]                                # usable street photos
     label_map(aerial_labels, mine, labels)
 
-    # compare_*.png: do Gemini scores agree with independent map data (OSM / WorldCover)? Each point is a cell, blue = street score, orange = aerial score
-    # ρ is rank agreement: 1 = same order, 0 = unrelated. Cities only use cells with street labels (so both scores compare the same cells); suburbs only have aerial scores
+    # compare_*.png: do Gemini's scores agree with OSM and WorldCover? One point per cell, street in blue, aerial in
+    # orange, ρ the rank correlation. Cities use only cells with street labels, so both sources cover the same cells.
     osm = read_areas("osm_features", [a["area_id"] for a in RUN])
     pairs = [("tree_canopy", "wc_tree_frac"), ("forest_environment", "wc_tree_frac"), ("grassland", "wc_grass_frac"),
              ("water_access", "osm_water_frac"), ("farmland_pastoral", "wc_crop_frac"), ("urban_density", "wc_built_frac"),
@@ -418,8 +417,8 @@ def qc(tile_scores, aerial_labels, mine, labels):
         axes[0, 0].legend(fontsize=8)
         save_fig(f"compare_{kind}.png")
 
-    # spread.png: street and aerial distribution on 1-5 for each dimension (aerial 0 scores not counted)
-    # one score over 60% or std under 0.6 = low spread: this dimension can't tell places apart
+    # spread.png: street and aerial score distributions per dimension, aerial 0s left out. One score above 60% or a
+    # std under 0.6 means low spread, so the dimension can't tell places apart.
     low = lambda vc, sd: "low spread" if len(vc) and (vc.max() > 0.6 or sd < 0.6) else ""
     aer_ok = tile_scores[tile_scores.usable.fillna(False).astype(bool)]
     rows = []
@@ -457,9 +456,8 @@ def qc(tile_scores, aerial_labels, mine, labels):
     log_event("labeler_progress", f"QC files: local {QC_DIR}/ and gs://{BUCKET}/{DS}/{QC_DIR}/")
 
 def label_map(aerial_labels, mine, labels):
-    # label_map.html interactive map: all cells colored by one dimension, click a cell to see its street and aerial scores on the right
-    # top left: BBox jumps to a bbox; Dimension picks the dimension; Scores from switches street / aerial scores (suburbs only have aerial)
-    # orange outline = sample cells: each bbox is cut into 3x3 blocks, 1 random cell per block (cities only pick cells with street view); click one to see the aerial tile, each street photo and Gemini's reasons
+    # label_map.html: cells colored by one dimension, and clicking a cell shows its street and aerial scores. Orange
+    # cells are a sample, one random cell per 3x3 block of each bbox, that also show their pictures and Gemini's reasons.
     SAMPLE_GRID = 3
     SAMPLE_SEED = 0                                       # change this number to get a different sample
     ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/{}/MapServer/tile/{{z}}/{{y}}/{{x}}"
@@ -588,9 +586,8 @@ def label_map(aerial_labels, mine, labels):
           f"{len(samples)} sample cells with pictures. Open it in Chrome / Safari.")
 
 
-# ==================== Entry point ====================
 def main():
-    load_dotenv(find_dotenv(usecwd=True))                 # locally reads .env; in the container it's passed with --env-file, fine if there's no .env
+    load_dotenv(find_dotenv(usecwd=True))                 # .env locally; in the container --env-file sets the variables
     p = argparse.ArgumentParser(description="GreenPath data labeler")
     p.add_argument("--dataset", required=True, help="要打分的数据集（data-collector 做出来的），例如 1026_Full_data")
     p.add_argument("--areas", nargs="+", required=True, help="这次给哪些 bbox 打分（area_id，可以写多个），或 all")

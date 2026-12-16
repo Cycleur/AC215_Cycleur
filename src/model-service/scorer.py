@@ -1,10 +1,7 @@
 """
-The Model Service's "kitchen": at startup it gets the model and the cell index ready, then scores cells or images as they come in. main.py only takes requests and returns results.
-At startup (on import, once, about 10-20 s): read artifacts/config.json (run_id, names and order of the 15 scores), build the model and load the trained weights
-with the training network.py, then build the cell index (which aerial tile in the bucket belongs to each H3 cell) from cells/*.parquet
-of each dataset in DATASETS and from regions/*/cells.parquet (region-builder); regions added later are read when first asked for.
-With IMAGE_FORMAT=webp a region's cells are scored from the WebP copies of their tiles (region-builder webp), a quarter of the bytes to download.
-The 3 files in artifacts/ (best_model.pt, config.json, network.py) are prepared by `python cli.py --prepare` in src/deployment and baked into the image at build time.
+Scores H3 cells or raw images for main.py. The model and the cell index load once at import, which takes 10 to 20 s.
+artifacts/ (best_model.pt, config.json, network.py) comes from `python cli.py --prepare` in src/deployment and is baked
+into the image.
 """
 import io
 import json
@@ -20,32 +17,31 @@ import pyarrow.parquet as pq
 import torch
 from PIL import Image
 
-import fusion                         # a two-head (multitask) run's outputs -> the 15 scores (fusion.py)
-from artifacts import network as N    # the same network.py used in training: build model, preprocess, load weights
+import fusion                         # multitask outputs -> the 15 scores
+from artifacts import network as N    # the same network.py as in training
 
 BUCKET = os.environ["GREENPATH_BUCKET"]
-DATASETS = os.environ["DATASETS"].split(",")      # areas that can be scored = cells in these datasets with downloaded aerial tiles, e.g. 1026_Full_data
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"   # the L4 GPU on Cloud Run; the CPU on a laptop or in tests
-BATCH_SIZE = 256 if DEVICE == "cuda" else 64      # how many images the model computes at once
-# Which copy of a region's tiles to download: png, or webp (region-builder's WebP 95 copy, tile_path_webp in cells.parquet;
-# a cell without one keeps its PNG). Dataset cells are always PNG. Scores move about 0.005 on average (0-1) with webp
+DATASETS = os.environ["DATASETS"].split(",")      # datasets whose cells can be scored, e.g. 1026_Full_data
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"   # the L4 GPU on Cloud Run, the CPU locally and in tests
+BATCH_SIZE = 256 if DEVICE == "cuda" else 64      # images per forward pass
+# Region tiles are read as PNG or as region-builder's WebP copies (quality 95, tile_path_webp), a quarter of the bytes.
+# WebP moves scores by about 0.005 on average. Dataset cells, and cells without a WebP copy, stay PNG.
 IMAGE_FORMAT = os.environ.get("IMAGE_FORMAT", "png")
 assert IMAGE_FORMAT in ("png", "webp"), f"IMAGE_FORMAT is png or webp, not {IMAGE_FORMAT}"
 
-# How many CPU threads to use: on Cloud Run --deploy sets it to the number of CPUs this instance gets; not set locally, so torch's default
+# On Cloud Run, --deploy sets this to the instance's CPU count. Unset locally, so torch picks.
 if os.environ.get("TORCH_THREADS"):
     torch.set_num_threads(int(os.environ["TORCH_THREADS"]))
 
-# Step 1: model info
+# Model config
 CONFIG = json.load(open("artifacts/config.json"))
 RUN_ID = CONFIG["run_id"]                         # e.g. dinov2_s-linear-seed42-ebcc811f
-TRAINING_ID = CONFIG["settings"]["training_id"]   # which training set it was trained on, e.g. full_v2
-# A multitask run (15 street + 14 aerial outputs) has a "fusion" block in its config: its outputs are mixed into the 15
-# scores by fusion.py. A single-head run's outputs are the 15 scores
+TRAINING_ID = CONFIG["settings"]["training_id"]   # training set, e.g. full_v2
+# Only a multitask run has a fusion block; fusion.py mixes its outputs into the 15 scores.
 FUSION = fusion.plan(CONFIG["targets"], CONFIG["fusion"]) if CONFIG.get("fusion") else None
 TARGETS = FUSION[0] if FUSION else CONFIG["targets"]   # names of the 15 scores, in the order they are returned
 
-# Step 2: the model. First build the full DINOv2 + head(s), then swap in the trained part; eval() = score only, no training
+# Build DINOv2 with its head or heads, then load the trained weights
 MODEL = N.build_multitask_model() if FUSION else N.build_model(len(TARGETS))
 N.load_weights(MODEL, "artifacts/best_model.pt")
 MODEL.to(DEVICE).eval()
@@ -53,9 +49,8 @@ TRANSFORM = N.eval_transform()                    # preprocessing: resize to 224
 
 
 def split_transform(transform):
-    # The training preprocessing is: steps on the image (resize to 224), then ToTensor (0-255 -> 0-1) and Normalize. The
-    # image steps run on the CPU, one image at a time; ToTensor and Normalize run on the device, on a whole batch at once,
-    # with the same arithmetic as torchvision's (to float32, / 255, - mean, / std), so the scores do not change
+    # Split the training transform in two. Image steps such as the resize run per image on the CPU, and ToTensor plus
+    # Normalize run on the device for a whole batch. The arithmetic matches torchvision's, so the scores do not change.
     steps = list(getattr(transform, "transforms", [transform]))
     last = [type(step).__name__ for step in steps[-2:]]
     assert last[:1] in (["ToTensor"], ["MaybeToTensor"]) and last[1:] == ["Normalize"], f"unexpected preprocessing: {transform}"
@@ -65,29 +60,28 @@ def split_transform(transform):
 
 
 IMAGE_STEPS, MEAN, STD = split_transform(TRANSFORM)
-# One pool for every request, a thread per CPU: decoding and resizing (Pillow lets go of the GIL) use all CPUs, and
-# concurrent requests take turns instead of each starting its own threads
+# One decode pool shared by all requests, a thread per CPU. Pillow releases the GIL, so decoding uses every core, and
+# concurrent requests share the pool instead of each starting its own threads.
 DECODE_POOL = ThreadPoolExecutor(int(os.environ.get("TORCH_THREADS") or os.cpu_count()), thread_name_prefix="decode")
 
-# Tool to read/write the bucket. Identity: locally = the mounted gcloud login; Cloud Run = the service account attached to the service
+# Bucket access: the mounted gcloud login locally, the service's own service account on Cloud Run
 FS = gcsfs.GCSFileSystem(token="google_default")
 
 
-# Step 3: cell index. Outputs one table: rows = H3 cells, columns = tile_path (path of the aerial tile in the bucket), tile_ok (can the image be used), tile_reason (why it can't)
-# It comes from the regions made by region-builder and from the training datasets in DATASETS. Regions can be added while
-# the service runs: a request with cells the index does not know makes it look for new regions (at most once a minute).
-# A cell in both keeps the region's tile: the newest NAIP, the one the region's precomputed scores are made from.
+# Cell index: one row per H3 cell with tile_path, tile_ok and tile_reason, from region-builder's regions and the DATASETS
+# cells. A cell in both keeps the region's tile, the newest NAIP and the one its precomputed scores were made from.
+# Regions added while the service runs are picked up when a request asks for unknown cells, at most once a minute.
 REGION_CELLS = f"{BUCKET}/regions/*/cells.parquet"
 SEEN = {}                                                         # region cells file -> when it was last written
 
 
 def read_cells(files):
-    data = FS.cat(files)                                          # download these small files in parallel: {path: file bytes}
+    data = FS.cat(files)                                          # parallel download, {path: bytes}
     return pd.concat(cells_of(data[f]) for f in files)           # in the order given
 
 
 def cells_of(data):
-    # h3_index, tile_path, tile_ok, tile_reason; with IMAGE_FORMAT=webp, tile_path is the WebP where the file lists one
+    # With IMAGE_FORMAT=webp, tile_path points to the WebP copy wherever the file lists one
     columns = ["h3_index", "tile_path", "tile_ok", "tile_reason"]
     webp = IMAGE_FORMAT == "webp" and "tile_path_webp" in pq.read_schema(io.BytesIO(data)).names
     cells = pd.read_parquet(io.BytesIO(data), columns=columns + ["tile_path_webp"] * webp)
@@ -97,7 +91,7 @@ def cells_of(data):
 
 
 def best(cells):
-    # When the same cell is in two files, keep the image that can be used (the first one when both can)
+    # When a cell is in two files, keep the usable tile, or the first one when both are usable
     return cells.sort_values("tile_ok", ascending=False, kind="stable").drop_duplicates("h3_index").set_index("h3_index")
 
 
@@ -118,7 +112,7 @@ _look = {"lock": Lock(), "at": time.monotonic()}
 
 
 def add_new_regions():
-    # Put the cells of regions written since the last look in front of the index
+    # Put cells of regions written since the last look ahead of the existing index
     global INDEX
     with _look["lock"]:
         if time.monotonic() - _look["at"] < 60:
@@ -136,7 +130,7 @@ print(json.dumps({"severity": "INFO", "message": "Model ready", "service": "mode
 
 
 def decode(data):
-    # image bytes -> 3 x 224 x 224, 0-255 (uint8): open, convert to RGB and resize as in training, on the CPU
+    # Image bytes -> 3 x 224 x 224 uint8, resized as in training. Runs on the CPU.
     img = Image.open(io.BytesIO(data)).convert("RGB")
     for step in IMAGE_STEPS:
         img = step(img)
@@ -144,15 +138,13 @@ def decode(data):
 
 
 def model_input(batch):
-    # decoded images (N x 3 x 224 x 224, uint8) -> the model's input on the device: ToTensor and Normalize of the whole batch
-    return batch.to(DEVICE).float().div_(255).sub_(MEAN).div_(STD)  # 4 times fewer bytes to the GPU than float32
+    # ToTensor and Normalize for a whole uint8 batch, on the device
+    return batch.to(DEVICE).float().div_(255).sub_(MEAN).div_(STD)  # copying uint8 moves 4x fewer bytes than float32
 
 
-# A batch of images (raw bytes of PNG or WebP files), one set of scores per image {score name: 0-1}
-# BATCH_SIZE images at a time: the decode pool decodes them, then the device turns them into the model's input (ToTensor,
-# Normalize) and runs the model; while it does, the pool already decodes the next BATCH_SIZE
-# timings: when given, the seconds spent waiting for decoded images (CPU) and running the model (GPU) are added to it, for the log line in main.py
-@torch.inference_mode()                           # scoring only: no gradients, faster and less memory
+# Score raw PNG or WebP bytes, returning {score name: 0-1} per image. While the model runs on one batch, the pool already
+# decodes the next. If timings is given, decode and model seconds are added to it for main.py's log line.
+@torch.inference_mode()
 def score_images(images, timings=None):
     timings = {} if timings is None else timings
     parts = [images[i:i + BATCH_SIZE] for i in range(0, len(images), BATCH_SIZE)]
@@ -170,20 +162,20 @@ def score_images(images, timings=None):
     return [dict(zip(TARGETS, (round(v, 4) for v in row))) for row in rows]
 
 
-# A batch of H3 cells, one result per cell, same order as the request: {"h3_index", "status", "scores"}
-# status: ok = scored; not_downloaded = not among the cells of DATASETS or of any region;
-#         no_naip_coverage / mostly_black = the collector decided this cell's aerial tile can't be used (no NAIP / mostly black), not scored, scores is null
+# Score H3 cells, one {"h3_index", "status", "scores"} per cell in request order. status is ok, not_downloaded when no
+# dataset or region has the cell, or the collector's reason the tile is unusable (no_naip_coverage, mostly_black),
+# and then scores is null.
 def score_cells(h3_indices, timings=None):
     timings = {} if timings is None else timings
-    found = INDEX.reindex(h3_indices)                             # look up the index in request order; cells not found get an empty row
-    if found.tile_ok.isna().any():                                # cells it never heard of: maybe a region added since the start
+    found = INDEX.reindex(h3_indices)                             # unknown cells get an empty row
+    if found.tile_ok.isna().any():                                # unknown cells may be in a region added since startup
         add_new_regions()
         found = INDEX.reindex(h3_indices)
-    usable = found.tile_ok.eq(True).to_numpy()                    # has an image, and the image can be used
+    usable = found.tile_ok.eq(True).to_numpy()                    # has a usable tile
     status = found.tile_reason.fillna("not_downloaded").where(~usable, "ok")
     paths = [f"{BUCKET}/{p}" for p in found.tile_path[usable]]
     t0 = time.perf_counter()
-    images = FS.cat(paths) if paths else {}                       # download these images from the bucket in parallel: {path: image bytes}; nothing to download when no cell is usable
+    images = FS.cat(paths) if paths else {}                       # parallel download, {path: bytes}
     timings["download"] = time.perf_counter() - t0
     timings["download_bytes"] = sum(len(b) for b in images.values())
     scores = iter(score_images([images[p] for p in paths], timings))

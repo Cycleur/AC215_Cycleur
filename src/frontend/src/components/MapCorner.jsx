@@ -1,8 +1,6 @@
 'use client';
-// The bottom right corner of the map: a legend for the map style on screen, My location, zoom buttons, and Help. The legend opens
-// above its button and lists what each colour means on this map: the routes, the places scored along the ride, traffic,
-// and the basemap's own colours (for the Map style, the colours chosen in Settings). It never covers the message box:
-// where the two would meet, the legend gets shorter and ends just above it.
+// The map's bottom-right corner: legend, My location, zoom and Help.
+// The legend explains every colour on the current map, and shrinks so it never covers the message box.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, Spinner } from './icons';
 import useShowcase from '@/hooks/useShowcase';
@@ -68,8 +66,8 @@ export function Rows({ rows, short }) {
 const GAP = 8;
 const LEGEND_W = 276;
 
-// Where the legend fits: right-aligned with the corner, above its buttons and below the menus at the top, and clear of
-// the message box and the status line (above them on a wide screen; below them on a phone, where they are at the top)
+// Place the legend right-aligned above the corner buttons and below the top menus, clear of the message box and the
+// status line, which sit below it on a wide screen and above it on a phone.
 function placeLegend(box) {
     const area = box.closest('.map-area'), corner = box.parentElement.getBoundingClientRect();
     const width = Math.min(LEGEND_W, window.innerWidth - 24);
@@ -126,15 +124,14 @@ function Legend({ basemap, labels, mapColours, routeColours, gradient, onClose }
     );
 }
 
-// Help: pages of the site, each opened in a new tab so a ride being planned stays on the map. An item without a link
-// only closes the menu. About Cycleur (lib/about.mjs) comes first where the deployment offers it (`about`: Cloud Run).
+// Help links open in a new tab so a ride being planned stays on the map. An item without a link only closes the menu.
+// About Cycleur comes first where the deployment offers it, which is Cloud Run.
 export const HELP_LINKS = [
     { label: 'Contact Support', href: '/contact' },
 ];
 
-// Presentation mode (hooks/useShowcase.js): a switch of its own in Help. One press warms every service but the GPUs for
-// 3 hours (the GPUs have the Live mode switch below it); on, it says how long is left and what was warmed. area(): the middle
-// of the map and the area there ({region_id, lon, lat}, or {} when the map shows no area), whose roads and scores are warmed.
+// Presentation mode (hooks/useShowcase.js) warms every service except the GPUs for 3 hours, then shows the time left and
+// what was warmed. area() gives {region_id, lon, lat} at the map's centre, or {}, so that area's roads and scores warm too.
 const SHOWCASE_STEPS = { areas: 'Areas', map: 'Roads and scores here', knowledge: 'Knowledge base' };
 const stepText = step => {
     const label = SHOWCASE_STEPS[step.name] || step.name;
@@ -170,8 +167,8 @@ function ShowcaseRow({ area }) {
     );
 }
 
-// Live mode (hooks/useGpuWarm.js): all 6 GPUs on for 1.5 hours, whichever scores are chosen, until turned off here. The
-// password is typed into the message box, so turning it on (or off from another tab) closes the menu.
+// Live mode (hooks/useGpuWarm.js) keeps all 6 GPUs on for 1.5 hours. Its password is typed into the message box, so the
+// menu closes whenever one is asked for.
 function GpuRow({ gpu, onClose }) {
     const { refresh } = gpu;
     useEffect(() => { refresh(); }, [refresh]);
@@ -218,10 +215,9 @@ function HelpMenu({ onClose, onTour, showcase, gpu, about }) {
     );
 }
 
-// On a phone, the key to the heatmap's colours. Folded, a round button like the others: a ball with the colours turning
-// round its middle, good at the top and poor at the bottom. Pressed, it opens downwards into a column: a thumb up over the
-// colour scale, a thumb down under it; pressed again, it folds. The first time it comes up it opens for a moment, so it is
-// seen to open.
+// The phone's heatmap key: a round button shaded with the scale, good at the top and poor at the bottom. Pressed, it
+// unfolds into a column with the scale between a thumb up and a thumb down. It opens briefly the first time it appears,
+// so riders see that it can.
 function PhoneHeatKey({ on, colours, ends }) {
     const [open, setOpen] = useState(false);
     const seen = useRef(false);
@@ -249,17 +245,13 @@ function PhoneHeatKey({ on, colours, ends }) {
     );
 }
 
-// locate: {status, onPress} for My location (status from hooks/useLocation.js: 'on' shows the rider, 'asking' waits for the
-// browser); without it the button is left out. photos: {on, onToggle} while a route has street photos: a quick switch for
-// them (the same as the Street photos layer), so they can be put away when they cover the route; null hides it. On a phone
-// it is always there (the page passes it with or without photos): off means no photos, not no button.
-// mobile: a phone keeps the map clear: a layers button (it opens Settings › Map display, where the layers and the heatmap
-// are switched), the street-photo switch and My location. Pinching zooms; the legend and help are left out.
-// showcase: () => {region_id, lon, lat} of the middle of the map, for presentation mode in Help (without it there is none)
-// gpu: useGpuWarm() and onToggle, for the Live mode switch in Help (without it there is none)
-// about: Help offers About Cycleur (Cloud Run; not on Kubernetes)
-// heatKey: on a phone, {on, colours: {good, q1, mid, q3, poor}, ends: [poor, good]}: the key to the heatmap's colours under
-// My location, while the heatmap or a coloured route is on the map (PhoneHeatKey)
+// locate: {status, onPress} for My location, status from hooks/useLocation.js; without it the button is left out.
+// photos: {on, onToggle}, a quick switch for street photos when they cover the route. A phone always gets it, so off
+// means no photos, not no button.
+// mobile: a phone keeps the map clear with a layers button (MapOptions), the photo switch and My location. Pinching
+// zooms, and the legend and Help are left out.
+// showcase and gpu add the presentation and Live mode switches to Help; about adds About Cycleur (Cloud Run only).
+// heatKey: {on, colours: {good, q1, mid, q3, poor}, ends: [poor, good]} for the phone's heatmap key.
 export default function MapCorner({ basemap, labels, mapColours, routeColours, gradient, onZoomIn, onZoomOut, locate, photos, onTour, showcase, gpu = null, about = false, mobile = false, onLayers, heatKey = null }) {
     const [open, setOpen] = useState(null);         // null | 'legend' | 'help'
     const corner = useRef(null);
@@ -292,7 +284,7 @@ export default function MapCorner({ basemap, labels, mapColours, routeColours, g
                     aria-pressed={photos.on} onClick={photos.onToggle} aria-label="Street photos"
                     title={photos.on ? 'Street photos are on: press to hide them' : 'Street photos are off: press to show them'}>
                     <Icon name="camera" size={18} />
-                    {/* off: a slash is drawn across the camera (in a gap of the button's colour); on: it is wiped away */}
+                    {/* when off, a slash crosses the camera with a gap in the button's colour; turning on wipes it away */}
                     <svg className="photo-slash" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
                         <path className="gap" d="M3.25 3.25 16.75 16.75" /><path d="M3.25 3.25 16.75 16.75" />
                     </svg>

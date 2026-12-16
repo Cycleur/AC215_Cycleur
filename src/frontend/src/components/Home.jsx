@@ -1,13 +1,7 @@
 'use client';
-// The home screen: a soft white landscape flying down a winding river, with a scanning light passing over it
-// (HomeLandscape), the logo, a question, and the message box.
-// Describing a ride here opens the map; once the start and the destination are tapped, the routes are planned for it.
-// Clicking into the box drops a list of ideas below it, like a search box's suggestions: they narrow as you type,
-// ↑/↓ pick one, Enter or a click starts it, Esc closes the list.
-// Each time the scanning light fades out in the distance, the box catches it (catchLight.js).
-// Top right, as on Google's home page: About and Contact, and the rider's picture, which opens the account card (or Sign in).
-// About (How Cycleur works, lib/about.mjs) only on a computer and where the deployment offers it (`about`: Cloud Run); it
-// opens in a tab of its own.
+// The home screen: the landscape video, the logo, a question and the message box. Describing a ride opens the map.
+// Focusing the box shows a list of ideas that narrows as you type, and the box catches the scanning light each time it
+// fades out (catchLight.js). The About link shows only on a computer and where the deployment offers it (Cloud Run).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from './AuthProvider';
@@ -25,7 +19,7 @@ import { ABOUT_HREF, warmAbout } from '@/lib/about.mjs';
 
 const IDEAS = ['Quiet streets under big trees', 'Along the water, away from traffic', 'Wide, calm roads through parks'];
 
-// One layer of the caught light: a band from each end, each holding the light in its three colours
+// One layer of the caught light: a band from each end, each in the light's three colours
 function CatchLayer({ kind }) {
     return (
         <span className={`catch ${kind}`} aria-hidden="true">
@@ -70,8 +64,8 @@ export default function Home({ open, value, onChange, onStart, onExplore, about 
         else el.removeAttribute('aria-activedescendant');
     }, [listOpen, active]);
 
-    // Follow the video's clock while the home screen is open, and catch the light as each sweep fades out (not while
-    // the ideas are open, nor with reduced motion). Checked once per video frame where the browser can tell us.
+    // Follow the video's clock and play the catch as each sweep fades out, except while the ideas are open or with
+    // reduced motion. Checked once per video frame where the browser supports it.
     useEffect(() => {
         const v = video.current, box = search.current;
         if (phone || !open || !v || !box) return undefined;

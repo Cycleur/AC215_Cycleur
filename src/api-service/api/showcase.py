@@ -1,16 +1,6 @@
-"""Presentation mode (Help › Presentation mode): keep every service but the GPUs warm for a talk.
-
-Turning it on warms, within that request (the API only has its CPU while a request runs, so nothing warms after it):
-- the areas: the road networks' index and the areas list, read by the first request of a new API instance;
-- the area in the middle of the map: the roads, precomputed scores and aerial-cell lists of the tiles within RINGS of it
-  (about 20 km across), read by the first ride there;
-- the knowledge base: the advisor's first question starts rag-service and its Chroma (about 21 s when idle).
-Then the every-minute tick (the Cloud Scheduler job of the GPUs, src/deployment/README.md) asks the knowledge base again
-every RAG_EVERY_S, so Cloud Run keeps rag-service up; the tick itself reaches the frontend and the API every minute, which
-keeps them up. It ends after MAX_S, or when turned off. The GPUs are not part of it: Live scores warm them (api/gpu_warm.py).
-
-The state is kept in this process (the API runs as one instance). A restarted API has it off: the page shows it off, and
-turning it on again warms the new instance.
+"""Presentation mode (Help > Presentation mode): keep every service except the GPUs warm for a talk.
+Turning it on warms the areas list, the tiles around the map centre and the knowledge base within that request, since the
+API only has CPU while a request runs. The every-minute scheduler tick then keeps rag-service up until MAX_S.
 """
 import threading
 import time
@@ -22,15 +12,15 @@ from api.logging import log_event
 
 MAX_S = 3 * 3600                # off after this long
 RAG_EVERY_S = 4 * 60            # Cloud Run lets an idle instance go after some minutes
-RINGS = 2                       # tiles around the middle of the map (a tile is about 3.5 km across)
+RINGS = 2                       # tiles around the map centre, each about 3.5 km across
 QUESTION = "Do cyclists have to use the bike lane when there is one?"     # any question reads the index
 
 _lock = threading.Lock()
-_state = {"on": False, "started": 0.0, "rag_at": 0.0, "warming": False, "steps": []}
+_state = {"on": False, "started": 0.0, "rag_at": 0.0, "warming": False, "steps": []}     # per process, so a restart turns it off
 
 
 def _step(name: str, action) -> dict:
-    """Run one warm-up; {name, ok, ms, detail}. A failure is reported, never raised: the other steps still count."""
+    """Run one warm-up and return {name, ok, ms, detail}. Failures are reported, not raised."""
     started = time.perf_counter()
     try:
         ok, detail = True, action()
@@ -60,8 +50,7 @@ def _knowledge() -> str:
 
 
 def turn_on(region_id: str | None = None, lon: float | None = None, lat: float | None = None) -> dict:
-    """Warm everything (at the same time) and keep it warm for MAX_S from now. A second press while warming waits for
-    nothing: it gets the status, and the page reads the steps when the first press returns."""
+    """Warm everything in parallel and keep it warm for MAX_S. A second press while warming just returns the status."""
     with _lock:
         if _state["warming"]:
             return status()
@@ -88,7 +77,7 @@ def turn_off() -> dict:
 
 
 def tick() -> None:
-    """Every minute: end after MAX_S; until then ask the knowledge base again every RAG_EVERY_S. Never raises."""
+    """Called every minute. Turns off after MAX_S, otherwise asks the knowledge base again every RAG_EVERY_S."""
     if not _state["on"]:
         return
     now = time.time()

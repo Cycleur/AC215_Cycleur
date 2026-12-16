@@ -1,27 +1,23 @@
-"""Which way to look from a place along a route: toward what the rider asked for (the water, the trees, old buildings).
-
-The street photos of a route are taken where the roads fit the rider best (route_search.spots), but most were taken from a
-car looking down the road, and what made the place fit (a river, a park) is beside it. Here the cells around a place say
-where it is: each cell is valued by the rider's wishes (the dimensions they want, measured on the model's yardstick, as
-scenery.py measures them), and the direction is the side where the cells are worth more than around them. The app opens
-a 360-degree photo turned that way, and the photo search prefers one that can show it (street_photos.pick)."""
+"""Which way to turn a 360-degree street photo at a place along a route, toward what the rider asked for.
+Most photos look down the road, while the river or park that made the place fit is beside it. The direction is the side
+where the surrounding cells score higher on the rider's wishes, measured on the yardstick as in scenery.py."""
 import math
 
 import h3
 import numpy as np
 
-RINGS = 2              # rings of cells around the place (resolution 10: about 230 m)
-MIN_CELLS = 6          # fewer scored cells around: no direction
-MIN_SPREAD = 0.15      # the cells around differ by less than this (0..1 of the rider's wishes): nothing stands out
-MIN_PULL = 0.25        # less than this share of the difference lies one way: it is all around, no one side
-STRETCH = (2, 98)      # the yardstick's percentiles a score is measured between (as scenery.py)
+RINGS = 2              # rings of cells around the place, about 230 m at resolution 10
+MIN_CELLS = 6          # fewer scored cells around give no direction
+MIN_SPREAD = 0.15      # if values around differ by less than this, nothing stands out
+MIN_PULL = 0.25        # below this share of the difference on one side, it is all around
+STRETCH = (2, 98)      # yardstick percentiles, as in scenery.py
 METRES_PER_DEGREE = 111320.0
 
 
 class Sights:
-    """facing(lon, lat) -> degrees clockwise from north, or None. graph and cells: the cells that were scored (indices into
-    graph.cell_list), X their raw scores (rows of cells; NaN where not scored), weights the rider's preference by
-    dimension (only the wanted ones count), reference the model's yardstick."""
+    """Facing directions for the places of one answer.
+    `cells` index graph.cell_list and X holds their raw scores, NaN where unscored. `weights` is the rider's preference
+    per dimension, where only positive weights count, and `reference` is the model's yardstick."""
 
     def __init__(self, graph, cells, X, weights, reference):
         self._args = (graph, cells, X, weights, reference)
@@ -29,7 +25,7 @@ class Sights:
         self._res = None
 
     def _values(self) -> dict[str, float]:
-        if self._value is None:            # made once, when a place first asks: most answers have a few places
+        if self._value is None:            # built on first use, then shared by the few places of an answer
             graph, cells, X, weights, reference = self._args
             self._value = {}
             wants = np.clip(np.asarray(weights, dtype=float), 0, None)
@@ -47,12 +43,13 @@ class Sights:
         return self._value
 
     def facing(self, lon: float, lat: float) -> float | None:
+        """Degrees clockwise from north toward the better side, or None if no side stands out."""
         values = self._values()
         if not values:
             return None
         here = h3.latlng_to_cell(lat, lon, self._res)
         kx = METRES_PER_DEGREE * math.cos(math.radians(lat))
-        around = []                         # (value, unit east, unit north, weight): the road's own cell is left out
+        around = []                         # (value, unit east, unit north, weight); the road's own cell is skipped
         for ring in range(1, RINGS + 1):
             for cell in h3.grid_ring(here, ring):
                 v = values.get(cell)

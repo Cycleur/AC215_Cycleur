@@ -13,8 +13,8 @@ from regression.cases import load_cases
 
 @pytest.fixture
 def through_the_api(monkeypatch):
-    """run_http's HTTP client talks to the API in this process; Gemini is the offline keyword substitute, and the few
-    cells of the test region without a precomputed score stay unscored instead of going to the Model Service."""
+    """Point run_http at the API in this process, with the offline mock in place of Gemini. Cells without a
+    precomputed score stay unscored instead of calling the Model Service."""
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     monkeypatch.setattr(model_client, "predict", lambda tiles, on_batch=None: [
         TileScore(h3_index=t.h3_index, status="not_downloaded", scores=None) for t in tiles])

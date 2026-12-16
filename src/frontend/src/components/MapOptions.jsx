@@ -1,8 +1,6 @@
 'use client';
-// The phone map's layers button: a sheet (PhoneSheet) with the map style (Satellite, Map, Plain) and the heatmap and traffic
-// switches.
-// A style picked closes it (as a model picked does in Claude's); the switch does not. The other layers are in Settings ›
-// Map display.
+// The phone map's layers sheet: the map style, plus the heatmap and traffic switches.
+// Picking a style closes the sheet; flipping a switch does not. The other layers are in Settings › Map display.
 import { BASEMAPS } from './MapBar';
 import PhoneSheet, { PhoneGroup, PhoneRow } from './PhoneSheet';
 import { Toggle } from './SettingsDialog';

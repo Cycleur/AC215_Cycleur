@@ -1,6 +1,6 @@
-// The "Map" basemap: OpenFreeMap's Liberty vector style (free, no key, OpenStreetMap data) repainted with calm,
-// Google-like colours. Every colour here can be changed in Settings > Map colours; each entry lists which layers of the
-// style it paints (matched by layer type and id). Place names are text layers, so they can be hidden completely.
+// The "Map" basemap: OpenFreeMap's Liberty vector style (free, no key, OpenStreetMap data) repainted in calm colours.
+// Each MAP_COLOURS entry is a colour the rider can change in Settings > Map colours, with the style layers it paints.
+// Place names are text layers, so they can be hidden completely.
 export const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 export const MAP_ATTRIBUTION = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '
     + '© <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> '
@@ -31,7 +31,7 @@ export const DEFAULT_MAP_COLOURS = Object.fromEntries(MAP_COLOURS.map(c => [c.ke
 // Layers left out: the shaded-relief raster, one-way arrows, 3D buildings
 const HIDDEN = /^(natural_earth|road_one_way_arrow.*|building-3d)$/;
 
-// Each layer's colour from the palette, or undefined when no entry paints it
+// The [property, colour] pairs the palette sets on a layer; empty when no entry paints it
 function paintFor(layer, colours) {
     const out = [];
     for (const entry of MAP_COLOURS) {

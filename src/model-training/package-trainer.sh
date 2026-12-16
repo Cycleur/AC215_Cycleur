@@ -1,11 +1,11 @@
 #!/bin/sh
-# Packs the training code package/ into trainer.tar.gz and uploads it to gs://<bucket>/trainer/greenpath-trainer.tar.gz
-# The pipeline's training step (workflow/model.py) takes the code from here when it starts a training machine on Vertex, so run this again after changing the training code
-# Run it directly on the Mac (gcloud must be installed and logged in): sh package-trainer.sh
+# Packs package/ into trainer.tar.gz and uploads it to gs://<bucket>/trainer/greenpath-trainer.tar.gz, where the
+# pipeline's training step (workflow/model.py) picks it up. Rerun after changing the training code.
+# Run on the host with gcloud logged in: sh package-trainer.sh
 set -e
 cd "$(dirname "$0")"
 
-# Only take the bucket line from the .env in the repo root (don't read tokens)
+# Read only the bucket line from the repo-root .env, never the tokens
 GCS_BUCKET_NAME=$(grep -E '^GREENPATH_BUCKET=' ../../.env | cut -d= -f2- | tr -d "\"' ")
 
 rm -f trainer.tar trainer.tar.gz

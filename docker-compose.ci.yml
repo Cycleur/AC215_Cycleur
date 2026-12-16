@@ -1,18 +1,14 @@
-# The app with no keys and no cloud access: the frontend and the API, nothing else.
+# The app with no keys and no cloud access, just the frontend and the API. The system test (tests/system) runs on it.
 #   docker compose -f docker-compose.ci.yml up --build      then open http://localhost:3000
-# - The wish is read by the keyword stand-in (LLM_PROVIDER=mock, api/fake_llm.py), not Gemini.
-# - Routes are planned in the Boston test area that ships with the API image (src/api-service/tests/data/regions),
-#   on its test road network (tests/data/networks: the API routes only on networks), with its precomputed scores and
-#   the model's yardstick from tests/data/yardstick.parquet: no bucket, no Model Service, no GPU.
-# - Sign-in tokens are checked the way Firebase's Auth emulator mode checks them (FIREBASE_AUTH_EMULATOR_HOST): right
-#   project and issuer, signature not checked. So the system test makes its own test token and no real account is
-#   created. Never set it in the cloud: src/deployment sets the services' environment itself.
-# The system test (tests/system, .github/workflows/system-test.yml) runs against exactly this file.
 name: cycleur-ci
 
 services:
   api-service:
     build: ./src/api-service
+    # The keyword stand-in replaces Gemini, and routes use the Boston test area, road network, precomputed scores and
+    # yardstick under tests/data in the API image, so no bucket, Model Service or GPU is needed.
+    # The emulator host makes the API accept tokens with the right project and issuer without checking the signature,
+    # so the system test makes its own. Never set it in the cloud.
     environment:
       LLM_PROVIDER: mock
       REGIONS_ROOT: /app/tests/data/regions
@@ -28,7 +24,7 @@ services:
       retries: 12
 
   frontend:
-    build: ./src/frontend               # the production image: next build, then next start
+    build: ./src/frontend               # production image: next build, then next start
     environment:
       API_SERVICE_URL: http://api-service:9000
     ports:

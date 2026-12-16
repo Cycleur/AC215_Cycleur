@@ -6,10 +6,9 @@ from rag.indexing import generate_embeddings, llm_client
 from rag.settings import CHROMADB_HOST, CHROMADB_PORT, CHROMADB_SSL, EMBEDDING_MODEL, EMBEDDING_DIMENSION
 from rag.logging import log_event
 
-# One Chroma client for the whole process, made on first use and kept. Every new client leaves memory behind, even
-# after close() (about 0.6 MB a client, measured December 2026), and the readiness check alone asks every 5 seconds:
-# a new client per call took the service to its 1 GiB limit every few hours. The client only wraps HTTP calls to the
-# vector-db Service, so it keeps working when Chroma restarts.
+# One Chroma client per process, created on first use. Each new client leaks about 0.6 MB even after close(), and with
+# the readiness check polling every 5 seconds, a client per call hit the 1 GiB limit every few hours. The client only
+# wraps HTTP calls, so it keeps working when Chroma restarts.
 _shared = None
 _shared_lock = threading.Lock()
 
@@ -43,8 +42,8 @@ def chroma_client(max_attempts=15):
 
 def retrieve(method, question, n_results=5, *, client_factory=None, embed_func=None,
              max_attempts=15, max_retries=5, online=False):
-    """Return Chroma results for a question, shared by query and chat. A client from client_factory is closed afterwards;
-    otherwise the shared one is used and kept."""
+    """Chroma results for a question, used by both query and chat. A client from client_factory is closed afterwards;
+    otherwise the shared client is used."""
     if not question.strip():
         raise ValueError("Question cannot be blank")
     if n_results < 1:
@@ -95,7 +94,7 @@ def validate_collection(collection):
 
 
 def collection_status(name, *, max_attempts=1):
-    """The collection's size, through the shared client (the readiness check calls this every 5 seconds)."""
+    """Size of the collection, via the shared client. The readiness check calls this every 5 seconds."""
     collection = shared_client(max_attempts=max_attempts).get_collection(name=name)
     validate_collection(collection)
     count = collection.count()

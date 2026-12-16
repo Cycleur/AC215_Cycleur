@@ -334,7 +334,7 @@ def test_candidates_list_every_distinct_route_with_its_sensitivity(setup):
     assert result.candidates[0].sensitivity == 0 and 0.25 < result.candidates[1].sensitivity <= 0.5      # the first s that makes the detour win
 
 
-# ---------- A fan of five separate routes between S and D, 8, 10, 12, 14 and 16 long (+0 %, +25 % ... +100 %) ----------
+# A fan of five separate routes between S and D, 8, 10, 12, 14 and 16 long (+0 %, +25 % ... +100 %)
 # Route k goes S - M_k - D. Tree canopy grows with k, with diminishing returns, so every longer route fits "shade" better.
 FAN_LENGTHS = [8, 10, 12, 14, 16]
 FAN_CANOPY = [0.0, 0.6, 0.8, 0.9, 1.0]
@@ -571,7 +571,7 @@ def test_the_sweep_finds_the_route_of_every_sensitivity():
     assert sum(runs) < 25 * len(runs)                                    # fewer Dijkstras than sensitivities
 
 
-# ---------- One-way streets ----------
+# One-way streets
 
 def _ridden_against(g, route) -> int:
     """Roads of a route (nodes, edges) ridden against their one-way direction."""
@@ -679,7 +679,7 @@ def test_the_sweep_and_the_search_with_one_way_streets():
         assert swept == [road_graph.shortest_path(g, g.length * (1 + x * mis), s, t, edges) for x in route_search.SENSITIVITIES]
 
 
-# ---------- Walking the bike against a one-way street at the start and the end ----------
+# Walking the bike against a one-way street at the start and the end
 
 def test_a_start_in_a_one_way_street_may_walk_against_it():
     # S-B (2 m) only from B to S. Strict: S -> D leaves by S-A, 11. With a walk of 2.5 m from S, S-B may be used: 8.

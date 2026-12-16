@@ -1,9 +1,7 @@
-"""System test: the app as a user meets it, through the real frontend container and the real API container.
-
-Runs against docker-compose.ci.yml (no keys, no cloud: the keyword wish reader and the Boston test area):
+"""System test: the app as a user meets it, through the real frontend and API containers.
+Runs against docker-compose.ci.yml, so it needs no keys or cloud. Uses only the standard library and pytest.
     docker compose -f docker-compose.ci.yml up --build --detach --wait
     python -m pytest tests/system
-On GitHub: .github/workflows/system-test.yml. Uses only the standard library and pytest.
 """
 import base64
 import json
@@ -20,8 +18,8 @@ RIDE = {"origin": {"lat": 42.3685, "lon": -71.0932}, "destination": {"lat": 42.3
 
 
 def guest_token():
-    """A sign-in token the way Firebase's Auth emulator makes them: unsigned. The API accepts it only because
-    docker-compose.ci.yml runs it in emulator mode (FIREBASE_AUTH_EMULATOR_HOST), so no real account is needed."""
+    """An unsigned token like the Firebase Auth emulator makes. The API accepts it only because docker-compose.ci.yml
+    sets FIREBASE_AUTH_EMULATOR_HOST, so no real account is needed."""
     def part(data):
         return base64.urlsafe_b64encode(json.dumps(data).encode()).rstrip(b"=").decode()
     now = int(time.time())
@@ -31,7 +29,7 @@ def guest_token():
 
 
 def call(path, body=None, signed_in=True):
-    """(status, text) of a GET, or of a POST with this JSON body, sent to the frontend as the browser would."""
+    """Send a GET, or a POST with a JSON body, to the frontend as the browser would. Returns (status, text)."""
     headers = {"Content-Type": "application/json"}
     if signed_in:
         headers["Authorization"] = f"Bearer {guest_token()}"

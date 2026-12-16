@@ -1,22 +1,16 @@
-// What the conversation says by itself, and how a message is sent, stage by stage (PLAN-conversation-flow.md):
-//   ① no points yet, ② a loop being set up: the words wait for the points (no model reads them), each with a fixed reply;
-//      there is no Confirm: once every point is set the shortest route is found by itself, and a ride back to the start with
-//      no place to pass asks one round of questions instead (a place to pass, or a length);
-//   ③ the shortest route is in, ④ routes are in and none is ticked: the API reads the message first (triage): a question goes
-//      to the advisor, a change to the routes on the map waits for a choice (a new set, or tick a route), a wish is planned;
-//   ⑤ a route is ticked: /route/refine, as before.
-// The replies here, the cards and the Next line under the newest reply are fixed text: no model writes them. A question that
-// needs a route (the weather, the sunset, ...) is kept until a route is ticked, then asked.
+// The conversation's fixed replies and next-step lines, and how a message is handled at each stage
+// (PLAN-conversation-flow.md). During setup no model reads the words; once routes are in, the API triages each message,
+// and with a route ticked it goes to /route/refine. A question that needs a route waits until one is ticked.
 
-// ---------- A length typed in words: "20 km", "a 10k loop", "10 miles", "20公里" ----------
+// A length typed in words: "20 km", "a 10k loop", "10 miles", "20公里"
 
 const MILE_KM = 1.609344;
 const LENGTH = /(\d+(?:[.,]\d+)?)\s*(?:(km|kms|k|kilometers?|kilometres?)(?![a-z])|(miles?|mi)(?![a-z])|(公里|千米|英里))/i;
 // What else may be said with a length and still be only the length ("about 20 km", "a 10 mile loop", "骑20公里左右")
 const FILLER = /\b(?:a|an|about|around|roughly|approx(?:imately)?|maybe|loop|ride|route|trip|long|of|please|make|it|i|want|like|would)\b|[约大概左右一圈环线骑的想要我吧]/gi;
 
-// {km, only} for the first length in the text (km rounded, kept between `min` and `max`): only is true when the message says
-// nothing else (no wish to keep). null without a length.
+// {km, only} for the first length in the text, rounded and clamped to [min, max]. only is true when the message says
+// nothing else. null if there is no length.
 export function lengthIn(text, min = 3, max = 60) {
     const found = LENGTH.exec(text || '');
     if (!found) return null;
@@ -27,7 +21,7 @@ export function lengthIn(text, min = 3, max = 60) {
     return { km, only: rest.length === 0 };
 }
 
-// ---------- Words sent while the points are set up (①②) ----------
+// Words sent while the points are being set up
 
 // A question, by its form only (no model reads the words yet): a question mark, a question word first, or 吗/呢/什么/怎么...
 const QUESTION = /[?？]\s*$|^\s*(?:what|what's|whats|how|when|where|why|who|which|will|would|is|are|was|do|does|did|can|could|should|any)\b|[吗呢]\s*$|什么|怎么|多少|多久|几点/i;
@@ -42,41 +36,40 @@ export function setupReply(text, photo = false) {
         : 'Noted: I\'ll plan your ride around that once the points are set.';
 }
 
-// The reply to a message that is only a length ("20 km"). where: 'slider' (the loop's length card is open: it moved there),
-// 'loop' (a loop whose length is not asked yet: it is used then), or anything else (not a loop)
+// The reply to a message that is only a length. where is 'slider' when the loop's length card is open, 'loop' for a loop
+// whose length has not been asked yet, and anything else when the ride is not a loop.
 export function lengthReply(km, where) {
     if (where === 'slider') return `Set the loop to about ${km} km.`;
     if (where === 'loop') return `Noted: about ${km} km. I'll use it when you choose the loop's length.`;
     return `Noted: about ${km} km. For a loop of that length, choose Same as start in the destination.`;
 }
 
-// ---------- A ride back to the start without a place to pass: one round of questions, as soon as it is set (②) ----------
+// A ride back to the start without a place to pass gets one round of questions as soon as it is set
 
 export const LOOP_ASK = 'This ride comes back to where it starts. I\'d suggest adding a place to pass on the way: it gives the loop a clear shape. How would you like to go on?';
 export const LOOP_PICKS = { stop: 'Add a place to pass', loop: 'Just ride a loop' };     // the recommended one first
 export const LOOP_LENGTH_ASK = 'How long should the loop be?';
 export const LOOP_PRESETS = [5, 10, 15, 20, 30];                                          // km, above the slider
-// (where to put the place is the Next line under it)
+// where to put the place is said by the Next line under it
 export const LOOP_STOP_REPLY = "Good: a place to pass gives the loop its shape. I'll find a loop through it and back to the start.";
 
 // "about 12 km (10–14 km)": the API allows a loop 15% either way
 export const LOOP_SLACK = 0.15;
 export const loopRange = km => `about ${km} km (${Math.round(km * (1 - LOOP_SLACK))}–${Math.round(km * (1 + LOOP_SLACK))} km)`;
 
-// ③ The shortest route is in (what to do next is the Next line)
+// The reply once the shortest route is in; what to do next is the Next line
 export function shortestGuide(distanceM, loop) {
     return `${loop ? 'The loop' : 'The shortest route'} is ${(distanceM / 1000).toFixed(1)} km.`;
 }
-// ... a loop of a length: the plain loop is not shown, so the guide is the length chosen and what comes next is the
-// description (nextStep with s.loopKm)
+// For a loop of a chosen length the plain loop is not shown, so the guide states the length instead
 export const loopGuide = km => `A loop of ${loopRange(km)}, back to your start.`;
 export const LOOP_DESCRIBE = "Now tell me what you'd like the loop to ride past, or add a photo, and I'll find the loops that fit it best.";
 
-// ---------- A question that needs a route (the weather, the sunset, ...) asked while none is ticked (③④) ----------
+// A question that needs a route, such as the weather, asked while none is ticked
 
 const TOPICS = { weather: 'the weather', sunset: 'the sunset and the light', hills: 'the hills', traffic: 'the traffic', time: 'how long it takes' };
 
-// It is kept and asked once a route is ticked: first that it needs a route, then (the Next line) what is still missing
+// Such a question is kept and asked once a route is ticked; the Next line says what is still missing
 export function keptReply(topic, routesOnMap) {
     const what = TOPICS[topic] || 'that';
     return routesOnMap
@@ -84,7 +77,7 @@ export function keptReply(topic, routesOnMap) {
         : `I can check ${what} once you've ticked a route: it depends on where you ride. I've kept your question and will answer it as soon as you tick one.`;
 }
 
-// ---------- The Next line under the newest reply: what to do now ----------
+// The Next line under the newest reply: what to do now
 
 // Words sent before the points (one message a line) hold a wish unless every line is a question; a photo is a wish. A wish
 // waits for "Plan my ride"; questions alone go on by themselves once the shortest route is in.
@@ -97,12 +90,12 @@ export function quoteWish(text, photo) {
     return `“${words.length > 60 ? `${words.slice(0, 57).trimEnd()}…` : words}”${photo ? ' and your photo' : ''}`;
 }
 
-// s.stage: 'setup' (the points), 'shortest' (③), 'routes' (④, none ticked), 'ticked' (⑤). For setup: s.origin, s.destination
-// (set or not), s.loop (back to the start), s.emptyStop (the number of the first empty stop, or 0), s.stops (filled),
-// s.round (the loop's round of questions: null, 'asked', 'loop', 'stop'), s.needsLength. s.kept: a question waiting for a
-// route. For 'shortest': s.go, the description waiting for "Plan my ride" (quoteWish), and s.goKind: 'pending' (sent before
-// the points) or 'reuse' (the earlier routes' own, after the points moved). One line or several; null when a card in the
-// conversation is the question. The map comes first: tapping it is the quickest way to set a point.
+// s.stage is 'setup', 'shortest', 'routes' (none ticked) or 'ticked'. Setup reads s.origin, s.destination, s.loop,
+// s.emptyStop (the first empty stop's number, or 0), s.stops (how many are filled) and s.round (null, 'asked', 'loop',
+// 'stop'). s.kept is a question waiting for a route. In 'shortest', s.go quotes the description waiting for "Plan my
+// ride", and s.goKind says whether it was sent before the points ('pending') or is the earlier routes' own ('reuse').
+// Returns one line or several, or null when a card in the conversation asks. Lines suggest the map first, since tapping
+// it is the quickest way to set a point.
 export function nextStep(s) {
     if (s.stage === 'setup') {
         if (!s.origin) return 'Tap the map to set where you start, or search for a place.';
@@ -149,7 +142,7 @@ export function nextStep(s) {
     return null;
 }
 
-// ---------- A change to the routes on the map while none is ticked (④) ----------
+// A change to the routes on the map while none is ticked
 
 export const CHOICE_TEXT = 'That sounds like a change to these routes, but none is ticked. I can plan a new set with your earlier wish and this change, or you can tick one route and I\'ll change only that one.';
 export const TICK_TEXT = 'Click a route on the map and tick ✓: I\'ll change that route with your message.';
@@ -168,8 +161,8 @@ export function earlierOf(chain, result) {
     return { earlier_text: chain, earlier: { weights: result?.weights || [], must_have: result?.must_have || [] } };
 }
 
-// The settings a set of routes was planned with: the limits the API used (planned_with: a "shorter" or "longer" set changes
-// them), so a later change to it asks for the same ones
+// The settings with the limits the API actually planned with, since a "shorter" or "longer" set changes them. A later
+// change then asks for the same ones.
 export function withLimits(settings, plannedWith) {
     const out = { ...settings };
     if (plannedWith?.max_detour != null) out.max_detour = plannedWith.max_detour;
@@ -185,7 +178,7 @@ export function loopAfter(points, plannedWith) {
     return km === points.loop.km ? points : { ...points, loop: { km } };
 }
 
-// ---------- The routes found, in words (③④): plain words, never the raw scores ----------
+// The routes found, in plain words, never the raw scores
 
 const percent = value => `${Math.round(value * 100)}%`;
 const SAME_M = 50;                  // closer than this in length: "about as long"

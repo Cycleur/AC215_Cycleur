@@ -1,5 +1,5 @@
-# The data pipeline and the deployment tools: their tests, and every one of their Docker images, when one of them
-# changes. Each component is its own job (a matrix), so one failing does not hide the others.
+# Tests and Docker images for the data pipeline and the deployment tools, run when any of them changes.
+# Each component is its own matrix job, so one failure does not hide the others.
 name: data pipeline
 
 on:
@@ -30,7 +30,7 @@ jobs:
           - dir: src/deployment
           - dir: src/region-builder
           - dir: src/routing-graph
-            project: ../region-builder      # routing-graph has no pyproject: region-builder runs its code
+            project: ../region-builder      # routing-graph has no pyproject; its code runs in region-builder's env
     defaults:
       run:
         working-directory: ${{ matrix.dir }}

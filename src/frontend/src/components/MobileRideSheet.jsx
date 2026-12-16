@@ -1,43 +1,23 @@
 'use client';
-// The phone's conversation: one card over the map with the message box at its foot (mobile-layout.mjs).
-//
-// Closed, it is the news line (what the app is doing, or what was said last) over the message box, floating as one card with
-// every corner rounded; a tap on the line opens it. Open, it runs down to the bottom of the screen, as tall as what is in it
-// (up to just under the ride's points), or half the screen where new routes are to be compared on the map. Its messages
-// scroll; once they are at their first line, a pull down on them moves the card down, as in iOS's sheets. It closes with a
-// drag down on its top bar (the grip; a tap there closes it too), that pull, or a tap on the map: there is no ⌄ button.
-//
-// It opens by itself only when there is something the rider waits for (wake: keys, each new one once, and how far: the
-// routes, a finished answer, a card to answer). While a description is planned or an answer comes it stays as it is: its
-// news line says so.
-//
-// The keyboard, as in Claude's app: while the message box has the focus the card floats just above the keyboard and rises
-// with it as it comes (a transform, started on the tap itself with the keyboard's height from last time); the box then has
-// two rows, the words over its tools ("+", how to search, send). Open, the conversation stays above the box; closed, its
-// news line does, and a tap on it opens the conversation with the keyboard still up. Sending, a tap on the map or a
-// swipe down on the box puts the keyboard away. A field elsewhere (start, destination) leaves the card where it is, and
-// while one is typed in (away) the card slides off the bottom altogether.
-//
-// Moves change only this card and a CSS variable on the app (--sheet-live). The map's own inset is reported (onLayout)
-// once the card comes to rest, so a drag never re-frames the map. The map's buttons (under the ride's points) step away,
-// the lowest first, where the card would reach them.
+// The phone's conversation: one card over the map with the message box at its foot. Closed, it shows a one-line summary;
+// open, it reaches up to just under the ride's points, or half the screen when new routes are to be compared.
+// It closes with a drag down on its grip or on messages already at the top, or with a tap on the map.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, Spinner } from '@/components/icons';
 import { restingDetent, rubberBand, sheetHeights, sizesFor } from '@/lib/mobile-layout.mjs';
 import { guardTaps } from '@/lib/tap-guard.mjs';
 
-const HANDLE = 30;                  // the open card's top bar: the grip
+const HANDLE = 30;                  // height of the open card's grip bar
 const GAP = 10;                     // the floating card's gap from the screen's sides, and above the keyboard
-const FOOT_GAP = 24;                // closed, its gap from the bottom of the screen where no inset is told (some apps' browsers
-                                    // run the page under the home indicator and say nothing): clear of the screen's corners...
-const SAFE_GAP = 6;                 // ...or above the home indicator or a browser's bar, where one is told
-const KEYBOARD_GUESS = 0.46;        // before the keyboard has ever been seen: its height as a share of the screen's (an iPhone's,
-                                    // with Safari's bar over it); a guess a little high settles down, one too low is covered
+const FOOT_GAP = 24;                // closed card's gap from the bottom when no safe-area inset is reported; some in-app
+                                    // browsers draw under the home indicator without reporting one
+const SAFE_GAP = 6;                 // gap above the home indicator or browser bar when an inset is reported
+const KEYBOARD_GUESS = 0.46;        // keyboard height as a share of the screen before one has been seen (iPhone Safari);
+                                    // guessing high settles fine, guessing low leaves the card covered
 const TUCK_GAP = 10;                // a map button stays only this far clear of the card
 
-// The keyboard's height when last up, kept for the page's life and the next visit (the card is mounted again for each ride),
-// so the card can rise with it from the tap rather than after it: {width, base, height}; on another screen height (Safari's
-// bars shown or hidden) the keyboard covers that much more or less of the page
+// The keyboard's last height as {width, base, height}, kept in localStorage so the card can rise with the keyboard from
+// the tap instead of after it. When Safari's bars change the screen height, the stored height shifts by the difference.
 const KEYBOARD_KEY = 'cycleur.keyboard';
 let keyboardSeen;
 function keyboardFor(base) {
@@ -55,11 +35,10 @@ function keyboardWas(base, height) {
     try { localStorage.setItem(KEYBOARD_KEY, JSON.stringify(next)); } catch { /* private mode: kept for this page only */ }
 }
 
-// content: there is something in the conversation (else the card is the message box alone, and does not open); news: its
-// line while closed ({text, busy, warn}); wake: {key, size: 'half' | 'full'} or a list of them, opens it once per key; thinking: the app is
-// working (its newest line is kept in view); reveal: a key that changes with each new set of routes (they are put in the
-// middle of what shows); away: slid off the bottom (a street photo, the points' list, a tour step on the map); shut: held
-// closed (a tour step about the message box), opening again as it was.
+// content: the conversation has something in it; without it the card is just the message box. news: {text, busy, warn}
+// for the closed line. wake: {key, size: 'half' | 'full'} or a list of them, opening the card once per key. thinking keeps
+// the newest line in view. reveal changes with each new set of routes, which are then centred. away slides the card off
+// the bottom, as for a street photo or a tour step on the map; shut holds it closed and restores it afterwards.
 export default function MobileRideSheet({ children, footer, content = false, news = null, wake = null, thinking = false, glow = 'off', onLayout,
     blocked = false, away = false, shut = false, reveal = null, choose = null }) {
     const [open, setOpen] = useState(null);          // null (closed), 'half' or 'full'
@@ -68,20 +47,19 @@ export default function MobileRideSheet({ children, footer, content = false, new
     const [viewport, setViewport] = useState({ height: 0, top: 0, layout: 0, clear: 0, safe: 0, typing: false });
     const [behind, setBehind] = useState(false);     // the conversation is scrolled up from its newest line
     const gesture = useRef(null);           // {y, x, at, from, velocity, active, pointer}
-    const dragged = useRef(0);              // when a drag ended: the click that follows it is not a tap
+    const dragged = useRef(0);              // when the last drag ended, so the click after it is not taken as a tap
     const sheet = useRef(null);
     const dragging = drag !== null;
 
     const visible = viewport.height || 800;
     const layout = viewport.layout || visible;
     const typing = viewport.typing;
-    // Where its bottom edge rests: on the bottom of the screen when open; closed, a little up from the bottom, clear of the
-    // home indicator or a browser's bar where one covers the page. While typing it is raised above the keyboard (lift: a
-    // transform, so it moves on the compositor).
+    // The bottom edge rests on the screen's bottom when open, and a little above it when closed, clear of the home
+    // indicator. While typing the card sits above the keyboard; that lift is a transform so it moves on the compositor.
     const lifted = Math.max(FOOT_GAP, viewport.safe + SAFE_GAP);
     const restFor = isOpen => (isOpen ? layout : layout - lifted);
     const bottomFor = isOpen => (typing ? viewport.top + visible - GAP : restFor(isOpen));
-    const clear = viewport.top + viewport.clear;     // under the ride's points (the screen may be panned with the keyboard)
+    const clear = viewport.top + viewport.clear;     // just under the ride's points; the keyboard may pan the screen
     const closedH = (content ? sizes.news : 0) + sizes.foot;
     const heights = sheetHeights({ bottom: bottomFor(true), clear, closed: closedH, open: HANDLE + sizes.lines + sizes.foot, layout });
     const available = sizesFor(heights);
@@ -96,8 +74,8 @@ export default function MobileRideSheet({ children, footer, content = false, new
     // at its highest (it covers the map, which then rests)
     const expanded = isOpen && top <= clear + 2;
 
-    // With nothing to show it is closed
-    // The app opens it (each key once; not while the rider types)
+    // The app opens the card once per wake key, when the rider is waiting on something: routes, a finished answer, a card
+    // to answer. Not while typing, and never with nothing to show.
     const [woken, setWoken] = useState(() => new Set());
     const fresh = [wake].flat().filter(w => w?.key && !woken.has(w.key));
     if (fresh.length) {
@@ -105,8 +83,8 @@ export default function MobileRideSheet({ children, footer, content = false, new
         if (!typing) setOpen(fresh.at(-1).size || 'full');
     }
     if (!content && open !== null) setOpen(null);
-    // The keyboard coming up folds an open conversation away, so the map stays in view above the box (its news line stays:
-    // a tap there opens it again, the keyboard staying up)
+    // The keyboard coming up folds an open conversation away so the map stays in view. Tapping the news line reopens it
+    // with the keyboard still up.
     const [wasTyping, setWasTyping] = useState(false);
     if (typing !== wasTyping) {
         setWasTyping(typing);
@@ -116,13 +94,15 @@ export default function MobileRideSheet({ children, footer, content = false, new
     const latest = useRef({});
     useLayoutEffect(() => { latest.current = { height, layout, heights, available, at, typing }; });
 
+    // Track the visual viewport and the keyboard. While the message box has focus the card floats just above the keyboard.
+    // Sending, a tap on the map or a swipe down on the box puts the keyboard away; a field elsewhere leaves the card alone.
     useEffect(() => {
         const vv = window.visualViewport;
         const el = sheet.current;
         const app = el.closest('.app');
         const safeProbe = el.querySelector('.sheet-safe');
         let base = window.innerHeight, width = window.innerWidth;
-        let expecting = 0;          // until when a keyboard on its way is waited for (a tap on the card's box)
+        let expecting = 0;          // after a tap on the card's box, wait until this time for the keyboard
         const measure = () => {
             const shown = vv?.height || window.innerHeight;
             const rotated = width !== window.innerWidth;
@@ -140,7 +120,7 @@ export default function MobileRideSheet({ children, footer, content = false, new
             const room = points ? points.getBoundingClientRect().bottom - app.getBoundingClientRect().top + 10 : 66;
             const safe = safeProbe?.offsetHeight || 0;
             const typing = keyboard && el.contains(document.activeElement);
-            // the keyboard is on its way: the card already rising with it is not called back meanwhile
+            // the keyboard is on its way, so don't pull back the card that is already rising with it
             if (!keyboard && Date.now() < expecting && el.contains(document.activeElement)) return;
             expecting = 0;
             setViewport(v => (v.height === shown && v.top === offset && v.layout === base && v.clear === room && v.safe === safe && v.typing === typing
@@ -163,8 +143,8 @@ export default function MobileRideSheet({ children, footer, content = false, new
             field.style.transform = 'translateY(-2000px)';
             field.focus({ preventScroll: true });
             requestAnimationFrame(() => { field.style.transform = ''; });
-            // Safari tells the keyboard's size only once it is up: with the size from last time (or a guess, the first
-            // time) the card rises with it rather than after it (measured again when it is up)
+            // Safari reports the keyboard's size only once it is up, so rise with last time's height, or a guess, and
+            // measure again once it is there
             if (el.contains(field)) {
                 const shown = base - keyboardFor(base);
                 expecting = Date.now() + 1000;
@@ -176,8 +156,8 @@ export default function MobileRideSheet({ children, footer, content = false, new
             el.addEventListener('touchstart', press, { passive: true });
             el.addEventListener('touchend', tap, { passive: false });
         }
-        // Sending puts the keyboard away (the answer, or the planning, shows above); while the keyboard is up the box's
-        // buttons do not take the focus from its words, so it stays up (and the buttons where they are) until one is pressed
+        // Sending puts the keyboard away. While it is up, the box's buttons don't steal focus from the text, so the keyboard
+        // stays up until one of them is pressed.
         const sent = () => { if (el.contains(document.activeElement)) document.activeElement.blur(); };
         const keep = e => {
             if (latest.current.typing && e.target.closest('.sheet-footer button, .sheet-news, .sheet-grab')) e.preventDefault();
@@ -201,8 +181,7 @@ export default function MobileRideSheet({ children, footer, content = false, new
         };
     }, []);
 
-    // Measured: the news line, the footer (the message box, and the ride's buttons when there are some), and the
-    // conversation's lines with the room around them (what it opens to)
+    // Measure the news line, the footer and the conversation's full height, which set the card's sizes
     useLayoutEffect(() => {
         const el = sheet.current, foot = el.querySelector('.sheet-footer');
         const scroll = el.querySelector('.convo-scroll'), text = scroll?.querySelector('.convo-text');
@@ -230,10 +209,9 @@ export default function MobileRideSheet({ children, footer, content = false, new
         return () => { watch.disconnect(); added.disconnect(); };
     }, []);
 
-    // After a change the conversation is placed for a moment (data-settling: the panel's own scrolling waits meanwhile):
-    //   newest: kept at its newest line while lines come and the card glides;
-    //   reveal: the newest route cards in the middle of what shows.
-    // While it lasts every change in the conversation's size is answered at once. A touch on the card ends it.
+    // After a change, hold the conversation's scroll for a moment. 'newest' keeps the last line in view while lines arrive
+    // and the card glides; 'reveal' centres the newest route cards. data-settling pauses the panel's own scrolling, and a
+    // touch on the card ends it.
     const settling = useRef(null);          // {kind: 'newest' | 'reveal', until, ends (times)}
     const ticker = useRef(null);            // a check every few frames while settling, besides the size watcher
     const apply = () => {
@@ -243,7 +221,7 @@ export default function MobileRideSheet({ children, footer, content = false, new
         if (performance.now() > Math.min(step.until, step.ends)) { stop(); return; }   // eslint-disable-line react-hooks/purity
         const scroll = el.querySelector('.convo-scroll');
         if (!scroll) return;
-        // still moving (lines coming, a block folding, the card on its way): the step lasts until it has been still a moment
+        // while anything still moves, extend the step until it has been still for half a second
         const size = `${scroll.scrollHeight} ${scroll.clientHeight}`;
         if (size !== step.size) { step.size = size; step.until = Math.max(step.until, performance.now() + 500); }   // eslint-disable-line react-hooks/purity
         if (step.kind === 'newest') { scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'instant' }); return; }
@@ -269,7 +247,7 @@ export default function MobileRideSheet({ children, footer, content = false, new
     useEffect(() => {
         const el = sheet.current, scroll = el.querySelector('.convo-scroll');
         if (!scroll) return undefined;
-        // the box of the messages (it changes while the card moves) and everything in it (it grows as lines come)
+        // watch the message box, which resizes as the card moves, and its children, which grow as lines arrive
         const watch = new ResizeObserver(() => apply());
         const observe = () => { watch.observe(scroll); [...scroll.children].forEach(c => watch.observe(c)); };
         observe();
@@ -290,7 +268,7 @@ export default function MobileRideSheet({ children, footer, content = false, new
         };
     }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
-    // ...placed: its newest line while the app thinks (and a moment after), and as it opens; the routes when they come
+    // Settle on the newest line while the app thinks and as the card opens, and on the routes when they arrive
     useLayoutEffect(() => {
         if (thinking) settleFor({ kind: 'newest', ms: 120000 });
         else if (settling.current?.kind === 'newest') settleFor({ kind: 'newest', ms: 1500 });
@@ -305,8 +283,8 @@ export default function MobileRideSheet({ children, footer, content = false, new
         if (isOpen && !settling.current) settleFor({ kind: 'newest', ms: 600 });
     }, [isOpen]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-    // The card's top edge, for what follows it (the drawer's edge); the map's buttons under the ride's points step away, the
-    // lowest first, where the card comes up to them, and come back the same way as it goes down
+    // Publish the card's top edge as --sheet-live. Map buttons the card would reach are tucked away, lowest first, and
+    // come back as it goes down.
     useLayoutEffect(() => {
         const app = sheet.current.closest('.app');
         const live = away ? 0 : layout - top;
@@ -320,12 +298,13 @@ export default function MobileRideSheet({ children, footer, content = false, new
             if (gone) button.dataset.tucked = ''; else delete button.dataset.tucked;
         });
     }, [top, layout, away, dragging]);
+    // The map's inset is reported only once the card is at rest, so a drag never re-frames the map
     useEffect(() => {
         if (dragging || away) return;
         onLayout({ height: layout - top, expanded, tight: top - viewport.top < 240 });
     }, [top, expanded, dragging, away, onLayout, layout, viewport.top]);
 
-    // A tap on the map closes it (and puts the keyboard away); not a drag, and not a tap on a route, a mark or a button there
+    // A tap on the map closes the card and the keyboard. Drags and taps on routes, markers or buttons don't count.
     useEffect(() => {
         const app = sheet.current.closest('.app');
         let down = null;
@@ -349,10 +328,8 @@ export default function MobileRideSheet({ children, footer, content = false, new
         return () => { app.removeEventListener('pointerdown', press, true); app.removeEventListener('pointerup', lift, true); };
     }, []);
 
-    // The top bar (the news line closed, the grip open) moves the card: it follows the finger between closed and its
-    // highest (and a little past them, held back more the further it goes); let go, it settles on a height (restingDetent).
-    // So does a pull down on the messages once they are at their start, as a sheet on iOS: the swipe that would only
-    // stretch them past their top brings the card down instead (to half, or closed if pulled far or flicked)
+    // Dragging the top bar moves the card between closed and its highest, rubber-banding past either end, and on release
+    // it settles on a detent. As in iOS sheets, a pull down on messages already at the top drags the card too.
     const begin = y => {
         gesture.current = { y, at: performance.now(), from: latest.current.height, velocity: 0, active: false };
     };
@@ -411,8 +388,8 @@ export default function MobileRideSheet({ children, footer, content = false, new
                 return;
             }
             if (g.messages) {
-                // decided on the first few pixels, before the browser starts scrolling: down, at the top, moves the card;
-                // anything else (up, sideways along the route cards, or down with earlier lines above) is theirs
+                // decide within the first few pixels, before the browser scrolls: only a pull down at the top moves the
+                // card, anything else scrolls the messages
                 if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return;
                 if (!(dy > Math.abs(dx) && g.messages.scrollTop <= 0 && e.cancelable)) { gesture.current = null; return; }
                 begin(t.clientY);
@@ -472,8 +449,8 @@ export default function MobileRideSheet({ children, footer, content = false, new
                 transform: away ? 'translateY(calc(100% + 24px))' : lift ? `translateY(${lift}px)` : undefined }}>
             {content && (
                 <div className="sheet-bar" {...mouse}>
-                    {/* Closed: the news line, a tap opens the conversation. Open: the grip (drag it down, or tap it). A route
-                        tapped on the map and not chosen yet (choose: {label, onChoose}): the line chooses it, its ⌃ opens */}
+                    {/* Closed, the news line opens the conversation; open, the grip closes it. For a route tapped on the map
+                        but not chosen yet, the line chooses it and its chevron opens the conversation. */}
                     {choose ? (
                         <div className="sheet-choose-row" inert={isOpen || undefined}>
                             <button type="button" className="sheet-news" onClick={tapped(choose.onChoose)}>
@@ -502,13 +479,12 @@ export default function MobileRideSheet({ children, footer, content = false, new
                 aria-label="Go to the newest message" onClick={toLatest}><Icon name="arrowDown" size={18} /></button>
             <div className="sheet-footer">{footer}</div>
             <i className="sheet-safe" aria-hidden="true" />
-            {/* while the app works, the computer's light turns round the card's edge (global.css .sheet-glow): a line, and open,
-                swells that widen it here and there; idle, it is not there. Plain <img>s: one small picture the graphics chip
-                enlarges and turns (next/image would make it a responsive one) */}
+            {/* While the app works, a glow runs round the card's edge (.sheet-glow in global.css). Plain <img>s on purpose:
+                the GPU scales and turns one small picture, where next/image would make it responsive. */}
             {glow !== 'off' && (
                 <i className="sheet-glow" data-glow={glow} aria-hidden="true">
-                    {/* closed, an arc runs round the card (it has a gap); open, the whole edge keeps a line of colour (a ring
-                        with no gap) and the swells widen it here and there, never to nothing */}
+                    {/* closed, an arc with a gap runs round the card; open, a full ring stays lit and swells widen it in
+                        places */}
                     <i className="sg-line">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img className="sg-arc" src="/glow-arc.png" alt="" draggable="false" />

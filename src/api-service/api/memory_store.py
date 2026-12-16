@@ -1,8 +1,5 @@
-"""The advisor's long-term memory: a few riding habits the rider chose to keep, across rides and devices.
-
-They are a list on the user's own document (users/{uid}.memories), so deleting the account removes them with it. Nothing
-is written from what the browser sends: "Remember" names a saved answer, and the habits proposed in that answer are
-taken from the server's own copy."""
+"""The advisor's long-term memory: a few riding habits the rider chose to keep, stored on users/{uid}.memories.
+Nothing is written from what the browser sends. "Remember" names a saved answer, and its habits come from the server's copy."""
 import time
 
 from fastapi import HTTPException

@@ -1,10 +1,9 @@
-"""The home screen's night landscape (src/frontend/public/home-landscape-dark.mp4), graded from the day one.
+"""Grade the home screen's night landscape (src/frontend/public/home-landscape-dark.mp4) from the day video.
 
-It keeps the day video's order of light and dark (the river brightest, the hills darker; never a negative), only
-moved down into the app's dark greys: luma is remapped onto a short dark range, the colour (RGB minus luma) is kept
-at half strength, and coloured light adds a little brightness so the scanning light still reads as light (a pale
-peach left dark turns brown). Frames come in debanded at 16 bits and leave with a triangular dither, so the slow
-gradients do not band. Same frames and timing as the day video, so the message box still catches the light on cue.
+Keeps the day video's order of light and dark, never a negative, only shifted down into the app's dark greys. Colour
+is kept at half strength, and coloured light gets a little extra brightness so the scanning light still reads as light,
+since a pale peach left dark turns brown. Frames arrive debanded at 16 bits and leave with a triangular dither so the slow
+gradients don't band. Frames and timing match the day video, so the message box still catches the light on cue.
 
 Run from the repository root (needs ffmpeg and numpy):
 

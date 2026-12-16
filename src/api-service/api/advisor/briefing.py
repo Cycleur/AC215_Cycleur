@@ -1,6 +1,6 @@
-"""Ride advice: exactly three recommendations (weather, sunset, elevation). The numbers come from the tools, the model only
-words them, and every number it writes is checked against the facts it was given. Current traffic, when it was checked,
-is not a fourth recommendation: it goes into the summary."""
+"""Ride advice: a summary plus three recommendations (weather, sunset, elevation). The tools supply the numbers and the
+model only words them; every number it writes is checked against the facts it was given. Current traffic, when checked,
+goes into the summary rather than a fourth recommendation."""
 import json
 import re
 
@@ -42,8 +42,8 @@ TRAFFIC_INSTRUCTION = """
   "no data for about half of it"), not as a percentage. Never call the route clear, quiet or safe because of it."""
 NO_TRAFFIC_INSTRUCTION = """
 - "traffic" is "unavailable": say in one short sentence of the summary that live traffic could not be checked."""
-# Two sentences the answer must carry, asked for as fields of their own so that no wording of the summary can drop them;
-# the application puts them after the summary (in the rider's language: the model writes them)
+# Sentences the answer must carry. They are separate fields so the summary's wording can't drop them; the model writes
+# them in the rider's language and the app appends them after the summary.
 ONE_WAY_INSTRUCTION = """
 - "one_way": one sentence that warns the rider that part of the route goes against one-way streets: they must find a
   legal way there or walk the bike. It is shown right after the summary, so the summary itself leaves it out."""
@@ -52,7 +52,7 @@ REMEMBER_INSTRUCTION = """
   last, so the summary itself leaves it out."""
 ONE_WAY_FALLBACK = "Part of this route goes against one-way streets: find a legal way there or walk your bike."
 REMEMBER_FALLBACK = "You can tap Remember below to keep it."
-# a summary that already says it (despite being told to leave it out) does not get it a second time
+# don't append a sentence the summary already says, despite being told to leave it out
 ALREADY_SAID = {"one_way": re.compile(r"one[- ]way|单行|逆行", re.I), "remember": re.compile(r"\bRemember\b")}
 
 
@@ -87,7 +87,7 @@ def _against_one_way(street_facts) -> bool:
 def compose(model, system: str, contents: list, question: str, results: dict[str, ToolResult], route_facts,
             timeout_s: float, street_facts=(), traffic: ToolResult | None = None, remember: bool = False):
     """Return (summary, recommendations, (prompt tokens, output tokens)). `remember`: a Remember button is waiting."""
-    # weather and hills come in plain words (their figures are shown under each recommendation); sunset keeps its times
+    # weather and hills are given in words since their figures show under each recommendation; sunset keeps its times
     facts = {topic: ({"status": "ok", "facts": results[topic].words or dict(results[topic].scores)} if results[topic].ok
                      else {"status": "unavailable"}) for topic in TOPICS}
     if route_facts:      # so that "how long will it take?" can be answered with a number that passes the check
@@ -107,7 +107,7 @@ def compose(model, system: str, contents: list, question: str, results: dict[str
     quoted = question.replace("<", "(").replace(">", ")")
     ask = types.Part(text=f"{instruction}\n<data>\nRider's question: {quoted}\nFacts: {json.dumps(facts, ensure_ascii=False)}\n</data>")
     turn = types.Content(role="user", parts=[*contents[-1].parts, ask])      # one user turn, after the tool results
-    # a topic given in words may not quote any number (its figures are listed under it); the others only the facts' ones
+    # a topic given in words may quote no numbers at all; the others only numbers from their facts
     allowed = {topic: (_allowed(results[topic].scores + route_facts) if results[topic].ok and not results[topic].words
                        else set()) for topic in TOPICS}
     # street numbers belong in the summary only (the one-way warning), not in the weather, sunset or hill texts
@@ -125,7 +125,7 @@ def compose(model, system: str, contents: list, question: str, results: dict[str
         tokens = [tokens[0] + reply.tokens[0], tokens[1] + reply.tokens[1]]
         try:
             advice = schema.model_validate_json(reply.text)
-        except ValidationError as error:     # not JSON, or a field missing (a required sentence left out)
+        except ValidationError as error:     # not JSON, or a required field left out
             advice, wrong = None, {str(e["loc"][0]) if e["loc"] else "summary": [e["msg"]] for e in error.errors()}
         else:
             wrong = {name: sorted(_numbers(getattr(advice, name)) - allowed[name]) for name in allowed}

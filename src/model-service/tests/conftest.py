@@ -1,11 +1,9 @@
-"""The Model Service without the trained model, the bucket or a GPU.
+"""Runs the model service without the trained model, the bucket or a GPU.
 
-scorer.py gets everything ready when it is imported (config, model, cell index), so the stand-ins go in first:
-- a tiny network in place of artifacts/network.py (not in git): every score of an image is its mean brightness, so a
-  test can tell which tile a score came from (white = 1.0, black = 0.0);
-- a config.json with 15 score names, in a temporary artifacts/ folder;
-- a bucket kept in memory in place of gcsfs. Dataset d1 has cells a (white tile), b (black tile) and c (no aerial
-  coverage); region r1, made by region-builder, has cell d (white tile).
+scorer.py loads everything at import, so the stand-ins go in first. A tiny network replaces artifacts/network.py, which
+is not in git, and scores each tile by its mean brightness, so white gives 1.0 and black 0.0. A temporary config.json
+holds 15 score names, and an in-memory bucket replaces gcsfs. Dataset d1 has cells a (white), b (black) and c (no
+aerial coverage); region r1 has cell d (white).
 """
 import io
 import json

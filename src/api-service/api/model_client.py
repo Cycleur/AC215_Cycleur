@@ -15,8 +15,7 @@ from api.schemas import Tile, TileScore
 from api.logging import downstream_headers, log_event, record_fields, request_context
 
 MAX_BATCHES = 30          # one request is split into at most 30 batches
-MIN_BATCH_SIZE = 10       # but each batch has at least 10 cells: anything from 300 cells up still gets 30 batches (fastest),
-                          # only a tiny area (e.g. 30 cells) is not split into 1-cell batches that each wake an instance
+MIN_BATCH_SIZE = 10       # so a tiny area is not split into 1-cell batches that each wake an instance
 MAX_BATCH_SIZE = 2000
 REQUEST_TIMEOUT = 300
 MAX_CONCURRENCY = int(os.getenv("MODEL_MAX_CONCURRENCY", "10"))
@@ -25,16 +24,14 @@ if not 1 <= MAX_CONCURRENCY <= 100:
 # All model calls in this process (planning and scoring ahead, every request) share the same outgoing budget.
 # With one API instance and a budget of 100, three requests (30 batches each) run fully in parallel.
 _request_slots = BoundedSemaphore(MAX_CONCURRENCY)
-last_run_id: str | None = None     # the model that answered last (score_cache drops its entries when it changes)
+last_run_id: str | None = None     # model that answered last; score_cache drops its entries when this changes
 
-# Retry when Cloud Run cannot hand the batch to an instance yet. On a cold Model Service many instances start at once
-# (about 40 s each); Cloud Run answers some of the waiting requests with 500 "aborted after waiting too long for an
-# available instance", 429 or 503. Retrying with backoff until the instances are up turns these into successes.
-# Only our own waiting between tries counts, not the time a request spends in Cloud Run's queue: on 11-13 a batch
-# sat in the queue for 129 s before its 500, and a limit on total time left it no retry. The waits add up to about
-# 90 s, longer than a cold start, so a batch that is rejected right away (as on 11-11) also outlasts the start.
+# Retry while Cloud Run cannot hand a batch to an instance yet. On a cold start many instances boot at once, about 40 s
+# each, and some waiting requests get 500 "aborted after waiting too long for an available instance", 429 or 503.
+# Only our own waits count, not time in Cloud Run's queue: one batch sat there 129 s before its 500, and a total-time
+# limit left it no retry. The waits add up to about 90 s, longer than a cold start.
 RETRY_STATUSES = {429, 500, 502, 503, 504}
-RETRY_WAITS = (2, 4, 8, 15, 15, 15, 15, 15)    # seconds before each retry: up to 8 retries, 89 s of waiting in total
+RETRY_WAITS = (2, 4, 8, 15, 15, 15, 15, 15)    # seconds before each of up to 8 retries, 89 s in total
 _sleep = time.sleep
 
 
@@ -47,12 +44,10 @@ class ModelTimeoutError(ModelServiceError):
 
 
 def split_batches(tiles: list[Tile]) -> list[list[Tile]]:
-    # Balanced batches: at most 30, at least 10 cells each (when there are that many), at most 2000 cells each.
+    # Balanced batches: at most 30, at least 10 cells each when possible, at most 2000 cells each.
     # Boston (2098) -> 30 x ~70; 700 -> 30 x ~23; 300 -> 30 x 10; 100 -> 10 x 10.
-    # Batch i takes every count-th tile from tile i on, so each batch is a sample of the whole area. All batches run at
-    # once and come back in any order: a contiguous slice of tiles ordered outwards from the route would come back as a
-    # band, and the map would fill in stripes. A sample fills it in evenly, and gives live colours a fair scale from the
-    # first batch on (routing._run).
+    # Batch i takes every count-th tile, so each batch samples the whole area. Batches return in any order, and contiguous
+    # slices would fill the map in stripes; samples fill it evenly and give live colours a fair scale from the first batch.
     size = len(tiles)
     if size > MAX_BATCHES * MAX_BATCH_SIZE:
         raise ModelServiceError("Region exceeds the Model Service limit of 60000 cells")
@@ -83,9 +78,7 @@ def auth_headers(base_url: str) -> dict[str, str]:
 
 def predict(tiles: list[Tile], on_batch=None) -> list[TileScore]:
     """Predict all tiles; the result keeps the input order.
-
-    on_batch(rows), when given, is called from the calling thread with each batch as soon as it has finished (in completion
-    order), so callers can show progress. Each batch is a sample of all the tiles (split_batches)."""
+    on_batch(rows), if given, receives each batch as it finishes, on the calling thread, so callers can show progress."""
     parts = split_batches(tiles)
     if not parts:
         return []

@@ -548,7 +548,7 @@ function GlowLayers() {
 }
 
 export default function ConversationPanel({
-    open, history = [], asked, askedImage, phase, plan, points = null, understood, progress, expand, result, selected, chosen, thinking, failure,
+    open, history = [], asked, askedImage, askedEcho = false, phase, plan, points = null, understood, progress, expand, result, selected, chosen, thinking, failure,
     rideId = null, messages, pending, advisorSteps = [], onSelect, onRetry, onRetryRoutes, onQuote, onClose, memories, onRemember, glow = 'off', pulse = 0,
     versions = [], viewing = null, onView,
     loop = null, guide = null, next = null, nextAction = null, choice = null, onChoose = null, onPlanChange, onTickChange,
@@ -702,7 +702,7 @@ export default function ConversationPanel({
                     {currentTag && <VersionTag version={current} nameOf={nameOf} shown={!viewing} onView={viewFrom('tag')}
                         summary={quoted(asked?.trim() || askedImage ? { text: asked?.trim() || '', photo: !!askedImage } : null)} />}
                     {restoredFrom ? <p className="answer guide rise">{restoreNote(restoredFrom)}</p> : <>
-                        {described && <Asked text={asked} image={askedImage} onQuote={onQuote} />}
+                        {described && !askedEcho && <Asked text={asked} image={askedImage} onQuote={onQuote} />}   {/* askedEcho: already shown above */}
                         {described && <Thinking running={running} steps={steps} seconds={seconds} />}
                     </>}
                     {failure && <p className="answer error rise" role="alert">{failure}</p>}

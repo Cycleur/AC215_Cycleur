@@ -21,7 +21,7 @@ CACHE_S = 120           # a follow-up question about the same route does not spe
 
 
 class _HideKey(logging.Filter):
-    """httpx logs each request's URL at INFO level."""
+    """Masks the API key in the request URLs that httpx logs at INFO level."""
 
     def filter(self, record):
         message = record.getMessage()

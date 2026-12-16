@@ -1,16 +1,12 @@
 'use client';
-// Under the message box, like a chat app's model picker: how wide to search for a nicer route, and where the scores come
-// from. Plain text on the map (white on the dark imagery, dark on the light maps); a click opens a menu upwards.
-//   Range                     Close / Balanced / Wide: how much longer than the shortest route the options may be (a
-//                             side panel like Routes, each with its exact limits; keys 1 2 3 while the menu is open)
-//   Scores                    Precomputed (made in advance, fast) or Live (by the model on all 6 GPUs, now: choosing it
-//                             while they are off asks for the password; their switch is in Help); hidden where the
-//                             deployment has no live scores (liveScores false, GKE), which names its only kind Standard
+// The search picker under the message box, styled like a chat app's model picker. Range sets how much longer than the
+// shortest route the options may be (keys 1 2 3 while open). Scores picks Precomputed or Live, where Live runs the model
+// on 6 GPUs and asks for the password while they are off. Deployments without live scores (GKE) hide it.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 import PhoneSheet, { PhoneGroup, PhoneRow } from './PhoneSheet';
 
-// Each search: a share of the shortest route and at most so many km longer (the smaller wins; the API allows 10 km)
+// Each range allows a share of the shortest route or a number of km extra, whichever is smaller. The API caps it at 10 km.
 export const TIERS = [
     { id: 'close', name: 'Close', detour: 0.5, km: 2, note: 'Near the shortest route. Quickest.' },
     { id: 'balanced', name: 'Balanced', detour: 0.75, km: 5, note: 'Some room for a nicer way.' },
@@ -23,9 +19,9 @@ const SOURCES = [
     ['precomputed', 'Precomputed', 'Scored in advance. Fast.'],
     ['live', 'Live', 'Scored as you ask, on 6 GPUs. Slower.'],
 ];
-// Scores made in advance: Precomputed beside Live, Standard where they are the only kind (GKE)
+// Precomputed scores are called Standard where they are the only kind (GKE)
 const fixedName = liveScores => (liveScores ? 'Precomputed' : 'Standard');
-const SIDE_W = 236;                 // the side panel's width: it opens on the right of the menu where it fits, else on the left
+const SIDE_W = 236;                 // side panel width, used to decide whether it fits on the right
 
 // m:ss, or h:mm:ss from an hour (the GPUs stay on for 1.5 hours)
 const clock = s => (s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}` : `${Math.floor(s / 60)}`)
@@ -36,7 +32,7 @@ const clock = s => (s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s /
 export default function SearchMenu({ limits, onLimits, source, onSource, gpu, liveScores = true, mobile = false }) {
     const [open, setOpen] = useState(false);
     const [side, setSide] = useState(null);         // {kind: 'range' | 'source', bottom}
-    const [left, setLeft] = useState(false);        // no room on the right of the menu: the side panel opens on its left
+    const [left, setLeft] = useState(false);        // no room on the right, so the side panel opens on the left
     const box = useRef(null);
     const menu = useRef(null);
     const trigger = useRef(null);
@@ -58,8 +54,7 @@ export default function SearchMenu({ limits, onLimits, source, onSource, gpu, li
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, mobile]);
     useEffect(() => { if (!open) setSide(null); }, [open]);
-    // The menu stays over its text; the side panel goes on its right when that fits in the window, else on its left.
-    // Decided as the menu opens (and again if the window is resized), so it never jumps sides while hovering.
+    // Pick the side panel's side when the menu opens or the window resizes, so it never jumps sides while hovering
     useLayoutEffect(() => {
         if (!open || mobile) return undefined;
         const place = () => {
@@ -138,9 +133,8 @@ export default function SearchMenu({ limits, onLimits, source, onSource, gpu, li
     );
 }
 
-// On a phone: a sheet as Claude's model picker is (PhoneSheet): the range in one card, a check on the one in use; the
-// scores a row in cards of their own, opening a page of their own. A choice made
-// closes it.
+// The phone version: a PhoneSheet with the range in one card and Scores as a row that opens its own page.
+// Any choice closes the sheet.
 function MobileSearchDialog({ anchorRef, onClose, tier, onLimits, live, liveScores, onSource, gpu }) {
     const [page, setPage] = useState(null);     // null (the range) or 'scores'
     const source = live ? 'live' : 'precomputed';

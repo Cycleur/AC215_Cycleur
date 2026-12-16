@@ -1,9 +1,7 @@
 'use client';
-// The GPU switch for live demos (the API's gpu_warm.py): on, all 6 GPUs stay up, so live scores use them all at once,
-// and the server lets them go 1.5 hours after they were turned on (or when turned off). Only the switch turns them off:
-// changing the scores keeps them on. Turning on (and off from another tab) needs the demo password.
-// The status is read once where the deployment has live scores (`enabled`), then every 15 s while `watching` (live
-// scores chosen) or while on; `configured` is false where the server has no switch (local development).
+// The Live mode GPU switch (gpu_warm.py in the API). On keeps all 6 GPUs up for 1.5 hours or until switched off;
+// changing the scores does not turn them off. Turning on, or off from another tab, needs the demo password.
+// Status is read once when live scores exist (enabled), then every 15 s while watching or on. configured is false locally.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import DataService from '@/services/DataService';
 

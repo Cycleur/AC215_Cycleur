@@ -7,7 +7,7 @@ from rag.settings import GENERATIVE_MODEL, CHAT_SYSTEM_INSTRUCTION, NO_ROUTE_INS
 
 
 class AnswerGenerator(Protocol):
-    # no_route: asked from a ride with no route ticked yet (settings.NO_ROUTE_INSTRUCTION)
+    # no_route is set when the rider has not ticked a route yet (see settings.NO_ROUTE_INSTRUCTION)
     def generate(self, question: str, results: dict, no_route: bool = False) -> str: ...
 
 
@@ -40,7 +40,7 @@ def get_generator(online=False) -> AnswerGenerator:
 
 
 def answer_from_results(question, results, *, client_factory=None, no_route=False):
-    """Generate from already retrieved evidence, shared by CLI and API generators. no_route adds NO_ROUTE_INSTRUCTION."""
+    """Answer from already retrieved passages, for both the CLI and the API. no_route adds NO_ROUTE_INSTRUCTION."""
     passages = []
     for document, metadata in zip(results["documents"][0], results["metadatas"][0]):
         if not document or not document.strip():

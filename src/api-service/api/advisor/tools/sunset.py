@@ -1,8 +1,7 @@
 """Sunrise, sunset and daylight for the day of the ride.
 
-Sunsethue comes first when SUNSETHUE_API_KEY is set (tools/sunsethue.py): it also forecasts how good the sunset will look.
-The standard sunrise equation, computed here, is the fallback (no key, quota used up, service down) and always gives
-"Dark by", which Sunsethue does not return."""
+Sunsethue (tools/sunsethue.py) is used first when SUNSETHUE_API_KEY is set, since it also forecasts how good the sunset
+will look. The sunrise equation computed here is the fallback and always supplies "Dark by", which Sunsethue lacks."""
 import math
 from datetime import date, datetime, timezone, tzinfo
 

@@ -1,5 +1,5 @@
-"""Warm GPUs for live demos (see api/gpu_warm.py): status, warm up and turn off (password), and the every-minute tick
-(which also keeps presentation mode going, api/showcase.py)."""
+"""Warm GPUs for live demos (api/gpu_warm.py): status, password-protected warm-up and shutdown, and the per-minute tick,
+which also keeps presentation mode going (api/showcase.py)."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 

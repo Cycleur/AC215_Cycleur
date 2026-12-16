@@ -1,15 +1,8 @@
 'use client';
-// The home screen's background: a soft monochrome landscape, flying forever down a winding white river. Every 6.2 s a
-// soft blue-to-orange light falls from the sky and sweeps out over the ground, following the hills, as if scanning
-// the area around you.
-//
-// It is a pre-rendered, seamlessly looping video (tools/landscape-video renders it): playing a video costs the browser
-// almost nothing, while drawing the landscape live kept the GPU busy. It plays only while the home screen is open. With
-// reduced motion, or where the browser will not autoplay (iOS Low Power Mode), the first frame stays as a still picture.
-//
-// In the dark theme it plays a night grade of the same video (same frames and timing, so the box still catches the
-// light on cue): the order of light and dark kept (the river brightest, the hills darker), only moved down into the
-// app's dark greys, with the light softer and less coloured.
+// The home screen background: a looping video (rendered by tools/landscape-video) of a landscape with a scanning light
+// every 6.2 s. A video costs the browser almost nothing, while drawing it live kept the GPU busy. With reduced motion or
+// no autoplay (iOS Low Power Mode) the first frame stays as a still. The dark theme plays a night grade with the same
+// frames and timing, so the box still catches the light on cue.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import usePhone from '@/hooks/usePhone';
 
@@ -18,8 +11,8 @@ const FILES = {
     dark: { src: '/home-landscape-dark.mp4', poster: '/home-landscape-dark.jpg' },
 };
 
-// The theme set on <html> (page.jsx, and app/layout.jsx before the first paint). Unknown while rendering on the server:
-// the video then has no file until the page is running, so a dark page never fetches the light video first.
+// The theme on <html>, set by app/layout.jsx and page.jsx. It is unknown on the server, so the video gets no file until
+// the page runs and a dark page never fetches the light video first.
 function subscribeTheme(onChange) {
     const watch = new MutationObserver(onChange);
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

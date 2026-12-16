@@ -1,26 +1,8 @@
 'use client';
-// The points of the ride, in one row just above the message box, in riding order: the start, the stops (numbered 1 to
-// MAX_VIA, added with "+ Stop") and the destination. Each is a chip: type a place in it (or tap the map while it is
-// picked), change it as often as you like. There is no Confirm: once every point is set the page plans the shortest route by
-// itself, a moment after the last change, and plans it again whenever a point changes.
-// The chips share the row: the more there are, the narrower they get. The one being filled is wider; a narrow one shows
-// only its mark, and the pointer over it shows what it holds. Drag a chip to change the order (or Alt + ← / → in its
-// field): whatever ends up first is the start and last the destination, the rest are the stops in order.
-// There is no switch between a route and a round trip: the kind follows the points. "Same as start" in the destination
-// makes the ride end where it started: with stops it goes through them and back, without any the conversation asks at once
-// whether to add a place to pass or how long the loop should be (its card holds the slider; the map shows how far a loop of
-// that length reaches).
-// × on "Back to start" makes it a route again. A new ride has an empty stop before the destination: it is filled first.
-// The rider's own position (shared with the map) is the start to begin with (origin.here), marked with the locate icon.
-// Any empty field can take it too: its locate button ("Use my location"), unless another point is there already.
-// On a phone (mobile) it is the same row, at the top of the screen: the chip open (mobileField) takes nearly the whole row
-// and the others keep only their marks, the places found drop below it, and + (a place to pass) and × (every point off)
-// close the row. A tap opens a chip, a second tap brings up the keyboard; a chip held a moment lifts and can be dragged
-// to another place in the row, as with a mouse. Its ⌄ unfolds the row into a list, one point a line from the start to the
-// destination with its whole name, as Google Maps' directions: a tap on a line types in it, a line held a moment is
-// dragged up or down, and below them are "Add a place to pass", Clear and ⌃ (folded back; so does a tap outside it). Once a place is set the next empty field opens by itself (the start, the
-// place to pass, the destination), with the keyboard still up if it was.
-// A point tapped on the map is a dropped pin until its name comes (the page asks the API for it).
+// The ride's points in one row above the message box, in riding order: start, stops and destination. There is no
+// Confirm: once every point is set the page plans the route a moment after the last change. Chips can be dragged to
+// reorder, and "Same as start" in the destination turns the ride into a loop.
+// On a phone the row sits at the top of the screen, and its chevron unfolds it into a list with one point per line.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import DataService from '@/services/DataService';
@@ -32,11 +14,11 @@ import { MAX_VIA, getPoint, hasLength, viaId, viaIndex } from '@/lib/ride-points
 const WAIT_MS = 350;      // after the last keystroke
 const MIN_CHARS = 3;
 const DRAG_PX = 5;        // a press that moves less is a tap: it opens the field
-const HOLD_MS = 320;      // a finger held this long on a chip picks it up (moving before that is a tap or nothing)
+const HOLD_MS = 320;      // a finger held this long on a chip picks it up
 const HOLD_SLOP_PX = 8;
-const NARROW_PX = 76;     // a chip this narrow shows only its mark (as in the CSS)
-const TIP_DELAY_MS = 320; // as in the CSS
-const NAME_HOLD_MS = 450; // a phone: a finger held this long on a button with only its mark shows its name
+const NARROW_PX = 76;     // a chip this narrow shows only its badge; must match the CSS
+const TIP_DELAY_MS = 320; // must match the CSS
+const NAME_HOLD_MS = 450; // on a phone, holding an icon-only button this long shows its name
 const fieldInfo = id => (id === 'origin' ? { name: 'Start', placeholder: 'Choose a starting point' }
     : id === 'destination' ? { name: 'Destination', placeholder: 'Choose a destination' }
         : { name: `Stop ${viaIndex(id) + 1}`, placeholder: 'A place to pass (recommended)', short: 'A place to pass' });
@@ -51,7 +33,7 @@ function keyOf(point) {
     return pointKeys.get(point);
 }
 
-// Whether a field's text is cut off (a text field does not report it: its scrollWidth stays its width)
+// Whether a field's text is cut off. Inputs don't report overflow through scrollWidth, so measure the text.
 let ruler = null;
 function clipped(input) {
     ruler ??= document.createElement('canvas').getContext('2d');
@@ -70,17 +52,12 @@ function Badge({ which, point }) {
     return <span className={`rp-badge ${which}`} />;
 }
 
-// draft: {origin, destination, via: [...], loop: {km} or null} as shown, each point {lat, lng, name?} or null (ride-points.mjs).
-// armed: the id of the field the next map tap fills. wanted: the field the conversation asks for (its outline pulses).
-// within(point): inside an outline on the map. searchArea(id): where to search the places typed in that field,
-// {regionIds, near} (lib/areas.mjs). onArm(id|null), onSet(id, point|null), onMove(from, to) (places in riding
-// order), onCancel (canCancel: changes to a planned ride can still be given up), onAddStop(), onRemoveStop(i),
-// onBackToStart() ("Same as start"), onEndElsewhere() (back to a route with a destination), onHere(id) (the rider's
-// position in that field; locating: the field waiting for the first fix).
-// mobile: the phone's row; mobileField: the chip open there (a tap opens it: a set point to type in at once, an empty one
-// to wait for the map); onFieldDone(): it
-// closes (its field let go of the focus, or a place was chosen); onFieldFocus(bool): a field of the row has the focus (the
-// keyboard is up for it) or no longer; onClearAll(): the row's × (every point off).
+// draft: {origin, destination, via, loop} as in ride-points.mjs. armed: the field the next map tap fills. wanted: the
+// field the conversation asks for, whose outline pulses. within(point): whether a point is inside a covered area.
+// searchArea(id): {regionIds, near} for place search in that field. onMove(from, to) reorders by riding position.
+// canCancel: changes to a planned ride can still be given up with onCancel. locating: the field waiting for a GPS fix.
+// mobile: the phone's row, where mobileField is the open chip. onFieldDone() fires when it closes, onFieldFocus(bool)
+// when the keyboard comes up for a field or goes away, and onClearAll() for the row's ×.
 export default function RoutePicker({ draft, armed, wanted, busy, canCancel, within, searchArea, onArm, onSet, onMove, onCancel,
     onAddStop, onRemoveStop, onBackToStart, onEndElsewhere, onHere, locating = null, mobile = false, mobileField = null, onFieldDone, onFieldFocus, onClearAll }) {
     const loop = !!draft.loop;
@@ -102,16 +79,16 @@ export default function RoutePicker({ draft, armed, wanted, busy, canCancel, wit
     const flip = useRef(null);                      // where the chips were when a drag ended, to slide them from there
     const clickGuard = useRef(false);
     const tipSeen = useRef(0);
-    const seen = useRef(null);                      // the chips at the last render (null before the first): a new one grows in
+    const seen = useRef(null);                      // chip keys at the last render, so new chips can grow in
     const hintId = useId();
     const query = typing?.text.trim() ?? '';
-    // On a phone a chip is opened first (a tap: it widens, and the next tap on the map fills it) and typed in only when it is
-    // tapped again, so the keyboard never comes up by itself; closed (a place chosen, a tap on the map), it lets go
+    // On a phone the first tap opens a chip, so the next map tap fills it, and a second tap types in it; the keyboard never
+    // comes up by itself. Once the chip closes, its field gives up the focus.
     useLayoutEffect(() => {
         if (mobile && !mobileField && strip.current?.contains(document.activeElement)) document.activeElement.blur();
     }, [mobile, mobileField, loop]);
 
-    // The list folds back into the row at a press outside it (the press does nothing else: page.jsx) or Esc
+    // The list folds back into a row on Esc or a press outside it; page.jsx makes that press do nothing else
     useEffect(() => {
         if (!listed) return undefined;
         const form = strip.current?.closest('form');
@@ -121,7 +98,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canCancel, wit
         document.addEventListener('keydown', key);
         return () => { document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key); };
     }, [listed]);
-    // ...and the map's buttons under it step down by as much as it grew (--rp-grow, global.css), so they stay in view
+    // ...and the map's buttons below step down by as much as the list grew (--rp-grow), so they stay in view
     useLayoutEffect(() => {
         const form = strip.current?.closest('form'), app = form?.closest('.app');
         if (!listed || !app) return undefined;
@@ -232,9 +209,8 @@ export default function RoutePicker({ draft, armed, wanted, busy, canCancel, wit
         }
     }
 
-    // ---- Dragging a chip to another place in the row -------------------------------------------------------------
-    // A press on a chip that holds a point (not on its buttons, nor in a field being typed in) may become a drag: past
-    // DRAG_PX the chip follows the pointer and the others make room; less than that is a tap, which opens the field.
+    // Dragging a chip to reorder. A press on a filled chip, away from its buttons and not while typing, becomes a drag past
+    // DRAG_PX: the chip follows the pointer and the others make room. A shorter press is a tap that opens the field.
     const typingIn = which => typeof document !== 'undefined' && document.activeElement === inputs.current[which];
 
     function press(chip, event) {
@@ -310,7 +286,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canCancel, wit
         const axis = d.vertical ? 'translateY' : 'translateX';
         const kept = Math.min(d.maxDx, Math.max(d.minDx, dx));
         el.style.transform = `${axis}(${kept + rubber(dx - kept, d.width)}px)`;
-        // it goes before a chip on its left once its left edge passes that chip's middle, after one on its right likewise
+        // it moves past a neighbour once its leading edge crosses that neighbour's middle
         const left = d.slots[d.from].left + kept, right = left + d.width;
         const to = d.from - d.slots.filter((s, i) => i < d.from && left < s.mid).length
             + d.slots.filter((s, i) => i > d.from && right > s.mid).length;
@@ -343,9 +319,8 @@ export default function RoutePicker({ draft, armed, wanted, busy, canCancel, wit
     function tap(chip, event) {
         if (clickGuard.current) { clickGuard.current = false; return; }
         if (busy || event.target.closest('button')) return;
-        // a phone: a set point opens to be edited at once (the keyboard, focused here in the tap so iOS brings it up; the
-        // page says over the map that its pin can be dragged instead). An empty one opens without the keyboard and waits
-        // for the map (its field takes no taps until then, global.css). In the list a tap types in the line at once
+        // On a phone a filled chip opens for editing at once; focusing inside the tap handler is what lets iOS show the
+        // keyboard. An empty chip opens without the keyboard and waits for a map tap. In the list, a tap types at once.
         if (mobile && !listed && mobileField !== chip.which) {
             onArm(chip.which);
             if (chip.point) inputs.current[chip.which]?.focus();
@@ -354,12 +329,11 @@ export default function RoutePicker({ draft, armed, wanted, busy, canCancel, wit
         if (!typingIn(chip.which)) inputs.current[chip.which]?.focus();
     }
 
-    // The full name over a chip too narrow to show it (a mouse only: a tap opens the chip instead)
+    // Show the full name over a chip too narrow for it; mouse only, since a tap opens the chip
     function hover(chip, event) {
         if (event.pointerType !== 'mouse' || drag.current?.moved || typingIn(chip.which)) return;
         const el = chipEls.current.get(chip.key), input = inputs.current[chip.which];
-        // its name if the chip is too narrow to show it, and on any set point (with another to swap with) that it can be
-        // dragged: the points change places along the row, the start and the destination too
+        // also shown on any filled chip that has another to swap with, to say it can be dragged
         const movable = !!chip.point && chips.filter(c => c.point).length > 1;
         if (!(el && el.clientWidth <= NARROW_PX) && !(input && clipped(input)) && !movable) return;
         setTip({ key: chip.key, instant: event.timeStamp - tipSeen.current < 500, at: event.timeStamp });
@@ -370,8 +344,7 @@ export default function RoutePicker({ draft, armed, wanted, busy, canCancel, wit
         setTip(null);
     }
 
-    // A phone: a round button with only its mark says its name while a finger rests on it, as iOS's toolbar buttons do (let
-    // go after that, it does nothing: holding it was asking what it is)
+    // On a phone, holding an icon-only button shows its name, as iOS toolbars do. Letting go after that does nothing.
     const [named, setNamed] = useState(null);      // {name, y, left | right}: the name shown under the button held
     const naming = useRef({ timer: 0, shown: false });
     useEffect(() => () => clearTimeout(naming.current.timer), []);

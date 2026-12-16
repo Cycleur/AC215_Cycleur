@@ -11,13 +11,13 @@ firebase_project="${FIREBASE_PROJECT_ID:-${project}}"
 firestore_database="${FIRESTORE_DATABASE_ID:-(default)}"
 output() { (cd "$1" && pulumi stack output --stack "${stack}" "$2"); }
 
-# The cluster, from its stack; always this context, never whatever kubectl last pointed at
+# Always use this cluster's context explicitly, never whatever kubectl last pointed at
 cluster="$(output deploy_k8s cluster_name)"
 zone="$(output deploy_k8s cluster_location)"
 gcloud container clusters get-credentials "${cluster}" --zone "${zone}" --project "${project}"
 context="gke_${project}_${zone}_${cluster}"
 
-# image <name in k8s/> <ref from deploy_images>: name:tag@digest -> a kustomize images entry
+# image <name in k8s/> <ref>: turn a deploy_images ref (name:tag@digest) into a kustomize images entry
 image() {
     local ref="$2" name
     name="${ref%@*}"
@@ -25,14 +25,14 @@ image() {
         "$1" "${name%:*}" "${name##*:}" "${ref#*@}"
 }
 
-# identity <Kubernetes ServiceAccount> <Google service account>: the Workload Identity annotation, which
-# lets the pods act as the Google account (deploy_k8s already allows it)
+# identity <Kubernetes ServiceAccount> <Google service account>: the Workload Identity annotation that lets the
+# pods act as the Google account. deploy_k8s already grants the binding.
 identity() {
     printf '  - target: { kind: ServiceAccount, name: %s }\n    patch: |\n      - op: add\n        path: /metadata/annotations\n        value:\n          iam.gke.io/gcp-service-account: %s@%s.iam.gserviceaccount.com\n' \
         "$1" "$2" "${project}"
 }
 
-# redirect_to <name>: http requests go to https on the app's name, the one the certificate is for (an http://<IP> link too)
+# redirect_to <name>: send http to https on the app's host name, which the certificate covers, even from an http://<IP> link
 redirect_to() {
     printf '  - target: { kind: HTTPRoute, name: greenpath-to-https }\n    patch: |\n      - op: add\n        path: /spec/rules/0/filters/0/requestRedirect/hostname\n        value: %s\n' "$1"
 }
@@ -95,16 +95,27 @@ if [[ -n "${MAPILLARY_TOKEN:-}" ]]; then
         kubectl --context "${context}" apply -f -
 fi
 
+# The HPAs (k8s/base/autoscaling.yaml) own the replica counts now. A Deployment first applied with a fixed count still
+# remembers it in kubectl's last-applied annotation, and the next apply would drop it to 1 copy; forget it first.
+for deployment in api-service frontend rag-service; do
+    applied="$(kubectl --context "${context}" -n greenpath get deployment "${deployment}" --ignore-not-found \
+        -o jsonpath='{.metadata.annotations.kubectl\.kubernetes\.io/last-applied-configuration}')"
+    if grep -q '"replicas"' <<<"${applied}"; then
+        python3 -c 'import json, sys; d = json.load(sys.stdin); d["spec"].pop("replicas", None); print(json.dumps(d))' \
+            <<<"${applied}" | kubectl --context "${context}" apply set-last-applied -f -
+    fi
+done
+
 kubectl --context "${context}" apply -k "${overlay}"
 
-# Wait for every workload, Chroma first (RAG needs it), then for the Gateway's load balancer. 15 minutes: an update
-# of the 56 API pods goes 8 at a time, each old pod leaving 30 s or more after its replacement is ready.
+# Wait for every workload, Chroma first (RAG needs it), then for the Gateway's load balancer. 15 minutes: with the
+# API scaled up to 56 pods an update goes 8 at a time, each old pod leaving 30 s or more after its replacement is ready.
 for deployment in vector-db rag-service model-service api-service frontend; do
     kubectl --context "${context}" -n greenpath rollout status "deployment/${deployment}" --timeout=900s
 done
 kubectl --context "${context}" -n greenpath wait gateway/greenpath --for=condition=Programmed --timeout=600s
 
-# Sign-in on the app's address: Firebase Authentication accepts it only from the domains it lists (added once, kept)
+# Firebase Authentication allows sign-in only from its listed domains, so add the app's host once
 token="$(gcloud auth print-access-token)"
 auth_config="https://identitytoolkit.googleapis.com/admin/v2/projects/${firebase_project}/config"
 auth_call() { curl -fsS -H "Authorization: Bearer ${token}" -H "x-goog-user-project: ${firebase_project}" "$@"; }

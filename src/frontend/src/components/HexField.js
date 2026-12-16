@@ -9,6 +9,10 @@
 //           faster than MIN_REVEAL seconds across. Each cell clicks in with a quick lift and a brief light.
 //           Live colours are measured against the cells scored so far, so a coloured cell can change: it blends into its
 //           new colour, in a wave outward from the route.
+//           Live scores (scan.fill) come back from the GPUs in batches from all over the area, not from the route outward,
+//           so the front passes cells still being scored: those are coloured with the mean of the scores back in their
+//           patch so far (the whole field's mean if none), and blend into their own colour when it comes. The front still
+//           only goes as far as the count of scores back, so the cells beyond it stay empty glass, as with precomputed scores.
 //   settle  the routes are in: the front finishes, then the cells fade away from the outside in.
 //   shown / hidden   the heatmap toggle: cells come in one after another from the route outward (the same ragged order), and
 //           fade from the outside in.
@@ -157,6 +161,10 @@ export const HexField = L.Renderer.extend({
         this._cellM = null;
         this._groups = new Map();
         this._groupsFresh = {};
+        this._fill = !!scan?.fill;
+        this._patchStats = new Map();                  // patch -> [sum, count] of the scores back (scan.fill)
+        this._sum = 0;
+        this._count = 0;
         if (scan?.route?.length) {
             this._lat0 = scan.route[0][0];
             this._kx = 111320 * Math.cos((this._lat0 * Math.PI) / 180);
@@ -177,7 +185,7 @@ export const HexField = L.Renderer.extend({
         }
         const patch = cellToParent(id, Math.max(0, getResolution(id) - 2));
         const jag = ((hash(patch) - 0.5) * PATCH_JAG + (hash(id) - 0.5) * CELL_JAG) * this._cellM;
-        const cell = { id, ring, center: [lat, lng], d, dj: Math.max(0, d + jag), appearAt, arrive: null, reveal: null, value: null, color: null,
+        const cell = { id, ring, center: [lat, lng], d, dj: Math.max(0, d + jag), patch, appearAt, arrive: null, reveal: null, value: null, color: null,
             from: null, recolorAt: null, proj: null, z: null };
         this._cells.set(id, cell);
         return cell;
@@ -199,11 +207,20 @@ export const HexField = L.Renderer.extend({
             let cell = this._cells.get(id);
             if (!cell) { cell = this._add(id, now); added = true; }
             if (cell.arrive === null) {
+                const filled = cell.reveal !== null ? this._fillValue(cell) : null;   // shown with its patch's mean so far
                 cell.arrive = now;
                 cell.value = value;
                 cell.color = this.options.colorFor(value);
                 this._arrived++;
+                this._count1(cell.patch, value, 1);
+                if (filled !== null) {
+                    cell.from = filled;
+                    cell.recolorAt = now;
+                    this._recolorUntil = now + RECOLOR_TIME * 1000;
+                }
             } else if (value !== cell.value) {
+                this._count1(cell.patch, cell.value, -1);
+                this._count1(cell.patch, value, 1);
                 cell.from = this._shownValue(cell, now);
                 cell.value = value;
                 cell.color = this.options.colorFor(value);
@@ -214,6 +231,24 @@ export const HexField = L.Renderer.extend({
         if (added) this._resort();
         this._groupsFresh = {};
         this._kick();
+    },
+
+    // The scores back so far, per patch and in all (scan.fill): a score in (sign 1) or out (-1); no score counts for nothing
+    _count1(patch, value, sign) {
+        if (!this._fill || value === null || value === undefined) return;
+        const stats = this._patchStats.get(patch) ?? [0, 0];
+        stats[0] += sign * value; stats[1] += sign;
+        this._patchStats.set(patch, stats);
+        this._sum += sign * value; this._count += sign;
+    },
+
+    // What a cell the front has passed but whose score is not back yet shows (scan.fill): the mean of its patch so far,
+    // else of the whole field; null when nothing is back (or not filling)
+    _fillValue(cell) {
+        if (!this._fill) return null;
+        const stats = this._patchStats.get(cell.patch);
+        if (stats && stats[1] > 0) return stats[0] / stats[1];
+        return this._count > 0 ? this._sum / this._count : null;
     },
 
     // The value a cell shows now: on its way from the old value to the new one while its colour changes
@@ -353,16 +388,18 @@ export const HexField = L.Renderer.extend({
             if (visible < 0.004) continue;
 
             // Colour: the front reveals a cell once its prediction is back
-            if (scanning && cell.reveal === null && cell.dj <= this._shownFront + 1 && (cell.arrive !== null || mode === 'settle')) {
+            if (scanning && cell.reveal === null && cell.dj <= this._shownFront + 1 && (cell.arrive !== null || mode === 'settle' || this._fill)) {
                 cell.reveal = now;
                 this._lastReveal = now;
             }
             let colour = 0, glass = 0, scale = lift;
+            // passed by the front while its live score is still being worked out: its patch's mean so far (scan.fill)
+            const filled = cell.arrive === null && cell.reveal !== null ? this._fillValue(cell) : null;
             if (scanning || (mode === 'fade' && cell.reveal !== null) || (mode === 'fade' && cell.arrive === null)) {
                 const g = spring(t - cell.appearAt / 1000, 1, 0.55);
                 // a revealed cell clicks in: its colour in a fifth of a second, with a quick lift
                 const r = cell.reveal === null ? 0 : spring(t - cell.reveal / 1000, 1, 0.2);
-                colour = cell.color ? r : 0;
+                colour = cell.color || filled !== null ? r : 0;
                 glass = g * (1 - r);
                 scale = cell.reveal === null ? 0.9 + 0.1 * spring(t - cell.appearAt / 1000, 0.7, 0.5)
                     : 0.74 + 0.26 * spring(t - cell.reveal / 1000, 0.7, 0.26);
@@ -385,7 +422,8 @@ export const HexField = L.Renderer.extend({
             if (colour > 0.004) {
                 this._path(ctx, cell, ox, oy, scale);
                 ctx.globalAlpha = (COLOR_ALPHA + ZOOMED_OUT_ALPHA * (1 - edge)) * colour * visible;
-                ctx.fillStyle = cell.recolorAt === null ? cell.color : this.options.colorFor(this._shownValue(cell, now));
+                ctx.fillStyle = filled !== null ? this.options.colorFor(filled)
+                    : cell.recolorAt === null ? cell.color : this.options.colorFor(this._shownValue(cell, now));
                 ctx.fill();
                 if (edge > 0.02) {
                     ctx.globalAlpha = 0.5 * edge * colour * visible;

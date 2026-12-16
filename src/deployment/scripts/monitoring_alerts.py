@@ -1,7 +1,5 @@
 """Create or update the alert policies in monitoring/alerts/, which email ALERT_EMAIL (from .env, never in git).
-
-Run by scripts/monitoring.sh from the monitoring/ folder. Uses the Monitoring API directly: the gcloud commands for
-channels and policies are only in its alpha/beta components."""
+Run by scripts/monitoring.sh. Calls the Monitoring API directly because gcloud has these commands only in alpha/beta."""
 import glob
 import json
 import os
@@ -29,7 +27,7 @@ if channel is None:
                    {"type": "email", "displayName": "Cycleur alerts", "labels": {"email_address": email}})
     print("Created the email channel 'Cycleur alerts'")
 
-# Each policy file, matched by its display name: replaced when it exists, created when it does not
+# Policies are matched by display name, so an existing one is replaced instead of duplicated
 existing = {p["displayName"]: p for p in call("GET", f"projects/{project}/alertPolicies").get("alertPolicies", [])}
 for path in sorted(glob.glob("alerts/*.json")):
     policy = json.load(open(path))

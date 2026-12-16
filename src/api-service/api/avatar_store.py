@@ -1,8 +1,6 @@
-"""The rider's own profile picture, chosen in the app instead of the one their sign-in brings (a Google photo, or none).
-
-It is a small square image kept on the user's own document (users/{uid}.avatar) as a data URL, so it follows the rider
-to every device and goes when the account is deleted. Only JPEG, PNG and WebP images are kept: the browser shrinks the
-picked file to 256 x 256 first, so a real picture is far below the limit."""
+"""The rider's own profile picture, chosen in the app instead of the one from their sign-in.
+Stored as a data URL on users/{uid}, so it follows the rider to every device and is deleted with the account.
+The browser shrinks it to 256 x 256 first, so a real picture is far below MAX_CHARS."""
 import base64
 import binascii
 import re
@@ -17,7 +15,7 @@ MAGIC = {"jpeg": (b"\xff\xd8\xff",), "png": (b"\x89PNG\r\n\x1a\n",), "webp": (b"
 
 
 def checked(image: str) -> str:
-    """The data URL, if it really is a small JPEG, PNG or WebP image."""
+    """Return the data URL if it really is a small JPEG, PNG or WebP image, else raise 422."""
     match = DATA_URL.fullmatch(image) if isinstance(image, str) and len(image) <= MAX_CHARS else None
     if not match:
         raise HTTPException(422, "Send a JPEG, PNG or WebP picture under 150 KB.")

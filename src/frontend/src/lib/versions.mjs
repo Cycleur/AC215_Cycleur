@@ -1,8 +1,6 @@
-// The versions of a ride. Every set of routes a ride gets is a version: planned from a description, changed by a message
-// after a route was chosen, or an earlier version used again. They are never edited, and they come one after another in
-// one line per ride: using an older one again, or changing it, makes a new version at the end, so nothing is lost and each
-// version says where it came from (its origin). They are numbered in the order they came (v1, v2, ...), except a version
-// used again: it keeps the number of the one it copies, marked (v6′), so going back does not run the numbers up.
+// The versions of a ride. Each set of routes is a version: planned from a description, changed by a message after a route
+// was chosen, or an earlier version used again. Versions are never edited; reusing or changing one appends a new version
+// that records its origin. A reused version keeps the number it copies, as v6′, so going back does not run the numbers up.
 
 // A changed ride (result.refine) puts its original route in the "shortest" slot (drawn grey and dashed) and its changes in
 // the others
@@ -24,9 +22,8 @@ export const labelsFor = (result, base) => (result?.refine ? REFINE_LABELS
 
 const VERSION_RESULT = /-result$/;
 
-// The versions of the ride in order: one per route result in the history (its records end in "-result"), then the current
-// one if it has routes. A version used again takes the number of the one it copies (again: true, named "v6′"); the next new
-// version counts on from the last number given. [{id, n, name, again, origin, current}]
+// The ride's versions in order: one per route result in the history (ids ending in "-result"), then the current one if it
+// has routes. Returns [{id, n, name, again, origin, current}]; a reused version has again: true and a name like "v6′".
 export function versionList(history, current) {
     const out = [];
     const byId = new Map();
@@ -74,10 +71,8 @@ export function wishChain(origin, asked) {
 const km = metres => `${(metres / 1000).toFixed(1)} km`;
 const list = parts => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]);
 
-// The versions a version came from, oldest first (the chips under its answer): it follows origin.from back, whatever made
-// each version (a change, a version used again, a new set, new points, a ride described again), so the whole line it
-// grew from is kept. A version used again starts from the one it copies, so the versions after that one drop out of its
-// line. A copy from another ride has nothing before it.
+// The versions a version grew from, oldest first, for the chips under its answer. It follows origin.from back whatever
+// made each version. A reused version starts from the one it copies, so the versions after that drop out of its line.
 export function lineage(versions, id) {
     const byId = new Map(versions.map(v => [v.id, v]));
     const out = [];
@@ -121,9 +116,8 @@ const pretty = name => name.replace(/_/g, ' ');
 const pct = value => `${Math.round(value * 100)}%`;
 const placeName = (p, fallback) => (p?.here ? 'your location' : p?.name?.trim() || fallback);
 
-// Everything the routes on the map were found for, in one line at the start of the answer, so nothing asked earlier is
-// forgotten: where (start, stops, back to the start or the destination), what the wish weighs (each with Gemini's short
-// reason; a must-have marked), and how long it may be. points: the ride's points (ride-points.mjs); result: the routes.
+// A line at the start of an answer recapping everything the routes were found for, so nothing asked earlier is forgotten:
+// the points, what the wish weighs with Gemini's reasons and must-haves, and how long the ride may be.
 export function recap(points, result) {
     if (!result) return '';
     const parts = [];
@@ -161,7 +155,7 @@ export function refineNote(refine) {
     }
 }
 
-// ---------- Where a changed route leaves the original ----------
+// Where a changed route leaves the original
 
 const NEAR_M = 30;                 // a point of the new route this close to the original lies along it
 const STEP_M = 10;                 // the original is checked every this many metres

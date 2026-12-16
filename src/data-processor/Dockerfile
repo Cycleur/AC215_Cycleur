@@ -1,21 +1,18 @@
-# The image's "blueprint": which system to start from, which software to install, copy the code in, what to do on start
-# The image only has the system, dependencies and code, no keys, tokens or .env: identity and secrets are only given to the container at run time
+# Image for the data processor. It holds code and dependencies only; credentials and .env are supplied at run time.
 
-# Official Python 3.12 (Debian) slim
 FROM python:3.12-slim-bookworm
 
 ARG DEBIAN_PACKAGES="build-essential curl"
 
-# apt doesn't prompt; use UTF-8; unbuffered logs (so output shows up live on Vertex)
+# Unbuffered output so logs show up live on Vertex.
 ENV DEBIAN_FRONTEND=noninteractive
 ENV LANG=C.UTF-8
 ENV PYTHONUNBUFFERED=1
 
-# uv installs the packages into /.venv
 ENV UV_LINK_MODE=copy
 ENV UV_PROJECT_ENVIRONMENT=/.venv
 
-# Install system packages and uv; create a normal user app, don't run as root
+# System packages and uv, plus a non-root user to run as.
 RUN set -ex; \
     for i in $(seq 1 8); do mkdir -p "/usr/share/man/man${i}"; done && \
     apt-get update && \
@@ -34,13 +31,11 @@ RUN set -ex; \
 USER app
 WORKDIR /app
 
-# Copy only the dependency files first and install: if the code changed but deps didn't, this layer comes from cache and build is fast
+# Install dependencies before copying the code, so code-only changes reuse the cached layer.
 COPY --chown=app:app pyproject.toml uv.lock* ./
 RUN uv sync --frozen
 
-# Then copy the code (results and tests listed in .dockerignore are not copied)
 COPY --chown=app:app . ./
 
 
-# On start, run docker-entrypoint.sh first
 ENTRYPOINT ["/bin/bash","docker-entrypoint.sh"]

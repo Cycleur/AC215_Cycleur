@@ -1,20 +1,16 @@
 'use client';
-// A sheet on a phone, as in Claude's app (its model picker): it floats over the screen, 10px from the screen's sides and
-// bottom, its corners as round as the screen's own less that gap, light grey, over a screen dimmed a little. A grip at
-// the top, a round white X at the top left (‹ on a page further in), the title in the middle; the choices are in white
-// rounded cards (PhoneGroup), a row each (PhoneRow). Never full screen.
-//
-// It rises from the bottom and goes back the same way: X, a tap on the dimmed screen, Escape, or a drag down (from its top,
-// or from anywhere once its list is at the top); a drag that is let go early springs back.
+// A bottom sheet for the phone, modelled on the model picker in Claude's app. It floats 10px inside the screen edges and
+// is never full screen; the choices sit in white rounded cards (PhoneGroup) of rows (PhoneRow).
+// It closes with X, a tap on the dimmed backdrop, Escape, or a drag down. A drag let go early springs back.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './icons';
 
-const LEAVE_MS = 280;           // as in the CSS (.phone-sheet[data-leaving])
-const DISMISS_PX = 90;          // dragged down this far (or flicked), it goes
+const LEAVE_MS = 280;           // must match .phone-sheet[data-leaving] in the CSS
+const DISMISS_PX = 90;          // a drag this far down closes the sheet; so does a flick
 
-// title; onClose(); onBack: a page further in (‹ instead of X); trigger: a ref to the button that opened it (the focus goes
-// back there); children: what is in it, or a function given close() (a choice made: it goes the same way as with X)
+// onBack shows ‹ instead of X, for a page further in. trigger is a ref to the opening button, which gets focus back.
+// children may be a function that receives close(), so a choice can dismiss the sheet the same way X does.
 export default function PhoneSheet({ title, onClose, onBack = null, trigger = null, children }) {
     const [leaving, setLeaving] = useState(false);
     const [viewport, setViewport] = useState({ height: 0, top: 0 });
@@ -23,7 +19,7 @@ export default function PhoneSheet({ title, onClose, onBack = null, trigger = nu
     useEffect(() => { done.current = onClose; });
 
     const leave = useCallback(() => setLeaving(true), []);
-    // gone once it is out of sight
+    // Unmount once the exit animation has finished
     useEffect(() => {
         if (!leaving) return undefined;
         const quick = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -56,7 +52,7 @@ export default function PhoneSheet({ title, onClose, onBack = null, trigger = nu
         };
     }, [leave, trigger]);
 
-    // A drag down follows the finger; let go, it goes (far enough, or flicked) or springs back
+    // A drag down follows the finger. On release the sheet closes if dragged far enough or flicked, else springs back.
     useEffect(() => {
         const el = panel.current;
         let g = null;
@@ -87,7 +83,7 @@ export default function PhoneSheet({ title, onClose, onBack = null, trigger = nu
             if (!was?.active) return;
             const dy = was.last - was.y, v = performance.now() - was.at > 90 ? 0 : was.v;
             el.style.transition = '';
-            // from where the finger left it: on down and out, or back up
+            // from where the finger let go, slide out or back up
             el.style.transform = dy > DISMISS_PX || v > 0.5 ? 'translateY(calc(100% + 24px))' : '';
             if (el.style.transform) leave();
         };
@@ -118,7 +114,7 @@ export default function PhoneSheet({ title, onClose, onBack = null, trigger = nu
     );
 }
 
-// A white rounded card of rows; note: a line under it
+// A white rounded card of rows, with an optional note below
 export function PhoneGroup({ label, note, children }) {
     return (
         <div className="phone-group" role={label ? 'group' : undefined} aria-label={label}>
@@ -128,8 +124,8 @@ export function PhoneGroup({ label, note, children }) {
     );
 }
 
-// A row: its name, a line under it, and on the right a check (checked), a value with › (value, for a page further in),
-// or whatever is given (end: a switch)
+// A row with a name and hint. On the right it shows a check, a value with › for a page further in, or `end`, such as
+// a switch.
 export function PhoneRow({ name, hint, checked, value, end, onClick, role, disabled }) {
     const inner = (
         <>

@@ -91,8 +91,8 @@ def test_the_small_change_keeps_much_of_the_original_while_the_bigger_one_may_le
     from types import SimpleNamespace as Route
     options_of = route_search.refine_options
     original = Route(match=0.50, length_m=10000)
-    # (match, length, metres off the original): a near-new route that fits best, one that fits a little better than the
-    # original but replaces nearly all of it, and two that keep most of it
+    # A near-new route that fits best, one that fits a little better but replaces nearly all of the original, and two
+    # that keep most of it. `changed` is the metres of each that leave the original.
     best, swap, tweak, small = Route(match=0.70, length_m=10500), Route(match=0.62, length_m=9800), Route(match=0.56, length_m=10100), Route(match=0.53, length_m=10000)
     changed = {id(best): 10000, id(swap): 9600, id(tweak): 3000, id(small): 800}
     # swap keeps 2 % of the original: never the small change. Of the two that keep it, small gains half of tweak's gain and
@@ -165,7 +165,7 @@ def test_a_loop_from_a_length_cannot_be_changed(ride):
         route_search.refine(graph, prep, X, SHADE, line, reference=REFERENCE)
 
 
-# ---------- POST /route/refine ----------
+# POST /route/refine
 
 REGION = "city_ma_boston_big"
 POINTS = {"origin": {"lon": S[0], "lat": S[1]}, "destination": {"lon": T[0], "lat": T[1]}, "region_id": REGION, "max_detour": 0.5}
@@ -180,7 +180,8 @@ def followup(intent="refine", weight=1.0, length="same", unsupported=()):
 
 @pytest.fixture
 def api(monkeypatch):
-    """The toy street as the region's network; the model scores its cells; the follow-up is answered by `answer`."""
+    """Serve the toy street as the region's network, score its cells with a fake model, and answer follow-ups with
+    `answer`."""
     graph, canopy = street()
     sent, answer = [], {"value": followup(length="longer")}
 

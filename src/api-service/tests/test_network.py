@@ -1,6 +1,6 @@
-"""Road networks in tiles (api/network.py), on tests/data/networks/boston: the Boston test region cut into H3 resolution-7
-tiles by src/routing-graph/tiles.py (from-region --res 7). A ride planned on the tiles around it must be exactly the ride
-planned on the region's whole graph (tests/graphs.py). The API routes every region on a network: there is no other way."""
+"""Road networks in tiles (api/network.py), tested on tests/data/networks/boston, which src/routing-graph/tiles.py cut
+from the Boston test region at H3 resolution 7. A ride planned on the tiles around it must match the ride planned on the
+region's whole graph."""
 import json
 import time
 from pathlib import Path
@@ -42,7 +42,7 @@ def points(case):
 
 
 def edges_of(graph, edge_ids):
-    """Network-wide edge numbers (on the whole region graph they are its own edge numbers)."""
+    """Sorted network-wide edge ids. The whole region graph uses its own edge numbers."""
     ids = getattr(graph, "edge_ids", None)
     return sorted(int(ids[k]) if ids is not None else int(k) for k in edge_ids)
 
@@ -128,7 +128,7 @@ def test_tiles_without_cells_or_scores_are_not_looked_for(tiles, monkeypatch):
 
 
 def test_warming_a_point_reads_its_tiles_so_a_ride_there_does_not(tiles, monkeypatch):
-    """Presentation mode (api/showcase.py): the roads, scores and cell lists of the tiles around the middle of the map."""
+    """Presentation mode (api/showcase.py) preloads the roads, scores and cell lists around the middle of the map."""
     start, end = points(CASES[0])
     warmed = tiles._ring({tiles.tile_of(*start)}, 2) & tiles.tiles
     assert tiles.warm(*start, 2, routing.regions.MODEL_RUN_ID) == len(warmed) > 1
@@ -239,11 +239,11 @@ def test_every_search_on_tiles_keeps_the_rules(case, tiles):
     assert violations(built.graph, built.prep, result) == []
 
 
-# ---------- through the API ----------
+# Through the API
 
 @pytest.fixture
 def no_model(monkeypatch):
-    """Gemini and the Model Service replaced: shade is wanted; the model knows no cell. Records the cells it was sent."""
+    """Fake Gemini that always wants shade and a fake Model Service that knows no cell. Returns the cells sent to it."""
     sent = []
 
     def predict(cells, on_batch=None):

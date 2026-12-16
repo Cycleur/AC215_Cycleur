@@ -1,8 +1,6 @@
-// A route coloured by how well the places along it match the ride: each short piece of the line takes the score of the H3
-// cell it runs through (the cells of the heatmap), smoothed over a few dozen metres so a line along a cell edge does not
-// flicker between two colours, and rounded to a few colour steps, so the line is drawn as a handful of stretches.
-// By default the route is measured against itself: its weakest stretches take one end of the colour scale and its best the
-// other, so where it is better or worse shows even when the whole route is middling.
+// A route coloured by how well the places along it match the ride. Each piece of the line takes the score of the H3 cell
+// it crosses, smoothed over a few dozen metres so lines along cell edges don't flicker, and rounded to a few colour steps.
+// By default the colours span the route's own range, so its better and worse stretches show even on a middling route.
 import { getResolution, isValidCell, latLngToCell } from 'h3-js';
 
 const KY = 110540;      // metres per degree of latitude

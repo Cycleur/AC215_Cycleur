@@ -3,27 +3,26 @@ from pulumi import ResourceOptions
 
 machine_disk_size = 50
 
-# Three node pools of fixed size (no autoscaling, so the bill is known):
-#   web:    the frontend, RAG and Chroma (they mostly wait on the network, so a few small nodes do)
-#   api:    the API pods (k8s/base/api-service.yaml). A route search keeps one CPU busy for seconds (one process, so
-#           one route at a time per pod), so the number of pods is the number of routes planned at once: 8 nodes of
-#           8 CPUs hold 56 pods (7 each), for an event of a hundred people or more (about 3.1 USD an hour for these
-#           nodes; 2 nodes and 14 pods are enough for a class demo). N2, not E2: the project's E2 quota (24 CPUs) is
-#           nearly used by the other pools.
-#   model:  one model-service pod (k8s/base/model-service.yaml asks for 3 of the 4 CPUs). The GKE deployment serves
-#           precomputed scores only (the frontend hides live scores, LIVE_SCORES=off), so one pod is kept for the
-#           structure, not for speed.
-# api and model are tainted (pool=<name>), so only the pods that tolerate it run there and always find room.
-# Quotas (us-central1, December 2026): E2 10 of 24 CPUs, N2 64 of 200, all CPUs 74 of 200, 12 nodes of 24, boot disks
-# 600 of 1000 GB of SSD quota (pd-balanced, 50 GB a node). The private nodes take no public IP.
+# Three node pools. web and model have a fixed size; api grows and shrinks with its pods (cluster autoscaler,
+# max_nodes caps the bill). api and model are tainted (pool=<name>), so only the pods that tolerate it run there and
+# they always find room. The private nodes take no public IP.
+# Quotas in us-central1, December 2026: E2 10 of 24 CPUs, N2 64 of 200, all CPUs 74 of 200, 12 of 24 nodes, and boot
+# disks 600 of 1000 GB of SSD quota (pd-balanced, 50 GB a node).
 NODE_POOLS = [
+    # The frontend, RAG and Chroma mostly wait on the network, so a few small nodes do.
     dict(name="web", nodes=3, machine="e2-standard-2", taint=False),
-    dict(name="api", nodes=8, machine="n2-standard-8", taint=True),  # 7 API pods a node: replicas 56 in k8s/base/api-service.yaml
+    # A route search keeps one CPU busy for seconds and a pod plans one route at a time, so the pod count is the number
+    # of routes planned at once. 7 pods fit a node, so the HPA's 7 to 56 pods (k8s/base/autoscaling.yaml) match 1 to 8
+    # nodes. Idle, one node runs (about 0.4 USD an hour); 8 nodes serve an event of a hundred people or more, at about
+    # 3.1 USD an hour. N2 because the other pools nearly use up the 24-CPU E2 quota.
+    dict(name="api", nodes=1, max_nodes=8, machine="n2-standard-8", taint=True),
+    # One model-service pod using 3 of the 4 CPUs. GKE serves precomputed scores only (LIVE_SCORES=off), so the pod is
+    # there for the structure, not for speed.
     dict(name="model", nodes=1, machine="e2-standard-4", taint=True),
 ]
 
-# Workload Identity: each Kubernetes ServiceAccount (in namespace greenpath, k8s/base/) acts as the Google
-# service account its Cloud Run service already uses, so the pods reach Vertex AI and Cloud Storage with no key file
+# Workload Identity: each Kubernetes ServiceAccount in namespace greenpath acts as the Google service account its
+# Cloud Run service already uses, so the pods reach Vertex AI and Cloud Storage with no key file
 ksa_namespace = "greenpath"
 WORKLOAD_IDENTITY = {
     "api-service": "greenpath-api-service",  # Gemini, and the bucket
@@ -60,7 +59,8 @@ def create_cluster(project, zone, network, subnet, app_name):
         resource_labels={"app": app_name},
     )
 
-    # Create the node pools: fixed size, auto-repair, standard GCP service permissions
+    # Create the node pools: auto-repair, standard GCP service permissions. A pool with max_nodes autoscales from
+    # `nodes`; the autoscaler then owns node_count, so Pulumi ignores its changes instead of resetting it.
     node_pools = []
     for pool in NODE_POOLS:
         node_pools.append(
@@ -70,6 +70,7 @@ def create_cluster(project, zone, network, subnet, app_name):
                 cluster=cluster.name,
                 location=zone,
                 node_count=pool["nodes"],
+                autoscaling={"min_node_count": pool["nodes"], "max_node_count": pool["max_nodes"]} if "max_nodes" in pool else None,
                 node_config=gcp.container.NodePoolNodeConfigArgs(
                     machine_type=pool["machine"],
                     image_type="cos_containerd",  # Container-Optimized OS with containerd runtime
@@ -80,7 +81,7 @@ def create_cluster(project, zone, network, subnet, app_name):
                     taints=[{"key": "pool", "value": pool["name"], "effect": "NO_SCHEDULE"}] if pool["taint"] else None,
                 ),
                 management=gcp.container.NodePoolManagementArgs(auto_repair=True, auto_upgrade=True),
-                opts=ResourceOptions(depends_on=[cluster]),
+                opts=ResourceOptions(depends_on=[cluster], ignore_changes=["node_count"] if "max_nodes" in pool else None),
             )
         )
 

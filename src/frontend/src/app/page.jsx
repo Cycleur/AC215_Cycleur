@@ -166,6 +166,9 @@ export default function Home() {
     const [expand, setExpand] = useState(null);              // the latest expand event: the search allowed longer routes
     const [result, setResult] = useState(null);
     const [asked, setAsked] = useState('');                  // the description the routes were planned for
+    // the description is already in the conversation (sent while the points were set or the shortest route was found):
+    // the planning turn does not show it a second time
+    const [askedEcho, setAskedEcho] = useState(false);
     const [askedPhoto, setAskedPhoto] = useState(null);      // ... and the photo sent with it: {image, thumb} (lib/photo.mjs)
     const [thinking, setThinking] = useState(null);          // {start, end} of the route planning, for "Thought for 8s"
     const [failure, setFailure] = useState('');              // the route planning failed
@@ -786,7 +789,8 @@ export default function Home() {
         const description = [pendingAsk, more].filter(Boolean).join('\n'), picture = morePhoto || pendingPhoto;
         setPendingAsk('');
         setPendingPhoto(null);
-        planRoutes(description, picture, { triage: true });
+        // only what was already shown (nothing added now): not shown again
+        planRoutes(description, picture, { triage: true, echoed: !more && !morePhoto });
     }
     function planReuse() {
         const again = reuse;
@@ -857,7 +861,7 @@ export default function Home() {
         valueUpdates.flush(collected.current);
         setPoints(withDefaults(v.points)); setDraft(withDefaults(v.points)); setPlan(v.plan || null); setReuse(null);
         setUnderstood(v.understood || null); setExpand(v.expand || null); setResult(v.result || null);
-        setAsked(v.result ? (v.asked ?? v.text) : '');
+        setAsked(v.result ? (v.asked ?? v.text) : ''); setAskedEcho(false);
         // only the small copy of a photo is kept: planning the routes again sends that one
         setAskedPhoto(v.result && v.asked_image ? { image: v.asked_image, thumb: v.asked_image } : null);
         setThinking(v.thinking || null); setProgress(v.progress || { done: 0, total: 0 });
@@ -1217,6 +1221,7 @@ export default function Home() {
             setVersionId(null);
             setReuse(null);                         // a new description replaces the one kept from the earlier routes
             setAsked(description);
+            setAskedEcho(!!how.echoed);
             setAskedPhoto(picture);
             setFailure('');
             setThinking({ start: Date.now(), end: null });
@@ -1473,7 +1478,7 @@ export default function Home() {
             collected.current = values;
             if (viewing) { setPoints(withDefaults(from.points)); setDraft(withDefaults(from.points)); setPlan(from.plan); }
             valueUpdates.flush(values);
-            setAsked(sent); setAskedPhoto(picture); setUnderstood(out.understood); setExpand(null); setFailure('');
+            setAsked(sent); setAskedEcho(false); setAskedPhoto(picture); setUnderstood(out.understood); setExpand(null); setFailure('');
             setProgress({ done: out.cells?.length || 0, total: out.cells?.length || 0 });
             setThinking({ start: started, end: Date.now() });
             setResult({ ...changed, settings });
@@ -1738,7 +1743,9 @@ export default function Home() {
         // (the heatmap grows out from the shortest route; a loop of a length with no stops from the start itself, where its
         // scored area is centred, not from a loop drawn off to one side of it. A round trip through stops has a real route
         // out to them, and grows from it like any other ride.)
-        ? { key: scanKey, cells: plan.cells, route: plainLoop
+        // (fill: live scores come back from all over the area, so the cells the front passes before theirs is back are
+        // coloured with their patch's mean so far, HexField.js)
+        ? { key: scanKey, cells: plan.cells, fill: scoreSource === 'live', route: plainLoop
             ? [0, 0].map(() => [plan.shortest.geometry.coordinates[0][1], plan.shortest.geometry.coordinates[0][0]])
             : plan.shortest.geometry.coordinates.map(([lon, lat]) => [lat, lon]) }
         : null), [scanKey, plan]);  // eslint-disable-line react-hooks/exhaustive-deps
@@ -2280,7 +2287,7 @@ export default function Home() {
         <ConversationPanel rideId={rideId} open={narrow ? view === 'map' : convoOpen} mobile={narrow} onChoose={phase === 'done' && !shown && !editing ? narrow ? kind => {
                     selectRoute(kind); setChosen(c => c === kind ? null : kind);
                 } : kind => setChosen(c => c === kind ? null : kind) : null} history={history} asked={asked}
-                askedImage={askedPhoto?.thumb} phase={phase} plan={plan} points={points} understood={understood} progress={progress}
+                askedImage={askedPhoto?.thumb} askedEcho={askedEcho} phase={phase} plan={plan} points={points} understood={understood} progress={progress}
                 expand={expand} result={result} selected={selected} chosen={chosen} thinking={thinking} failure={failure}
                 messages={messages} pending={pending} advisorSteps={advisorSteps} onSelect={kind => { if (narrow && viewing) backToLatest(); selectRoute(kind); }} onRetry={m => ask(m.question, m.id)}
                 onRetryRoutes={phase === 'done' && plan ? retryRoutes : null} onQuote={quote} onClose={() => setConvoHidden(true)}
@@ -2403,7 +2410,7 @@ export default function Home() {
             </>}
             </div>
 
-            {(!narrow || view === 'home') && <HomeScreen open={view === 'home'} value={homeText} onChange={setHomeText} onStart={startFromHome} onExplore={() => setView('map')} about={about} />}
+            {(!narrow || view === 'home') && <HomeScreen open={view === 'home'} value={homeText} onChange={setHomeText} onStart={startFromHome} onExplore={() => { setSidebarOpen(false); setView('map'); }} about={about} />}
 
             {!narrow && conversation}
 

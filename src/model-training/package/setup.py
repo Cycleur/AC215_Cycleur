@@ -1,7 +1,7 @@
 from setuptools import find_packages, setup
 
-# Vertex AI installs the dependencies from here first after the machine starts, then runs python -m trainer.task
-# The GPU image (pytorch-gpu) already has torch; the CPU image (sklearn-cpu) doesn't, so pip installs it on the spot (startup is a few minutes slower)
+# Vertex AI installs these when the machine starts, then runs python -m trainer.task. The CPU image (sklearn-cpu) has no
+# torch, so it starts a few minutes slower than the pytorch-gpu image.
 REQUIRED_PACKAGES = ["torch", "timm", "gcsfs", "pandas", "pyarrow", "wandb", "pillow", "google-cloud-secret-manager"]
 
 setup(

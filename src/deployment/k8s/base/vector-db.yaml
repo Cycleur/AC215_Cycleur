@@ -1,6 +1,6 @@
-# Chroma, the vector database for RAG. Unlike the tutorial (the official image, a disk, and a Job that loads
-# it once), this is rag-service's chroma image: every time it starts, it restores the knowledge from Cloud
-# Storage, as on Cloud Run. So no disk and no Job, and a plain Deployment instead of a StatefulSet.
+# Chroma, the vector database for RAG. The tutorial uses the official image, a disk and a Job that loads it once.
+# This uses rag-service's chroma image instead, which restores the knowledge from Cloud Storage on every start, as on
+# Cloud Run. So there is no disk and no Job, and a plain Deployment replaces the StatefulSet.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

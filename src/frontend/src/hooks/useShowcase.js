@@ -1,7 +1,6 @@
 'use client';
-// Presentation mode (Help › Presentation mode; the API's showcase.py): one press warms every service but the GPUs (the
-// areas, the roads and scores around the middle of the map, the knowledge base) and keeps them warm for 3 hours. The GPUs
-// stay with Live scores › 6 GPUs. Used by the open Help menu: the status is read when it opens and every 30 s while open.
+// Presentation mode (showcase.py in the API): one press warms every service except the GPUs, including the roads and
+// scores around the map's centre, for 3 hours. The status is polled every 30 s while the Help menu is open.
 import { useCallback, useEffect, useState } from 'react';
 import DataService from '@/services/DataService';
 
@@ -20,7 +19,7 @@ export default function useShowcase() {
         return () => { alive = false; clearInterval(poll); clearInterval(second); };
     }, []);
 
-    // area: {region_id, lon, lat} or {} (the map shows no area). Takes up to about half a minute (the knowledge base starts)
+    // area: {region_id, lon, lat}, or {} when the map shows no area. Can take half a minute while the knowledge base starts.
     const turnOn = useCallback(async area => {
         setBusy(true);
         setError('');

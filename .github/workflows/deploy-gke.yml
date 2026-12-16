@@ -1,0 +1,117 @@
+# Continuous deployment: after a merge to main, test again, push the changed images and roll the GKE cluster onto
+# them. Only the frontend, the API and RAG (with its Chroma image) are built here; the model image is several GB of
+# CUDA torch and stays pinned (model-service/docker-build-push.sh). No key file anywhere: GitHub signs in to Google
+# Cloud through Workload Identity Federation. One-time setup: src/deployment/README.md, "Continuous deployment".
+name: Deploy to GKE
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/frontend/**
+      - src/api-service/**
+      - src/rag-service/**
+      - src/deployment/k8s/**
+      - src/deployment/scripts/ci-deploy-k8s.sh
+      - "!**/*.md"
+      - .github/workflows/deploy-gke.yml
+  workflow_dispatch:
+    inputs:
+      rebuild_all:
+        description: Rebuild every image, not only the changed ones
+        type: boolean
+        default: false
+
+# One deploy at a time; a newer merge waits for the running one instead of cancelling it halfway through a roll
+concurrency:
+  group: deploy-gke
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The same checks as on the pull request, run again on the merged code: nothing reaches the cluster unless they pass
+  api-tests:
+    uses: ./.github/workflows/_python.yml
+    with:
+      dir: src/api-service
+  rag-tests:
+    uses: ./.github/workflows/_python.yml
+    with:
+      dir: src/rag-service
+  system-test:
+    uses: ./.github/workflows/system-test.yml
+
+  deploy:
+    needs: [api-tests, rag-tests, system-test]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write            # for Workload Identity Federation
+    env:
+      REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/greenpath
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0         # to compare with the commit before the merge
+
+      # Which images to rebuild: those whose service folder changed since the last push to main
+      - name: Find the changed services
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+          REBUILD_ALL: ${{ inputs.rebuild_all }}
+        run: |
+          if [[ "${REBUILD_ALL}" == "true" || -z "${BEFORE}" || "${BEFORE}" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}"; then
+            changed="src/frontend/ src/api-service/ src/rag-service/"
+          else
+            changed="$(git diff --name-only "${BEFORE}" "${GITHUB_SHA}")"
+          fi
+          built=""
+          grep -q '^src/frontend/' <<<"${changed}" && built+=" greenpath-frontend"
+          grep -q '^src/api-service/' <<<"${changed}" && built+=" greenpath-api-service"
+          grep -q '^src/rag-service/' <<<"${changed}" && built+=" greenpath-rag-service greenpath-rag-chroma"
+          echo "built=${built# }" >> "${GITHUB_OUTPUT}"
+          echo "Images to build: ${built:-none (manifests only)}"
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+
+      # Tagged with the commit, so the cluster always says which commit it runs. The frontend's Dockerfile carries the
+      # public Firebase web config as defaults, so no build arguments are needed.
+      - name: Build and push the changed images
+        env:
+          BUILT: ${{ steps.changes.outputs.built }}
+        run: |
+          build() {   # build <image name> <folder> [Dockerfile target]
+            [[ " ${BUILT} " == *" $1 "* ]] || return 0
+            docker build --platform linux/amd64 ${3:+--target "$3"} -t "${REGISTRY}/$1:${IMAGE_TAG}" "$2"
+            docker push "${REGISTRY}/$1:${IMAGE_TAG}"
+          }
+          build greenpath-frontend src/frontend
+          build greenpath-api-service src/api-service
+          build greenpath-rag-service src/rag-service rag
+          build greenpath-rag-chroma src/rag-service chroma
+
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: ${{ vars.GKE_LOCATION }}
+
+      - name: Apply k8s/ with the new images, wait for the rollout, smoke test
+        env:
+          BUILT: ${{ steps.changes.outputs.built }}
+        run: bash src/deployment/scripts/ci-deploy-k8s.sh
+
+      - name: Show the cluster on failure
+        if: failure()
+        run: |
+          kubectl -n greenpath get deployments,hpa,pods -o wide
+          kubectl -n greenpath get events --sort-by=.lastTimestamp | tail -30

@@ -1,4 +1,4 @@
-"""The cycling knowledge tool an agent can call (rag/agent_tools.py), with a stand-in retriever: no Chroma, no Gemini."""
+"""Tests for the cycling knowledge tool in rag/agent_tools.py. A stand-in retriever replaces Chroma and Gemini."""
 from types import SimpleNamespace
 
 import pytest

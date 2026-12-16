@@ -1,22 +1,19 @@
-# The image "blueprint": which system to start from, what software to install, put the code in, what to do at startup
-# The image only has the system, dependencies and code, no keys, tokens or .env: identity and secrets are given to the container only at runtime
+# Image for the data collector. It holds code and dependencies only; credentials and .env are supplied at run time.
 
-# Official Python 3.12 (Debian) slim
 FROM python:3.12-slim-bookworm
 
-# osmium-tool: clips the whole-state OSM map to a small piece (used by clip_pbf in cli.py), runs without it but much slower
+# osmium-tool makes clip_pbf in cli.py much faster; the clip still works without it.
 ARG DEBIAN_PACKAGES="build-essential git curl wget unzip gzip osmium-tool"
 
-# apt doesn't prompt; use UTF-8; unbuffered logs (so output shows live on Vertex)
+# Unbuffered output so logs show up live on Vertex.
 ENV DEBIAN_FRONTEND=noninteractive
 ENV LANG=C.UTF-8
 ENV PYTHONUNBUFFERED=1
 
-# uv installs packages into /.venv
 ENV UV_LINK_MODE=copy
 ENV UV_PROJECT_ENVIRONMENT=/.venv
 
-# install system software and uv; create a normal user app, don't run as root
+# System packages and uv, plus a non-root user to run as.
 RUN set -ex; \
     for i in $(seq 1 8); do mkdir -p "/usr/share/man/man${i}"; done && \
     apt-get update && \
@@ -35,15 +32,13 @@ RUN set -ex; \
 USER app
 WORKDIR /app
 
-# copy only the dependency list first and install: if the code changed but dependencies didn't, this layer comes from cache and the build is fast
+# Install dependencies before copying the code, so code-only changes reuse the cached layer.
 COPY --chown=app:app pyproject.toml uv.lock* ./
 RUN uv sync --frozen
 
-# then copy the code (local cache and QC figures listed in .dockerignore are not copied)
 COPY --chown=app:app . ./
 
-# put the matplotlib cache in a writable temp dir (.config in the home dir is taken by the mounted gcloud credentials)
+# The mounted gcloud credentials occupy ~/.config, so give matplotlib a writable cache elsewhere.
 ENV MPLCONFIGDIR=/tmp/matplotlib
 
-# run docker-entrypoint.sh at startup
 ENTRYPOINT ["/bin/bash","docker-entrypoint.sh"]

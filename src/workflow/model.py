@@ -1,15 +1,14 @@
 """
-Model steps of the pipeline (like workflow/model.py in the tutorial). Only model_training for now; a model_deploy step would go here too.
-Unlike the first three steps (container components with our own images), this is a Python component: Vertex starts a small
-python:3.12 container that runs the function below, and the function starts a Vertex AI training machine (CustomJob) and waits for it.
-The trainer code is the package model-training/package-trainer.sh uploads to gs://<bucket>/trainer/, so no image push.
-cli.py imports it with from model import model_training.
+The pipeline's training step. Unlike the data steps it is a Python component: Vertex runs the function below in a plain
+python:3.12 container, and the function starts a Vertex AI CustomJob and waits for it. The trainer code is the package
+that model-training/package-trainer.sh uploads, so there is no image to push.
 """
 from kfp import dsl
 
 
-# Training step: submit a CustomJob (Vertex starts a training machine that runs trainer.task), then wait for it to end; if training fails this step fails and the pipeline stops
-# Not using the tutorial's CustomPythonPackageTrainingJob: it needs an output folder in the same region as the job, our bucket is multi-region US, so it gets rejected
+# Runs trainer.task as a CustomJob and waits; a failed job fails the pipeline. The tutorial's
+# CustomPythonPackageTrainingJob would be rejected, since it needs an output folder in the job's region and our bucket
+# is multi-region US.
 @dsl.component(base_image="python:3.12", packages_to_install=["google-cloud-aiplatform"])
 def model_training(
     project: str = "",

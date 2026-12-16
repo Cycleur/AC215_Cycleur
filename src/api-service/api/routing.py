@@ -32,7 +32,7 @@ class Coordinate(BaseModel):
     lon: float = Field(ge=-180, le=180)
 
 
-SAME_PLACE_M = 50.0       # a destination this close to the origin is the origin: the ride comes back
+SAME_PLACE_M = 50.0       # a destination this close to the origin counts as a return to it
 
 
 class RoutePlanRequest(BaseModel):
@@ -44,22 +44,22 @@ class RoutePlanRequest(BaseModel):
     destination: Coordinate | None = None
     via: list[Coordinate] = Field(default_factory=list, max_length=loops.MAX_VIA)
     loop_m: float | None = Field(default=None, ge=loops.MIN_LOOP_M, le=loops.MAX_LOOP_M)
-    region_id: str = Field(max_length=100)   # the region the two points are in: no region is the default
-    # precomputed: the region's scores computed in advance (instant); live: the Model Service scores the cells now
+    region_id: str = Field(max_length=100)   # the region the points are in; there is no default
+    # precomputed reads scores computed in advance; live has the Model Service score the cells now
     score_source: Literal["precomputed", "live"] = "precomputed"
-    # How much longer than the shortest route the options may be: a share of it and metres, the smaller one wins
-    # (default route_search.MAX_DETOUR and MAX_EXTRA_M). Larger values search, and score, a larger area.
+    # How much longer than the shortest route an option may be, as a share and in metres; the smaller limit wins.
+    # Defaults are route_search.MAX_DETOUR and MAX_EXTRA_M. Larger values search and score a larger area.
     max_detour: float | None = Field(default=None, gt=0, le=1)
     max_extra_m: float | None = Field(default=None, gt=0, le=10000)
-    # Live scores only, for a ride from one point to another: score one cell of every block of 7 first, then every cell of the
-    # blocks the routes cross, and estimate the rest from their neighbours (sampling.py). "fast" scores about 28 % of the cells
-    # and gives routes a little worse, "careful" about 64 % and gives routes as good as with every cell scored.
+    # Live scores of a point-to-point ride only: score one cell per block of 7, then the blocks the routes cross, and
+    # estimate the rest (sampling.py). "fast" scores about 28 % of the cells with slightly worse routes, "careful" about
+    # 64 % with no loss.
     sampling: Literal["off", "fast", "careful"] = "off"
 
     @model_validator(mode="after")
     def _a_ride(self):
-        # A destination where the origin is means "back to where I started": with a length or stops that is a loop. Without
-        # either, the destination stays and prepare answers need_loop_length.
+        # A destination at the origin means back to the start, which is a loop when there is a length or stops.
+        # Without either the destination stays, and prepare answers need_loop_length.
         if self.destination is not None and (self.loop_m is not None or self.via):
             kx, ky = road_graph.metres_per_degree(self.origin.lat)
             if math.hypot((self.destination.lon - self.origin.lon) * kx, (self.destination.lat - self.origin.lat) * ky) <= SAME_PLACE_M:
@@ -72,8 +72,7 @@ class RoutePlanRequest(BaseModel):
         return self
 
     def points(self) -> list[tuple[float, float]] | None:
-        """(lon, lat) of the start, the via points and the end of a ride through points; None for a plain ride from the origin
-        to the destination and for a loop from a length."""
+        """(lon, lat) of the start, via points and end of a ride through points; None for a plain ride or a loop from a length."""
         if self.loop_m is not None or (not self.via and self.destination is not None):
             return None
         end = self.destination or self.origin
@@ -82,22 +81,18 @@ class RoutePlanRequest(BaseModel):
 
 class RouteRequest(RoutePlanRequest):
     text: str = Field(default="", max_length=2000)
-    # The ride's id in the app: live scores are kept for it a while (ride_scores.py), so its chosen route can be changed
-    # with a follow-up message (POST /route/refine) without scoring the cells again
+    # The ride's id in the app. Its live scores are kept a while under it, so POST /route/refine need not score again.
     ride_id: str | None = Field(default=None, max_length=128)
-    # A photo of a place: by default the rider wants places like it, the text can say otherwise ("not like this") or add to
-    # it. A data URL of a JPEG, PNG or WebP image (preference_parser.read_image). Gemini reads it with the text into the
-    # same weights; the cells are still scored from aerial imagery alone.
+    # A photo of a place as a JPEG, PNG or WebP data URL. By default the rider wants places like it, unless the text says
+    # otherwise. Gemini reads it into the weights; the cells are still scored from aerial imagery alone.
     image: str | None = Field(default=None, max_length=preference_parser.IMAGE_MAX_CHARS)
-    # A message typed before a route is ticked (POST /route/stream only): decide what it is for first, in the same Gemini
-    # call that reads the wish (preference_parser.get_triage). A question ends the reply after the understood event (the app
-    # asks the advisor), and so does a wish that builds on the routes on the map (earlier_text / earlier: the wish they were
-    # planned for) while none is ticked: the app asks whether to plan a new set (send it back as wish) or to tick a route.
+    # POST /route/stream only: decide first what a message typed before a route is ticked is for, in the same Gemini call.
+    # A question, or a wish that builds on the routes on the map while none is ticked, ends the reply after `understood`.
+    # earlier_text and earlier are the wish the routes on the map were planned for.
     triage: bool = False
     earlier_text: str = Field(default="", max_length=4000)
     earlier: Preference = Field(default_factory=Preference)
-    # A wish understood already (an understood event): planned as it is, the text is not read again. Its length ("shorter",
-    # "longer") changes the ride's limits for this set (RouteResponse.planned_with).
+    # A wish already understood, planned as it is without reading the text again. Its length may change this set's limits.
     wish: Wish | None = None
 
     @field_validator("image")
@@ -201,13 +196,13 @@ class RouteResponse(BaseModel):
     candidates: list[RouteCandidate]   # every distinct route found, to show the length / match trade-off
     max_detour: float                  # the largest extra length allowed, as a fraction of the shortest route
     improved: bool                     # at least one option fits the preference better than the shortest route
-    # Fewer than MIN_SCORED_SHARE of the cells have a score (a place not scored yet): only the shortest route, by distance
+    # Under MIN_SCORED_SHARE of the cells have a score, so only the shortest route is given
     too_few_scores: bool = False
-    area_mean: dict[str, float]        # mean score of each dimension the user cares about on the colours' scale (sample or ride)
+    area_mean: dict[str, float]        # mean score of each dimension the user cares about, over the yardstick
     cells_scored: int
     cells_without_score: int
     timings_ms: dict[str, float]
-    planned_with: Limits | None = None  # the limits these routes were planned with (a planned ride; a refine has none)
+    planned_with: Limits | None = None  # the limits these routes were planned with; None for a refine
 
 
 def _scores_matrix(predictions) -> np.ndarray:
@@ -218,9 +213,8 @@ def _scores_matrix(predictions) -> np.ndarray:
 
 
 def _precomputed(request: RoutePlanRequest, cells) -> list:
-    """What is known about these cells before asking the Model Service: the scores computed in advance (none when the rider
-    asked for live scores), and the cells without an aerial tile, which the Model Service cannot score: they stay without a
-    score instead of being sent."""
+    """What is known before asking the Model Service: precomputed scores unless live scores were asked for, and the cells
+    without an aerial tile, which cannot be scored and are marked instead of being sent."""
     net = network.serving(request.region_id)
     found = net.precomputed(regions.MODEL_RUN_ID, cells) if request.score_source == "precomputed" else []
     have = net.imagery(cells)
@@ -228,8 +222,8 @@ def _precomputed(request: RoutePlanRequest, cells) -> list:
 
 
 def graph_for(region_id: str, start, end, max_detour=None, max_extra_m=None) -> road_graph.Graph:
-    """The road graph a ride from start to end (lon, lat) is planned on: the tiles of the region's network around the ride
-    (network.Network.area). UnknownGraphError when no network serves the region, NoRouteError when a point is outside it."""
+    """The road graph a ride from start to end (lon, lat) is planned on, from the region's network.
+    Raises UnknownGraphError when no network serves the region, NoRouteError when a point is outside it."""
     return network.serving(region_id).area(start, end, max_detour, max_extra_m)
 
 
@@ -237,12 +231,11 @@ def _vector(preference) -> np.ndarray:
     return np.array(list(preference.as_vector().values())) if preference else np.zeros(len(DIMENSION_NAMES))
 
 
-# One ride makes several calls for the same points: /route/plan when they are placed, /route/prescore, /route/stream once the
-# ride is described, then /route/refine for each follow-up. They share one prepare, kept this long after its last use (per
-# API instance).
+# One ride makes several calls for the same points: /route/plan, /route/prescore, /route/stream, then /route/refine.
+# They share one prepare, kept in this process for PREPARED_KEEP_S seconds after its last use.
 PREPARED_KEEP_S = 900
 PREPARED_MAX = 16
-PREPARED_MAX_NODES = network.MAX_NODES          # the graphs the kept rides hold, counted once each (the newest always stays)
+PREPARED_MAX_NODES = network.MAX_NODES          # nodes of the kept rides' graphs, each counted once; the newest always stays
 _prepared: OrderedDict = OrderedDict()          # (region, points, limits) -> (when, graph, Prepared)
 _prepared_lock = threading.Lock()
 
@@ -277,7 +270,7 @@ def prepare(request: RoutePlanRequest):
         if kept and time.monotonic() - kept[0] > PREPARED_KEEP_S:
             del _prepared[key]
             kept = None
-        elif kept:                              # used again: kept longer, and the last to go
+        elif kept:                              # used again, so it is kept longer and evicted last
             _prepared[key] = (time.monotonic(), *kept[1:])
             _prepared.move_to_end(key)
     if kept:
@@ -300,7 +293,7 @@ def prepare(request: RoutePlanRequest):
             while len(_prepared) > PREPARED_MAX or (len(_prepared) > 1 and _kept_nodes() > PREPARED_MAX_NODES):
                 _prepared.popitem(last=False)
     record_fields(prepare_reused=kept is not None)
-    # a copy: the kept Prepared is shared by the ride's calls, each with its own time
+    # a copy, since the kept Prepared is shared by the ride's calls and each has its own timing
     return graph, dataclasses.replace(prep, prepare_ms=round((time.perf_counter() - started) * 1000, 1))
 
 
@@ -316,13 +309,12 @@ def plan(request: RoutePlanRequest) -> RoutePlan:
     return RoutePlan(region_id=request.region_id, shortest=_shortest_option(graph, prep), cells=prep.cell_ids(graph))
 
 
-# Below this share of cells with a score, the preference cannot tell routes apart (a cell without a score counts as neutral):
-# the search is skipped and the shortest route is given. Every routed regression case has at least 63 % (Worcester).
+# Below this share of scored cells the preference cannot tell routes apart, since unscored cells count as neutral, so only
+# the shortest route is given. Every routed regression case has at least 63 % (Worcester).
 MIN_SCORED_SHARE = 0.2
 
 
-# A whole new set for a shorter or longer ride (a wish typed while no route is ticked): the ride's detour limits, or a loop's
-# length, times these, from the limits of the set on the map (its planned_with), so "shorter" twice is shorter still
+# A new set for a shorter or longer ride scales the limits of the set on the map by these, so "shorter" twice is shorter still
 REPLAN_SHORTER, REPLAN_LONGER = 0.5, 1.6
 LOOP_SHORTER, LOOP_LONGER = 0.75, 1.33
 MIN_DETOUR, MIN_EXTRA_M = 0.05, 200.0       # "shorter" never goes below these; "longer" stops at the request's own bounds
@@ -334,7 +326,7 @@ def with_length(request: RouteRequest, length: str) -> RouteRequest:
         return request
     shorter = length == "shorter"
     if request.loop_m is not None:
-        # whole kilometres, as the length slider sets them (the frontend shows the new length on it)
+        # whole kilometres, so the frontend's length slider can show the new length
         loop_m = round(request.loop_m * (LOOP_SHORTER if shorter else LOOP_LONGER) / 1000) * 1000
         return request.model_copy(update={"loop_m": float(min(max(loop_m, loops.MIN_LOOP_M), loops.MAX_LOOP_M))})
     factor = REPLAN_SHORTER if shorter else REPLAN_LONGER
@@ -345,11 +337,11 @@ def with_length(request: RouteRequest, length: str) -> RouteRequest:
 
 
 def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
-    """Do the whole job, calling emit(event) with progress events (see stream()). None: the message was not a wish to plan
-    now (request.triage: a question, or a change to the routes on the map while none is ticked), said in the understood event.
+    """Do the whole job, calling emit(event) with progress events, see stream().
+    Returns None when triage finds the message is not a wish to plan now; the understood event says so.
 
-    Only the cells under the detour ellipse are scored (route_search.detour_limit). If the preference does not give three
-    different routes inside it, routes that merely take other streets fill the list."""
+    Only the cells under the detour ellipse are scored. If the preference does not give three distinct routes inside it,
+    routes that merely take other streets fill the list."""
     timings, last = {"prepare": prep.prepare_ms}, time.perf_counter()
 
     def lap(name):
@@ -360,9 +352,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
 
     text = request.text.strip()
     image = request.image
-    # A wish understood already, or a message typed while no route is ticked, whose purpose is decided first (triage): the
-    # wish is known before anything is scored, so a question never wakes the Model Service. Otherwise parse() reads the text
-    # while the cells are scored.
+    # With a known wish or triage, the wish is settled before anything is scored, so a question never wakes the Model
+    # Service. Otherwise parse() reads the text while the cells are scored.
     known, length = None, "same"
     if request.wish is not None:
         known, length = AgentResult(preference=request.wish.preference(), attempts=[], used_fallback=False), request.wish.length
@@ -370,18 +361,17 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
         decided = (preference_parser.get_triage(text, request.earlier_text, request.earlier, image=image) if image
                    else preference_parser.get_triage(text, request.earlier_text, request.earlier))
         triage, on_map = decided.triage, bool(request.earlier_text.strip() or request.earlier.weights)
-        # answer: a question, for the advisor; confirm: a change to the routes on the map, but none is ticked (plan a new set
-        # with this wish, or tick a route and change that one); plan: the routes are planned now, in this reply
+        # "answer" hands a question to the advisor. "confirm" asks whether to plan a new set or tick a route to change,
+        # because the wish builds on the map's routes but none is ticked. "plan" plans the routes in this reply.
         next_step = "answer" if triage.intent == "question" else "confirm" if triage.builds_on and on_map else "plan"
-        # shorter or longer than the routes on the map; with none yet there is nothing to compare with (and a loop keeps the
-        # length the rider set)
+        # shorter or longer only compares with routes on the map; with none, a loop keeps the length the rider set
         length = triage.length if on_map else "same"
         preference = triage.preference()
         emit({"type": "understood", "intent": triage.intent, "builds_on": triage.builds_on, "next": next_step,
               "weights": [w.model_dump() for w in preference.weights if w.weight != 0], "must_have": list(preference.must_have),
               "intensity": round(route_search.split_preference(_vector(preference))[1], 3), "length": length,
               "unsupported": list(triage.unsupported), "used_fallback": decided.used_fallback,
-              # a question that needs a route (the weather, the sunset, ...): the app keeps it until a route is ticked
+              # the app holds a route-dependent question, such as the weather, until a route is ticked
               "route_topic": triage.route_topic if triage.intent == "question" else "none"})
         lap("triage")
         record_fields(triage_intent=triage.intent, triage_next=next_step)
@@ -389,14 +379,14 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
             record_fields(timings_ms=timings)
             return None
         known = AgentResult(preference=preference, attempts=decided.attempts, used_fallback=decided.used_fallback)
-    if length != "same":                    # a shorter or longer set: the area the new limits reach
+    if length != "same":                    # a shorter or longer set needs the area its new limits reach
         request = with_length(request, length)
         graph, prep = prepare(request)
         timings["prepare"] = round(timings["prepare"] + prep.prepare_ms, 1)
         last = time.perf_counter()
 
-    # What "good" is measured against, for live and precomputed scores alike: the model's own yardstick (api/yardstick.py).
-    # It does not depend on the place or the ride, so each batch is coloured once, as soon as it is back.
+    # Scores are measured on the model's yardstick, which does not depend on the place or the ride, so each batch is
+    # coloured once, as soon as it is back.
     reference = yardstick.current()
     scores: dict[str, np.ndarray] = {}      # raw scores of every cell asked for so far (NaN row = no prediction)
     parsing, streamed = None, False
@@ -431,8 +421,8 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
             scores[row.h3_index] = vector
 
     def predict_all(cell_ids):
-        """Predict the ride's cells: all of them, or with sampling.py (live scores of a ride from one point to another) one
-        cell of every block first and then the blocks the routes cross; the cells left are estimated from their neighbours."""
+        """Predict the ride's cells: all of them, or for a sampled live ride one cell per block first, then the blocks the
+        routes cross. The cells left are estimated from their neighbours."""
         if not (request.sampling != "off" and request.score_source == "live" and sampling.sampled(prep)):
             predict(cell_ids)
             return
@@ -490,12 +480,12 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
     X = matrix_for(prep)
     scored_share = float((~np.isnan(X).any(axis=1)).mean()) if scored and len(X) else 0.0
     too_few_scores = scored and scored_share < MIN_SCORED_SHARE
-    if too_few_scores:          # nothing to tell routes apart: the shortest route, measured, and no search
+    if too_few_scores:          # nothing tells routes apart, so measure the shortest route and skip the search
         result = route_search.shortest_only(graph, prep, X, weights, must_have, reference)
     else:
         result = route_search.search(graph, prep, X, weights, must_have, reference, add_alternatives=True)
     if scored and not streamed and result.intensity > 0:
-        # Colours that were not sent while scoring (a client that does not report batches): every cell at once
+        # A client that does not report batches sent no colours while scoring, so send every cell now
         emit({"type": "cells", "values": colours([graph.cell_list[i] for i in prep.cells], result.mismatch), "done": len(scores)})
     lap("search")
 
@@ -512,7 +502,7 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
                             reference, looks)
 
     routes = [option("shortest", result.shortest)] + [option(kind, c) for kind, c in result.options.items()]
-    for r in routes[1:]:        # an option that another route (the shortest one included) beats on length and on match only offers other streets
+    for r in routes[1:]:        # an option another route beats on both length and match only offers other streets
         r.alternative = any(o is not r and o.distance_m <= r.distance_m and o.match >= r.match - route_search.MIN_GAIN for o in routes)
     chosen = next(r for r in routes if r.kind == result.recommended)
     kind_of = {id(c): kind for kind, c in result.options.items()} | {id(result.shortest): "shortest"}
@@ -539,10 +529,10 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
 
 
 def route_option(graph, prep, X, cared, edge_mis, kind, candidate, base_length, reference, sights=None) -> RouteOption:
-    """A route as the app shows it. X: the raw scores of prep.cells (None without scores); cared: the dimensions the rider
-    cares about (their profile along the route); edge_mis: how well each road fits (None: no spots); base_length: what the
-    detour is measured from (the shortest route, or the original route of a refine); reference: the model's yardstick, which
-    the scenery along the route is measured on; sights: which way to look from each spot (sights.Sights, None: no facing)."""
+    """A route as the app shows it.
+    X holds the raw scores of prep.cells, or None without scores, and `cared` lists the dimensions for the profile.
+    edge_mis says how well each road fits, None for no spots. The detour is measured from base_length, the scenery on the
+    `reference` yardstick, and `sights` gives each spot its facing."""
     values = route_search.profile(graph, prep.cells, X, candidate.edges, cared) if X is not None else {}
     return RouteOption(
         kind=kind, geometry=RouteGeometry(coordinates=graph.route_coords(candidate.nodes, candidate.edges)),
@@ -558,7 +548,7 @@ def route_option(graph, prep, X, cared, edge_mis, kind, candidate, base_length, 
 
 
 def plan_route(request: RouteRequest) -> RouteResponse:
-    """POST /route: one answer, so the text is always planned as a wish (no triage; a wish sent along is used as it is)."""
+    """POST /route: a single answer, so there is no triage and the text, or a wish sent along, is always planned."""
     graph, prep = prepare(request)
     return _run(request.model_copy(update={"triage": False}), graph, prep, lambda event: None)
 
@@ -570,9 +560,9 @@ def error_status(exc: Exception) -> int:
 
 
 def ndjson(work, status_of=None):
-    """Run work(emit) in a thread and yield every event it emits as a line of JSON. An exception becomes an error event
-    {status, detail} (the HTTP status is already sent); status_of(exc) -> (status, extra fields) can say more than
-    error_status does."""
+    """Run work(emit) in a thread and yield each emitted event as a line of JSON.
+    An exception becomes an error event {status, detail}, since the HTTP status is already sent. status_of(exc) may
+    return (status, extra fields) to say more than error_status does."""
     events: queue.Queue = queue.Queue()
 
     def run():
@@ -591,7 +581,7 @@ def ndjson(work, status_of=None):
 
 
 def status_of(exc: Exception) -> tuple[int, dict]:
-    """The HTTP status of an error inside the stream (a shorter or longer set prepares its area there), and its code."""
+    """HTTP status and code of an error inside the stream, where a shorter or longer set prepares its area."""
     if isinstance(exc, road_graph.NoRouteError):
         return 422, {"code": exc.code, **exc.info}
     if isinstance(exc, road_graph.UnknownGraphError):
@@ -604,13 +594,11 @@ def status_of(exc: Exception) -> tuple[int, dict]:
 def stream(request: RouteRequest, graph, prep):
     """Yield newline-delimited JSON events while the route is being planned.
 
-    Events: with request.triage, first understood {intent: wish | question, builds_on, next: plan | answer | confirm, weights,
-    must_have, intensity, length, unsupported, used_fallback, route_topic: none | weather | sunset | hills | traffic | time
-    (a question that needs a ticked route)}, which ends the reply unless next is plan (see _run). Then
-    start {cells_total}, preference {weights, must_have, intensity, used_fallback},
-    cells {values: [[h3_index, match or null], ...], done} (match 0 = poor, 1 = good; one per finished batch, done = cells
-    back so far; the batch's own cells, each coloured once, none without a preference),
-    then result {...RouteResponse} or error {status, detail, code?}."""
+    With request.triage, `understood` comes first {intent, builds_on, next, weights, must_have, intensity, length,
+    unsupported, used_fallback, route_topic}, and the reply ends there unless next is "plan". Then come `start`
+    {cells_total}, `preference` {weights, must_have, intensity, used_fallback}, and one `cells` event per finished batch
+    {values: [[h3_index, match or null]], done}, where match runs from 0 for poor to 1 for good and each cell is
+    coloured once. The last event is `result` with the RouteResponse, or `error` {status, detail, code?}."""
     def work(emit):
         response = _run(request, graph, prep, emit)
         if response is not None:

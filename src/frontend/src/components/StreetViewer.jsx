@@ -1,5 +1,5 @@
 'use client';
-// A street photo opened from the map, in a small box under the map's menus, like Mapillary's own viewer: the photo, and
+// A street photo opened from the map, in a box under the map's menus (large at first, smaller with its button), like Mapillary's own viewer: the photo, and
 // back and forward to step along the street through the photos taken just before and after it (its Mapillary sequence,
 // asked for a window at a time), or play to walk on by itself. The map marks where the photo shown was taken and the way
 // the camera faced (onAt). The arrow keys step while the box has focus, Space plays, Esc closes. A 360-degree panorama
@@ -23,7 +23,7 @@ export default function StreetViewer({ shot, onAt, onClose, mobile = false }) {
     const [pos, setPos] = useState(0);              // the photo shown, in seq.images
     const [walk, setWalk] = useState('loading');    // loading | ready | none (this photo cannot be walked from)
     const [playing, setPlaying] = useState(false);
-    const [big, setBig] = useState(false);
+    const [big, setBig] = useState(true);           // opens large on a computer (the button makes it smaller)
     const [shown, setShown] = useState(null);       // the address of the photo fully loaded and on screen
     const [panoShown, setPanoShown] = useState(null);   // the panorama on screen (PanoView loaded it)
     const [flat, setFlat] = useState(() => new Set());  // panoramas that cannot be turned around in here: shown flat

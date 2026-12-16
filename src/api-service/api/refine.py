@@ -1,13 +1,7 @@
-"""A message after a route was chosen (POST /route/refine): a question for the advisor, or a change to the chosen route.
-
-One Gemini call (preference_parser.get_followup) says which it is. A question ends the reply there: the app sends it to the
-advisor. A change is searched on the ride's own roads and scores (route_search.refine), from the chosen route, and answered
-like a planned ride: the original route in the "shortest" slot (the app draws it grey and dashed), the small change as
-"efficient" and the bigger change as "preferred".
-
-Events (newline-delimited JSON): understood {intent, weights, must_have, intensity, length, unsupported, used_fallback};
-for a change, then cells {values, done} (every cell coloured for the new wish) and result {...RefineResponse}; or error
-{status, detail, code}.
+"""POST /route/refine: a message after a route was chosen, either a question for the advisor or a change to that route.
+A change is searched on the ride's own roads and scores and answered like a planned ride, with the original route in the
+"shortest" slot, the small change as "efficient" and the bigger one as "preferred".
+Streams NDJSON events: understood, then cells and result for a change, or error.
 """
 import time
 from typing import Literal
@@ -25,10 +19,10 @@ class RefineRequest(RoutePlanRequest):
     """The ride (its points, region, score source and limits, as when it was planned), the chosen route and the message."""
     text: str = Field(default="", max_length=2000)
     image: str | None = Field(default=None, max_length=preference_parser.IMAGE_MAX_CHARS)    # a photo with the message
-    earlier_text: str = Field(default="", max_length=4000)     # what the route was planned for (and changed with) so far
+    earlier_text: str = Field(default="", max_length=4000)     # the messages the route was planned and changed with so far
     earlier: Preference = Field(default_factory=Preference)    # the wish the chosen route was found for
     route: RouteGeometry                                       # the chosen route, as the app received it
-    ride_id: str | None = Field(default=None, max_length=128)  # the ride's live scores are kept under it (ride_scores.py)
+    ride_id: str | None = Field(default=None, max_length=128)  # key of the ride's kept live scores in ride_scores.py
 
     @field_validator("image")
     @classmethod
@@ -60,11 +54,11 @@ class RefineResponse(RouteResponse):
 
 
 class ScoresExpired(Exception):
-    """The ride's live scores are no longer kept (ride_scores.KEEP_S, or the API restarted): plan the ride again."""
+    """The ride's live scores expired or were lost in a restart, so the ride must be planned again."""
 
 
 def status_of(exc: Exception) -> tuple[int, dict]:
-    """The HTTP status an error would have had, and its code (the app tells the rider what to do)."""
+    """HTTP status and error code for an exception; the code tells the app what to ask the rider to do."""
     if isinstance(exc, ScoresExpired):
         return 409, {"code": "scores_expired"}
     if isinstance(exc, road_graph.NoRouteError):
@@ -79,7 +73,7 @@ def status_of(exc: Exception) -> tuple[int, dict]:
 
 
 def _scores(request: RefineRequest, graph, prep) -> np.ndarray:
-    """Raw scores of prep.cells: the ride's kept live scores, or the precomputed ones (score_cache)."""
+    """Raw scores of prep.cells, from the ride's kept live scores or the precomputed ones."""
     ids = prep.cell_ids(graph)
     if request.score_source == "live":
         X = ride_scores.get((request.ride_id, routing.prepare_key(request)), ids) if request.ride_id else None
@@ -129,7 +123,7 @@ def run(request: RefineRequest, emit) -> None:
     same = _same(preference, request.earlier) and followup.length == "same"
     if same or scored_share < MIN_SCORED_SHARE:
         result = route_search.refine(graph, prep, X, weights, request.route.coordinates, must_have, reference,
-                                     followup.length, tolls=())     # the original measured, nothing searched
+                                     followup.length, tolls=())     # measure the original only, no search
         reason = "too_few_scores" if scored_share < MIN_SCORED_SHARE else "unsupported" if followup.unsupported else "same_wish"
     else:
         result = route_search.refine(graph, prep, X, weights, request.route.coordinates, must_have, reference, followup.length)

@@ -172,7 +172,7 @@ def test_a_repeated_question_uses_the_cache(monkeypatch):
     assert len(sent) == first
 
 
-# ---------- in the agent loop ----------
+# In the agent loop
 
 TOOLS = [weather.tool, sunset.tool, elevation.tool, traffic.tool]
 ADVICE = {"summary": "Fine. Traffic now: nothing slow.", "weather": "Mild.", "sunset": "Light enough.", "elevation": "Flat."}
@@ -214,7 +214,7 @@ def test_saved_routes_keep_their_own_shape():
     assert persistence.thin(ROUTE) == ROUTE
 
 
-# ---------- the route colours for the map ----------
+# The route colours for the map
 
 def spans(result):
     return [name for _, _, name in result.overlay["spans"]]

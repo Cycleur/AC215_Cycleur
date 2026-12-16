@@ -2,8 +2,8 @@ import { Figtree } from 'next/font/google';
 import AuthProvider from '@/components/AuthProvider';
 import './global.css';
 
-// The interface font, served with the site (Next fetches it at build time; no request goes to Google from the page).
-// global.css reads it as --font-figtree, with the system fonts behind it while it loads.
+// Figtree is self-hosted: Next fetches it at build time, so the page never calls Google Fonts.
+// global.css uses it as --font-figtree, with system fonts as the fallback while it loads.
 const figtree = Figtree({ subsets: ['latin'], display: 'swap', variable: '--font-figtree' });
 
 export const metadata = {
@@ -11,7 +11,7 @@ export const metadata = {
     description: 'Scenic cycling routes for the views you want',
     // Installed on an iPhone home screen: open full screen, with the app's own name and icon
     appleWebApp: { capable: true, title: 'Cycleur', statusBarStyle: 'black-translucent' },
-    // the browser tab: the black mark on a clear ground (the home screen icon keeps its white tile)
+    // Browser tab icons are the black mark on a transparent background; the home screen icon keeps its white tile
     icons: {
         icon: [{ url: '/favicon-48.png', sizes: '48x48', type: 'image/png' }, { url: '/favicon.png', sizes: '192x192', type: 'image/png' }],
         apple: '/apple-touch-icon.png',
@@ -28,8 +28,8 @@ export const viewport = {
     themeColor: '#1b4332',
 };
 
-// Appearance (Settings): the dark theme is put on <html> before the first paint, so a dark page never flashes white.
-// The page keeps it up to date afterwards (app/page.jsx); the attribute differs from the server's HTML on purpose.
+// Apply the saved dark theme to <html> before the first paint, so a dark page never flashes white. app/page.jsx keeps
+// it in sync afterwards, so the attribute differing from the server HTML is expected.
 const THEME_SCRIPT = "try{if(localStorage.getItem('cycleur-theme')==='dark')document.documentElement.dataset.theme='dark'}catch(e){}";
 
 export default function RootLayout({ children }) {

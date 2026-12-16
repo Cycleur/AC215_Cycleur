@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# Warm every API pod before an event, so the first riders do not wait while a pod reads the road network.
-# Each pod plans the given rides once (precomputed scores, no ride id, so nothing is saved): the network tiles, the
-# joined graph and the scores of that area are then in its memory. The Gateway keeps a rider on one pod by cookie, so
-# warming through the public address would reach only a few pods: this reaches each pod directly (kubectl exec, then
-# localhost inside the pod). Run it in the deployment container, after scripts/deploy-k8s.sh.
+# Warm every API pod before an event, so the first riders don't wait while a pod loads the road network.
+# The Gateway pins each rider to one pod by cookie, so warming through the public address would reach only a few pods.
+# This reaches each pod directly with kubectl exec. Run it in the deployment container after scripts/deploy-k8s.sh.
 #   ./scripts/warm-api.sh regions                                          the region ids the API serves
 #   ./scripts/warm-api.sh <region_id> <lat,lon> <lat,lon> [<lat,lon> <lat,lon> ...]
-# Each pair of points is one ride. Pick rides that cross the area riders will use, for example from the venue to two or
-# three places a ride away, in different directions (a pod keeps 150 tiles of about 3.5 km). Run it again to check: a
-# warm pod plans the same rides in a fraction of the first time.
-# Sign-in: the API wants a Firebase ID token. Set ID_TOKEN, or the script signs in as a new guest with the app's public
-# web key (NEXT_PUBLIC_FIREBASE_API_KEY in .env, else the frontend Dockerfile's default) and deletes that guest at the end. The token is never printed and
-# never goes on a command line.
-# STACK=dev by default; PARALLEL=14 pods at a time; WARM_TEXT, the wish Gemini reads (once a ride on each pod).
+# Each pair of points is one ride, planned once on every pod with precomputed scores and no ride id, so nothing is
+# saved. Pick rides from the venue to two or three places in different directions, since a pod keeps 150 tiles of
+# about 3.5 km. Run it again to check: a warm pod plans the same rides in a fraction of the first time.
+# STACK=dev by default, PARALLEL=14 pods at a time, WARM_TEXT is the wish Gemini reads for each ride.
 set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 stack="${STACK:-dev}"
@@ -49,7 +44,7 @@ else
     usage
 fi
 
-# What runs inside each pod (its own Python, standard library only); the token comes on stdin
+# Runs inside each pod with its own Python, standard library only. The token arrives on stdin.
 read_pod="$(cat <<'PY'
 import json, sys, time, urllib.error, urllib.request
 
@@ -92,7 +87,7 @@ print("ok", ", ".join(times))
 PY
 )"
 
-# The cluster, from its stack; always this context, never whatever kubectl last pointed at
+# Always use this cluster's context explicitly, never whatever kubectl last pointed at
 project="${GOOGLE_CLOUD_PROJECT:?set it in .env}"
 output() { (cd "$1" && pulumi stack output --stack "${stack}" "$2"); }
 cluster="$(output deploy_k8s cluster_name)"
@@ -100,10 +95,11 @@ zone="$(output deploy_k8s cluster_location)"
 gcloud container clusters get-credentials "${cluster}" --zone "${zone}" --project "${project}"
 context="gke_${project}_${zone}_${cluster}"
 
-# A Firebase ID token: ID_TOKEN, or a new guest that is deleted when the script ends
+# The API needs a Firebase ID token: ID_TOKEN, or else a new guest that is deleted when the script ends.
+# The token is never printed and never goes on a command line.
 token="${ID_TOKEN:-}"
 if [[ -z "${token}" ]]; then
-    # the app's public web key: from .env, or else the default the frontend image is built with
+    # the app's public web key, from .env or else the frontend Dockerfile's default
     key="${NEXT_PUBLIC_FIREBASE_API_KEY:-$(sed -n 's/^ARG NEXT_PUBLIC_FIREBASE_API_KEY=//p' ../frontend/Dockerfile | head -n 1)}"
     [[ -n "${key}" ]] || { echo "Set ID_TOKEN, or NEXT_PUBLIC_FIREBASE_API_KEY (the app's public web key) in .env" >&2; exit 1; }
     identity="https://identitytoolkit.googleapis.com/v1/accounts"
@@ -128,14 +124,14 @@ pods="$(kubectl --context "${context}" -n greenpath get pods -l app=api-service 
 [[ -n "${pods}" ]] || { echo "No running api-service pod in ${context}" >&2; exit 1; }
 count="$(wc -l <<<"${pods}" | tr -d ' ')"
 
-# run_pod <pod> <node>: one line, the pod, its node, and how long each ride took (or what went wrong)
+# run_pod <pod> <node>: print one line with the pod, its node and each ride's time, or what went wrong
 run_pod() {
     local answer
     if answer="$(kubectl --context "${context}" -n greenpath exec -i "$1" -c api-service -- \
         python3 -c "${read_pod}" "${job}" <<<"${token}" 2>&1)"; then
         printf '%-36s %-44s %s\n' "$1" "$2" "${answer//$'\n'/ | }"
     else
-        answer="$(sed '/^command terminated with exit code/d' <<<"${answer}")"    # kubectl's own line
+        answer="$(sed '/^command terminated with exit code/d' <<<"${answer}")"    # drop kubectl's own line
         printf '%-36s %-44s FAILED: %s\n' "$1" "$2" "${answer//$'\n'/ }"
         return 1
     fi
@@ -152,7 +148,7 @@ wanted="$(kubectl --context "${context}" -n greenpath get deployment api-service
 [[ "${count}" == "${wanted}" ]] || echo "Note: ${count} of ${wanted} API pods are running; warming those." >&2
 echo "Warming ${count} API pods, ${parallel} at a time ..."
 
-# The pods in batches of PARALLEL, each pod in the background (plain waits, so any bash will do)
+# Warm PARALLEL pods at a time in the background. Plain waits, so any bash version will do.
 started=${SECONDS}
 failed=0
 batch=()

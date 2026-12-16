@@ -1,10 +1,6 @@
-// About: How Cycleur works, the slide page made with the promo (the parts of the film played step by step). Its HTML is
-// deck.js and its files are in public/about, both written by the promo project's scrolly/export-app.sh; staticFile() there
-// is /about/…, and the home landscape it shows is the app's own (/home-landscape.mp4, .jpg). It opens in the app's own tab
-// (Home's About, Help › About Cycleur), as Contact does, so a round X is added at its top right, back to the map (BACK:
-// here, not in deck.js, which the promo project writes again on every export). Cloud Run only: where LIVE_SCORES=off (the GKE
-// deployment, k8s/base/frontend.yaml) there is no About, read from the server's environment on every request like
-// /api/config.
+// Serves the About page ("How Cycleur works"), a slide deck that the promo project's scrolly/export-app.sh writes into
+// deck.js and public/about. The close button back to the map is added here because every export overwrites deck.js.
+// Cloud Run only: with LIVE_SCORES=off (the GKE deployment) it returns 404, checked per request like /api/config.
 import { DECK_HTML } from './deck';
 
 const BACK = '<a href="/" aria-label="Back to Cycleur" title="Back to Cycleur" style="position:fixed;top:18px;right:18px;z-index:2147483647;'

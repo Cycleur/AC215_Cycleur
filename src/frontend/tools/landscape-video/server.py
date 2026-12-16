@@ -1,18 +1,15 @@
 """Encode the home screen's landscape video (public/home-landscape.mp4) and its poster (public/home-landscape.jpg).
 
-render.html draws the landscape with WebGL as a seamless 81 s loop, with the scanning light passing over it every 6.2 s,
-and posts the frames here as raw RGB bytes; this server pipes them into ffmpeg, which blurs them softly (the blur the
-page used to apply live) and encodes H.264.
-Playing a video costs the browser almost nothing, unlike drawing the landscape live.
+render.html draws the landscape with WebGL as a seamless 81 s loop and posts raw RGB frames here. This server pipes them
+into ffmpeg, which adds a soft blur and encodes H.264. Playing a video costs the browser far less than drawing it live.
 
 Run from src/frontend:
 
     docker run --rm -it -p 127.0.0.1:3205:8000 -v "$PWD/tools/landscape-video":/w -v "$PWD/public":/out \
         alpine:3.20 sh -c "apk add --no-cache ffmpeg python3 && python3 /w/server.py"
 
-then open http://localhost:3205/ in a browser and run record() in its console (or open /?preview to watch the loop,
-or run stills() to write key frames of each lighting look to a stills/ folder next to the video, for comparing;
-delete that folder afterwards, it is not part of the site).
+then open http://localhost:3205/ in a browser and run record() in its console. /?preview plays the loop, and stills()
+writes key frames of each lighting look to a stills/ folder next to the video; delete that folder afterwards.
 """
 import http.server
 import subprocess

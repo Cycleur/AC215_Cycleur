@@ -1,5 +1,5 @@
-"""A message typed before a route is ticked: preference_parser.get_triage (offline, fake_llm) and POST /route/stream with
-triage, a wish sent back, and a shorter or longer set."""
+"""Triage of a message typed before a route is ticked: preference_parser.get_triage on the offline fake, then
+POST /route/stream with triage, a wish sent back, and a shorter or longer set."""
 import json
 
 import pytest
@@ -15,7 +15,7 @@ def triage(text, earlier_text="", earlier=None, ask=fake_llm.fake_ask):
     return preference_parser.get_triage(text, earlier_text, earlier, ask=ask)
 
 
-# ---------- preference_parser.get_triage ----------
+# preference_parser.get_triage
 
 def test_a_question_is_only_a_question():
     for text in ("Will it rain tomorrow?", "明天会下雨吗？", "Do I need a helmet?"):
@@ -81,7 +81,7 @@ def test_the_prompt_shows_the_earlier_wish_only_when_there_is_one():
     assert "Earlier weights JSON: " in built and "tree_canopy +1.0" in built and built.endswith("User description:\nmore water")
 
 
-# ---------- a shorter or longer set ----------
+# A shorter or longer set
 
 def test_a_shorter_or_longer_set_changes_the_limits_of_the_set_on_the_map():
     request = routing.RouteRequest.model_validate({**BODY, "max_detour": 0.4, "max_extra_m": 3000})
@@ -108,12 +108,12 @@ def test_an_error_in_the_stream_keeps_its_status_and_code():
     assert status == 422 and extra["code"] == "no_loop"
 
 
-# ---------- POST /route/stream ----------
+# POST /route/stream
 
 @pytest.fixture
 def decided(monkeypatch, toy):  # noqa: F811  (the toy fixture from tests.test_route)
-    """get_triage answers with `answer`; get_preference must not be needed once the wish is known. `sent` holds what
-    the Model Service was asked (the toy network)."""
+    """Fake get_triage that answers with state["answer"]. get_preference must not run once the wish is known, and
+    `sent` records what the Model Service was asked."""
     state = {"answer": Triage(intent="wish", weights=SHADE.weights), "calls": [], "sent": toy}
 
     def get_triage(text, earlier_text, earlier):

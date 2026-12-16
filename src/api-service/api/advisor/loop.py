@@ -1,7 +1,7 @@
 """The agent loop: ask the model, run the tools it asks for, give it the results, repeat until it answers.
 
-The application is in charge: a fixed number of rounds, one time budget for the whole turn, a time limit per tool, and
-every event the page sees is written here."""
+The application stays in charge: a fixed number of rounds, one time budget per turn, a time limit per tool, and every
+event the page sees is written here."""
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
@@ -79,7 +79,7 @@ def _run_tools(calls, tools: dict[str, Tool], ctx: ToolContext, emit) -> list[tu
 
 
 def _collect(results, used: list, sources: list, topics: dict, traffic: list) -> None:
-    """Remember what ran, the sources for the answer, each ride-advice topic's result and the traffic, if it was checked."""
+    """Record which tools ran, their sources, each ride-advice topic's result and the traffic result, if any."""
     for call, tool, result in results:
         used.append({"tool": call.name, "ok": result.ok})
         sources.extend(s for s in result.sources if s not in sources)
@@ -95,8 +95,8 @@ def _start_args(topics) -> dict:
 
 
 def _complete_advice(by_name, topics, traffic, ctx, emit, used, sources):
-    """Two of the three were asked for: the rider wants ride advice, so run the third as well (same start time). Traffic
-    is left to the model: it matters for whether to go now, not for what to wear, and only the question tells them apart."""
+    """Once two of the three advice topics were asked for, run the third with the same start time. Traffic stays the
+    model's call: it matters for whether to go now, not for what to wear, and only the question tells them apart."""
     args = _start_args(topics)
     calls = [Call(t.name, args) for t in by_name.values() if t.topic and t.topic not in topics]
     if calls:

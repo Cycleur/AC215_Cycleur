@@ -1,7 +1,6 @@
 'use client';
-// Settings, in the manner of Claude's: a dialog in the middle of the window with the sections on the left (and a search
-// box above them) and the chosen section's settings on the right, one row each: the name on the left, the control on
-// the right. A search shows every matching row, from all sections.
+// The Settings dialog, laid out like Claude's: sections on the left under a search box, the chosen section's rows on the
+// right. A search shows the matching rows from every section.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Avatar, { displayName, useAvatarPicker } from './Avatar';
@@ -95,8 +94,8 @@ export default function SettingsDialog({
     mapColours, setMapColours, scheme, setScheme, gradient, routeColours, setRouteColours, memory, rideCount, onClear, mapDisplay = null, initialSection = 'account',
 }) {
     const [section, setSection] = useState(initialSection);
-    // On a phone the sections are a list, each opening as a page of its own (with ‹ back), as iOS's Settings; opened at a
-    // section (the map's Layers) it starts on that page
+    // On a phone the sections are a list and each opens as its own page, as in iOS Settings. Opened at a section, it
+    // starts on that page.
     const [drilled, setDrilled] = useState(initialSection !== 'account');
     const [query, setQuery] = useState('');
     const [confirmClear, setConfirmClear] = useState(false);

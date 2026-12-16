@@ -1,11 +1,9 @@
 """
-Deploy GreenPath to Cloud Run and check that it works. One tool for the three services we deploy ourselves:
-    model      model-service, private (only the API may call it), on one L4 GPU in us-east4
-    api        api-service, private (only the frontend may call it)
-    frontend   the web app, public
-RAG is deployed on its own (src/rag-service/deploy).
+Deploy GreenPath's model, api and frontend services to Cloud Run, and check that they work.
+The model runs on an L4 GPU in us-east4 and only the API may call it; only the frontend may call the API.
+RAG is deployed separately (src/rag-service/deploy).
 
-Run it inside docker-shell.sh. Push the image first with docker-build-push.sh in the service's own folder.
+Run it inside docker-shell.sh, after pushing the image with docker-build-push.sh in the service's folder.
     python cli.py --prepare                              copy the trained model into model-service/artifacts/
     python cli.py --deploy --service model|api|frontend
     python cli.py --test   --service model|api|frontend  add --local to test the local container, --full to really score
@@ -37,28 +35,26 @@ PARENT = f"projects/{GCP_PROJECT}/locations/{GCP_REGION}"
 
 # Which trained model goes into model-service: gs://<bucket>/results/<TRAINING_ID>/final/<RUN_ID>/
 TRAINING_ID = "full_v4"
-RUN_ID = "dinov2_s-mlp-unfreeze2-multitask-seed42-4d1f72ab-wc1208"     # "latest" = the run recorded in latest.json
-# Areas the model can score: the datasets the collector downloaded tiles for. To add a city, add its dataset and redeploy the model
+RUN_ID = "dinov2_s-mlp-unfreeze2-multitask-seed42-4d1f72ab-wc1208"     # or "latest" for the run in latest.json
+# Datasets whose tiles the model can score. To add a city, add its dataset and redeploy the model.
 DATASETS = ["1026_Full_data"]
-IMAGE_FORMAT = "webp"     # the region tiles the Model Service downloads: their WebP copies (region-builder webp), a quarter of the PNG bytes
+IMAGE_FORMAT = "webp"     # fetch the WebP copies of the tiles (region-builder webp), a quarter of the PNG size
 ARTIFACTS = "../model-service/artifacts"                       # --prepare puts the model here, the image build copies it in
 NETWORK_PY = "../model-training/package/trainer/network.py"    # same model code as training, so preprocessing matches
 N_TEST = 50          # --test --service model checks this many validation cells
 TOLERANCE = 0.01     # training ran in float16 on a GPU, the service runs float32 on CPU, so scores differ a tiny bit
 BASELINE_MANIFEST = Path(__file__).resolve().parents[1] / "api-service" / "data" / "baselines" / "manifest.json"
-YARDSTICK_MIN_CELLS = 500   # the API's yardstick needs at least this many cells (api-service/api/yardstick.py MIN_CELLS)
+YARDSTICK_MIN_CELLS = 500   # must match MIN_CELLS in api-service/api/yardstick.py
 
-# Everything that differs between the three services
-#   invoker: who may call it, "allUsers" means public, otherwise the service account of the caller
-#   region / tag: only written when different from GCP_REGION / latest
-#   model: up to 6 instances, each with one L4 GPU (our quota is 6 L4 in us-east4); 8 CPUs and 32 GiB is Cloud Run's recommended
-#          size for an L4 (at least 4 and 16 GiB), the CPUs decode the aerial tiles for the GPU; each instance takes 8 requests at a
-#          time, so some batches download their tiles while the GPU scores others (16 was tried: an instance is already
-#          full at 8, each batch just took twice as long, and Cloud Run scaled out later)
-#   api: a single instance, so all users share one budget of MODEL_MAX_CONCURRENCY model calls; 20 requests at a time;
-#        8 GiB so the state network's tiles and joined graphs kept in memory (api/network.py: up to 400 tiles, about 1.8 GB,
-#        and 3 million nodes of graphs, about 2 GB) fit with room to spare: every region is routed on its network (memory
-#        is only billed while a request runs)
+# Per-service settings. invoker is who may call it, "allUsers" for public or else the caller's service account.
+# region and tag are only set when they differ from GCP_REGION and latest.
+# The model gets up to 6 instances with one L4 each, our quota in us-east4. 8 CPUs and 32 GiB is Cloud Run's recommended
+# size for an L4, and the CPUs decode the aerial tiles for the GPU. 8 requests per instance let some batches download
+# tiles while the GPU scores others. We tried 16, but an instance is already full at 8, so each batch just took twice
+# as long and Cloud Run scaled out later.
+# The API is a single instance, so all users share one MODEL_MAX_CONCURRENCY budget. 8 GiB fits the network tiles and
+# joined graphs it caches (api/network.py keeps up to 400 tiles, about 1.8 GB, and 3 million graph nodes, about 2 GB)
+# with room to spare. Memory is only billed while a request runs.
 SERVICES = {
     "model": dict(name="greenpath-model-service", cpu="8", memory="32Gi", max_instances=6, concurrency=8, timeout=300,
                   region="us-east4", gpu="nvidia-l4", tag="gpu",
@@ -71,7 +67,7 @@ SERVICES = {
 UPDATE_PATHS = ["template", "traffic", "ingress", "invoker_iam_disabled", "scaling"]
 
 
-# Where a service lives: its own region if it has one (the model is in us-east4), else GCP_REGION
+# A service's own region if it has one (the model is in us-east4), else GCP_REGION
 def parent(service):
     return f"projects/{GCP_PROJECT}/locations/{SERVICES[service].get('region', GCP_REGION)}"
 
@@ -102,7 +98,7 @@ def prepare(fs):
     print(f"model: gs://{src}/")
     if "val_mae" in cfg:
         print(f"val MAE {cfg['val_mae']:.4f} · acc ±0.10 {cfg['val_acc10']:.3f} · {len(cfg['targets'])} scores · best epoch {cfg['best_epoch']}")
-    else:       # a two-head (multitask) model: street-view head and aerial head, fused into the 15 scores (model-service/fusion.py)
+    else:       # multitask model with street-view and aerial heads, fused into the 15 scores (model-service/fusion.py)
         print(f"val MAE street {cfg['val_sv_mae']:.4f} · aerial {cfg['val_sat_mae']:.4f} · acc ±0.10 street "
               f"{cfg['val_sv_acc10']:.3f} · aerial {cfg['val_sat_acc10']:.3f} · {len(cfg['targets'])} head outputs · "
               f"best epoch {cfg['best_epoch']}")
@@ -117,7 +113,7 @@ def env_for(service, client, model_concurrency):
     if service == "frontend":
         return {"API_SERVICE_URL": client.get_service(name=full_name("api")).uri}
     model = client.get_service(name=full_name("model"))
-    # The API sends at most this many model calls at once, so the live model-service has to take them all at once
+    # The live model-service must be able to take every call the API may send at once
     budget = model_concurrency * SERVICES["api"]["max_instances"]
     capacity = model.template.scaling.max_instance_count * model.template.max_instance_request_concurrency
     if budget > capacity:
@@ -129,7 +125,7 @@ def env_for(service, client, model_concurrency):
             "RAG_SERVICE_URL": client.get_service(name=f"{PARENT}/services/greenpath-rag-service").uri,
             "LLM_PROVIDER": "gemini", "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
             "GEMINI_LOCATION": os.getenv("GEMINI_LOCATION", "global"),
-            # optional, from .env: the advisor's own model (one tuned to its way of speaking); the parser keeps GEMINI_MODEL
+            # optional, from .env: a separate advisor model tuned to its voice; the parser keeps GEMINI_MODEL
             **{key: os.environ[key] for key in ("ADVISOR_MODEL", "ADVISOR_LOCATION") if os.getenv(key)},
             # optional, from .env: without it the advisor computes sunset times itself
             **({"SUNSETHUE_API_KEY": os.environ["SUNSETHUE_API_KEY"]} if os.getenv("SUNSETHUE_API_KEY") else {}),
@@ -137,7 +133,7 @@ def env_for(service, client, model_concurrency):
             **({"TOMTOM_API_KEY": os.environ["TOMTOM_API_KEY"]} if os.getenv("TOMTOM_API_KEY") else {}),
             # optional, from .env: without it a clicked route shows no street photos (api/street_photos.py)
             **({"MAPILLARY_TOKEN": os.environ["MAPILLARY_TOKEN"]} if os.getenv("MAPILLARY_TOKEN") else {}),
-            # optional, from .env: the password of the GPU warm-up for live demos (api/gpu_warm.py); without it there is none
+            # optional, from .env: password for the GPU warm-up before live demos (api/gpu_warm.py); without it, no warm-up
             **({"GPU_WARM_PASSWORD": os.environ["GPU_WARM_PASSWORD"]} if os.getenv("GPU_WARM_PASSWORD") else {})}
 
 
@@ -159,15 +155,15 @@ def build_service(service, tag, env):
             scaling=run_v2.RevisionScaling(min_instance_count=0, max_instance_count=s["max_instances"]),
             max_instance_request_concurrency=s["concurrency"],
             timeout={"seconds": s["timeout"]},
-            # GPU: which card; no spare GPU kept in a second zone (needs less quota and costs less)
+            # no spare GPU in a second zone, which needs less quota and costs less
             node_selector=run_v2.NodeSelector(accelerator=gpu) if gpu else None,
             gpu_zonal_redundancy_disabled=True if gpu else None,
             containers=[run_v2.Container(
                 # all images are in the us-central1 Artifact Registry; Cloud Run in us-east4 pulls from there too
                 image=f"{GCP_REGION}-docker.pkg.dev/{GCP_PROJECT}/greenpath/{s['name']}:{tag or s.get('tag', 'latest')}",
                 ports=[run_v2.ContainerPort(container_port=8080)],
-                # cpu_idle: CPU (and billing) only while a request is running; Cloud Run requires it off with a GPU, so a GPU
-                # instance is billed while it is up (still 0 instances when idle). startup boost: extra CPU for faster cold starts
+                # cpu_idle bills CPU only while a request runs. Cloud Run requires it off with a GPU, so a GPU instance is
+                # billed for as long as it is up, though it still scales to 0 when idle. The startup boost speeds up cold starts.
                 resources=run_v2.ResourceRequirements(limits=limits, cpu_idle=not gpu, startup_cpu_boost=True),
                 env=[run_v2.EnvVar(name=k, value=v) for k, v in env.items()],
             )],
@@ -176,7 +172,7 @@ def build_service(service, tag, env):
     )
 
 
-# Who may call the service. Removes allUsers / allAuthenticatedUsers unless the service is public, keeps every other binding
+# Grant the invoker role. Public access is removed unless the service is meant to be public; other bindings are kept.
 def set_access(client, name, invoker):
     policy = client.get_iam_policy(request={"resource": name, "options": {"requested_policy_version": 3}})
     for binding in list(policy.bindings):
@@ -193,9 +189,9 @@ def set_access(client, name, invoker):
     client.set_iam_policy(request={"resource": name, "policy": policy})
 
 
-# --deploy: create or update one service from an image already pushed to Artifact Registry
-# tag None = the service's own tag in SERVICES (gpu for the model, latest for the rest)
-# model_concurrency None = as many calls as model-service takes at once (instances x requests per instance)
+# --deploy: create or update one service from an image already in Artifact Registry.
+# tag defaults to the service's own tag (gpu for the model, latest for the rest), and model_concurrency to as many
+# calls as model-service takes at once.
 def deploy(service, tag=None, model_concurrency=None):
     if service == "api":
         check_baseline_model()
@@ -235,8 +231,8 @@ def service_url(service, local):
 
 
 def check_baseline_model(health=None, local=False, fs=None):
-    """Deployment validation only; route requests never perform this comparison. Not local: the model's yardstick must
-    be in the bucket too (check_yardstick)."""
+    """Check that Model Service runs the model the routing baselines were built for. Deploy-time only.
+    Outside --local, also check the model's yardstick in the bucket."""
     try:
         manifest = json.loads(BASELINE_MANIFEST.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -260,16 +256,15 @@ def check_baseline_model(health=None, local=False, fs=None):
 
 
 def check_yardstick(run_id, training_id, fs=None):
-    """The API measures every ride, live or precomputed, against the model's own predictions on its training places
-    (api-service/api/yardstick.py): predictions.parquet in the model's training run, with the scores the Model Service
-    returns (config.json targets). Without it every ride with a preference fails."""
+    """Check the run's predictions.parquet, the yardstick the API measures every ride against (api/yardstick.py).
+    It needs every score the Model Service returns; without it every ride with a preference fails."""
     fs = fs or gcsfs.GCSFileSystem(token="google_default")
     src = f"{BUCKET}/results/{training_id}/final/{run_id}"
     if not fs.exists(f"{src}/predictions.parquet"):
         raise RuntimeError(f"Model {run_id} has no predictions.parquet in gs://{src}/, the yardstick the API measures rides "
                            "against. Deployment is not valid.")
     cfg = json.loads(fs.cat(f"{src}/config.json"))
-    # the scores the Model Service returns: a two-head model's fused 15 (config fusion outputs), else its targets
+    # a multitask model returns its fused scores, otherwise its plain targets
     targets = cfg["fusion"]["outputs"] if cfg.get("fusion") else cfg["targets"]
     frame = pd.read_parquet(io.BytesIO(fs.cat(f"{src}/predictions.parquet")))
     if missing := [t for t in targets if t not in frame.columns]:
@@ -281,7 +276,7 @@ def check_yardstick(run_id, training_id, fs=None):
     print(f"PASS: model {run_id} has its yardstick ({len(frame):,} validation cells with its {len(targets)} scores)", flush=True)
 
 
-# --test --service model: feature parity check. The service has to give the same scores as training did for 50 validation cells
+# --test --service model: the service must reproduce the training-time scores on N_TEST validation cells
 def test_model(fs, local):
     url, headers = service_url("model", local)
     health = requests.get(f"{url}/health", headers=headers, timeout=300)
@@ -307,8 +302,8 @@ def test_model(fs, local):
     print("PASS")
 
 
-# --test --service api|frontend: the API must stay private and serve TEST_REGION; --full also plans a ride for real
-# (Gemini, live scores from the model, route search)
+# --test --service api|frontend: the API must stay private and serve TEST_REGION. --full also plans a real ride with
+# Gemini and live model scores.
 TEST_REGION = "city_ma_greater_boston"
 TEST_RIDE = {"origin": {"lat": 42.3736, "lon": -71.1190}, "destination": {"lat": 42.3550, "lon": -71.0655},   # Cambridge Common to Boston Common
              "text": "A shady scenic ride by the water, avoid busy roads"}

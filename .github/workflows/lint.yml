@@ -1,5 +1,5 @@
-# Lint: the checks in .pre-commit-config.yaml (ruff with ruff.toml, YAML syntax, large files, private keys) on the whole
-# repo, for every push and pull request. The same file runs locally before each commit after `pre-commit install`.
+# Runs the pre-commit checks (ruff, YAML syntax, large files, private keys) on the whole repo for every push and PR.
+# The same .pre-commit-config.yaml runs locally before each commit after `pre-commit install`.
 name: Lint
 
 on:

@@ -1,8 +1,6 @@
 'use client';
-// The top right of the map: four menus in a row, like a map app's toolbar. The areas we cover (the map flies to the one
-// picked); the map style (Satellite, Map, Plain); the layers drawn over the map, each with a switch and, while it is on,
-// what its colours mean; and the heatmap of how well each place matches the ride. One menu is open at a time, under the
-// row, with a small notch pointing at its button.
+// The map's top-right toolbar: covered areas, map style, layers with their legends, and the match heatmap.
+// One menu is open at a time, under the row, with a notch pointing at its button.
 import { useEffect, useRef, useState } from 'react';
 import { Icon, Spinner } from './icons';
 import { Rows } from './MapCorner';
@@ -34,8 +32,8 @@ function MapStyle({ basemap, onPick }) {
     );
 }
 
-// The areas we cover, by name; the one the middle of the map is in has a check mark. Under them, every other state, locked:
-// pressed, one says it is still being built.
+// The covered areas by name, with a check on the one at the map's centre. Every other state is listed below as locked;
+// pressing one says it is coming soon.
 function Areas({ areas, here, onPick }) {
     const [asked, setAsked] = useState(null);       // the locked state last pressed
     if (!areas.length) return <p className="mb-empty"><Spinner />Loading the areas we cover…</p>;
@@ -148,9 +146,8 @@ function Heatmaps({ heat, scheme, setScheme }) {
     );
 }
 
-// heat: {on, available, onChange}: the heatmap can be switched once a ride is planned and its places are scored.
-// areas: the areas we cover ({region_id, name, bbox}); onArea(area): one was picked; whereNow(): the region_id of the area
-// the middle of the map is in, or null.
+// heat: {on, available, onChange}; the heatmap becomes available once a ride's places are scored.
+// areas: [{region_id, name, bbox}]. whereNow() returns the region_id at the map's centre, or null.
 export default function MapBar({ basemap, setBasemap, layers, onLayer, heat, scheme, setScheme, routeColours, areas = [], onArea, whereNow, mobile = false }) {
     const [open, setOpen] = useState(null);         // {id, width, right, notch, here}: the open menu, where it sits and where its notch points
     const bar = useRef(null);
@@ -168,13 +165,13 @@ export default function MapBar({ basemap, setBasemap, layers, onLayer, heat, sch
         return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
     }, [open]);
 
-    // Under its own button, its right edge lined up with the button's, moved back inside the window if it would leave it
+    // Open the menu under its button, right edges aligned, nudged back inside the window if needed
     function toggle(id, e) {
         const button = e.currentTarget.getBoundingClientRect(), row = bar.current.getBoundingClientRect();
         const width = Math.min(WIDTHS[id], window.innerWidth - 24);
         const right = Math.max(row.right - window.innerWidth + 12, Math.min(row.right - button.right, row.right - width - 12));
         const notch = row.right - right - (button.left + button.width / 2);
-        // As tall as the window allows, ending above the message box where the two would meet (wide screens)
+        // As tall as the window allows, but stopping above the message box if the two would overlap
         const top = row.bottom + 12, panelRight = row.right - right, panelLeft = panelRight - width;
         let limit = window.innerHeight - 16;
         const dock = bar.current.closest('.map-area')?.querySelector('.dock')?.getBoundingClientRect();
@@ -189,7 +186,7 @@ export default function MapBar({ basemap, setBasemap, layers, onLayer, heat, sch
         ['layers', 'layers', 'Layers', 'Layers'],
         ['heat', 'hex', 'Heatmaps', 'Heatmaps'],
     ];
-    // a phone has none of these: its map style and heatmap are in the layers sheet (MapOptions)
+    // Phones show none of this; their map style and heatmap are in the MapOptions sheet
     if (mobile) return null;
     return (
         <div className="map-bar" ref={bar}>

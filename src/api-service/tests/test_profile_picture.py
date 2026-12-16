@@ -1,5 +1,5 @@
-"""The rider's own profile picture: kept on their user document, only real small images, gone with the account. The
-database is faked (the database fixture of tests/test_rides.py, given to every test file by conftest.py)."""
+"""The rider's profile picture: stored on their user document, only small real images, removed with the account.
+Uses the Firestore fake from test_rides.py, which conftest.py shares with every test file."""
 import base64
 
 import pytest

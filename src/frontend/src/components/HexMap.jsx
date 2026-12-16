@@ -1,9 +1,7 @@
 'use client';
-// The map: satellite imagery, a calm vector street map (mapStyle.js, colours adjustable) or a plain grey map; place names
-// can be hidden on all three. On top: the H3 cells (drawn and animated by HexField), the start and end points and the
-// route lines. The selected route is coloured from its weakest stretch to its best (the heatmap's colours, routeHeat);
-// the other routes are solid colour (light on the dark imagery, deeper on the light maps). Lines grow from start to end
-// the first time they appear, thicken under the pointer, and report hover and click so the page can show the route's card.
+// The Leaflet map: a satellite, vector street (mapStyle.js) or plain grey basemap, with the H3 cells (HexField), the ride's
+// points and the route lines on top. The selected route can be coloured by its scores, and hovering or clicking a line is
+// reported so the page can show that route's card.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -15,25 +13,23 @@ import { spring, settleTime, springEasing, reducedMotion } from './spring';
 import { cutRoute, TRAFFIC_COLORS } from '@/lib/traffic.mjs';
 import { heatStretches } from '@/lib/route-heat.mjs';
 
-// Esri serves the same tiles from two hosts. Each allows a browser only 6 requests at a time, so the tiles are spread over
-// both ({s}: picked by the tile's place, so a tile always comes from the same host and stays cached)
+// Esri serves the same tiles from two hosts, and a browser allows only 6 requests per host at a time, so tiles are spread
+// over both. Leaflet picks {s} from the tile's position, so each tile always uses the same host and stays cached.
 const ESRI = 'https://{s}.arcgisonline.com/ArcGIS/rest/services';
 const ESRI_HOSTS = ['server', 'services'];
-// A coarse copy of the raster map lies under it, so a part of the map still loading shows blurred instead of empty (the
-// dark ground of the satellite map): from this zoom, made of tiles of that zoom (a few of them cover the window). It reaches
-// down to a city's scale, so a flight that rises out of the close zooms on its way (a route fitted, the tour) keeps it too
+// A coarse copy of the raster map sits underneath, so tiles still loading show blurred instead of empty. It is shown from
+// zoom UNDER_FROM using zoom UNDER_NATIVE tiles, which still covers a flight that passes through city scale.
 const UNDER_FROM = 9;
 const UNDER_NATIVE = 10;
-// MapLibre (about 1 MB) only draws the vector street map: it is loaded when that map is shown, or once the first tiles
-// are in, so switching to it stays quick
-// The credits (each map's sources must be named on it): shown this long when the map opens or changes style, then folded
-// into a small "i" that shows them again
+// Each map must credit its sources. The credits show this long when the map opens or changes style, then fold into an "i".
 const CREDITS_MS = 6000;
+// MapLibre (about 1 MB) only draws the vector street map. It loads when that map is shown, or once the first raster tiles
+// are in, so switching to it stays quick.
 let vectorLib = null;
 const loadVector = () => (vectorLib ||= import('@maplibre/maplibre-gl-leaflet').then(mod => mod.maplibreGL)
     .catch(error => { vectorLib = null; throw error; }));
-// street is a vector map whose names are text layers inside it; the raster maps get names from a separate tile layer.
-// fallback: the raster map shown if the vector style cannot be loaded.
+// The street map is vector, with place names as text layers inside it; the raster maps take names from a separate tile
+// layer. fallback is the raster map used if the vector style cannot be loaded.
 const BASEMAPS = {
     satellite: { base: `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, native: 19, tone: 'dark',
         labels: `${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`, labelsNative: 18 },
@@ -41,11 +37,9 @@ const BASEMAPS = {
     plain: { base: `${ESRI}/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`, native: 16, tone: 'light',
         labels: `${ESRI}/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, labelsNative: 16 },
 };
-// A phone: Leaflet loads tiles there only once the map has stopped, keeps two rows of them past the edges and fetches none
-// ahead, so a swipe (and its glide, up to a second and a half) showed the edges blank or blurred, and a swipe back fetched
-// and faded in again what had just been there. Here tiles come in as the map moves (every 100 ms at most), a ring of them
-// past the edges is fetched ahead (ahead: rings; not while zooming, when each level would fetch it), and the tiles left
-// behind are kept three rows further (a swipe back finds them; further away they come from the browser's cache, a day).
+// On phones Leaflet loads tiles only once the map stops and fetches none past the edges, so a swipe showed blank edges
+// and a swipe back reloaded what had just been there. Here tiles load while moving (every 100 ms at most), `ahead` rings
+// past the edges are prefetched except while zooming, and three extra rows of old tiles are kept for a swipe back.
 const PHONE_TILES = { updateWhenIdle: false, updateInterval: 100, keepBuffer: 3 };
 const Tiles = L.TileLayer.extend({
     getEvents() {
@@ -63,28 +57,24 @@ const Tiles = L.TileLayer.extend({
 });
 const tileOptions = phone => (phone ? { ...PHONE_TILES, ahead: 1 } : {});
 
-// The raster maps' place names are pictures of text, and transparent: a tile of another zoom level kept while the new ones
-// load shows through them. Leaflet keeps tiles up to five levels away for that; for the names only the next level up or
-// down stands in (as for a one-step zoom), since from further away the text would be drawn 4 to 32 times too big or small.
+// Raster place names are transparent images of text, so a placeholder tile from another zoom shows through them. Leaflet
+// keeps placeholders up to five levels away; names allow only one, since text from further off is 4 to 32 times too big
+// or small.
 const NamesLayer = Tiles.extend({
     _retainParent(x, y, z, minZoom) { return L.TileLayer.prototype._retainParent.call(this, x, y, z, Math.max(minZoom, z - 1)); },
     _retainChildren(x, y, z, maxZoom) { L.TileLayer.prototype._retainChildren.call(this, x, y, z, Math.min(maxZoom, z + 1)); },
 });
 
-// On a touch screen the map moves on after the fingers leave it, as a maps app's does (a mouse keeps Leaflet's own short
-// glide, as before: the map options below).
-// A drag let go while moving carries on at the finger's speed and slows smoothly to a stop, over about a second and a half;
-// a fast throw goes far. Leaflet's own glide starts at half the finger's speed and slows at a steady rate, so it
-// stopped short. The speed is read from the moves' own times (when the finger was there, not when the page got round to
-// them), so a busy frame that hands over several moves at once cannot turn a short drag into a throw.
-// A pinch let go while still opening or closing goes on that way a little, up to a level more, about where the fingers
-// were. Leaflet's pinch stopped where the fingers left it.
-const FLING_GLIDE = 450, FLING_CURVE = 3, FLING_MAX = 6;   // ms of glide per unit of speed (distance = speed × this); its ease-out power; px per ms at most
-const PINCH_CARRY = 120;                                    // ms: a pinch goes on as far as its speed would take it in this long
+// Touch gestures that carry on after the fingers lift, like a native maps app; a mouse keeps Leaflet's own glide.
+// A released drag keeps the finger's speed and eases to a stop over about 1.5 s, where Leaflet's glide starts at half
+// speed and stops short. Speed comes from the events' own timestamps, so a busy frame that delivers several moves at
+// once cannot turn a short drag into a throw. A released pinch carries on up to one more level around the fingers.
+const FLING_GLIDE = 450, FLING_CURVE = 3, FLING_MAX = 6;   // ms of glide per px/ms of speed; ease-out power; max speed in px/ms
+const PINCH_CARRY = 120;                                    // ms; a pinch carries on as far as its speed would go in this time
 function flingAndCarry(m) {
     let trail = [], touch = false;
-    // which hand moves the map: a finger gets this fling (and a double tap a whole level in), a mouse Leaflet's own glide
-    // and half a level, as before. Both options are read by Leaflet when the drag ends or the double click comes.
+    // A finger gets this fling and a whole level per double tap; a mouse gets Leaflet's glide and half a level.
+    // Leaflet reads both options when the drag ends or the double click arrives.
     m.getContainer().addEventListener('pointerdown', e => {
         touch = e.pointerType === 'touch';
         m.options.inertia = !touch;
@@ -112,8 +102,8 @@ function flingAndCarry(m) {
         const speed = velocity.distanceTo([0, 0]);
         if (speed < 0.25) return;
         if (speed > FLING_MAX) velocity = velocity.multiplyBy(FLING_MAX / speed);
-        // panBy moves the view, the opposite way to the map; its ease-out starts at distance × power / duration, which
-        // is the finger's speed. It stops at the top and bottom of the world (maxBounds), as a drag does.
+        // panBy moves the view, opposite to the map. Its ease-out starts at distance × power / duration, which equals the
+        // finger's speed, and maxBounds stops it at the top and bottom of the world like a drag.
         const offset = m._limitOffset(velocity.multiplyBy(-FLING_GLIDE).round(), m.options.maxBounds);
         if (offset.x || offset.y) m.panBy(offset, { animate: true, duration: (FLING_GLIDE * FLING_CURVE) / 1000, easeLinearity: 1 / FLING_CURVE, noMoveStart: true });
     });
@@ -126,7 +116,7 @@ function flingAndCarry(m) {
         while (pinch.length > 2 && now - pinch[0][0] > 100) pinch.shift();
     });
     const handler = m.touchZoom, end = handler._onTouchEnd;
-    // Leaflet binds this when a pinch starts and ends it at the zoom and centre it leaves in _zoom and _center
+    // Leaflet binds this when a pinch starts and ends the pinch at this._zoom and this._center, so adjust those
     handler._onTouchEnd = function (...args) {
         const span = this._zooming && this._moved ? recent(pinch, performance.now()) : null;
         pinch.length = 0;
@@ -134,7 +124,7 @@ function flingAndCarry(m) {
             const [[t0, z0], [t1, z1]] = span;
             const more = Math.max(-1, Math.min(1, ((z1 - z0) / (t1 - t0)) * PINCH_CARRY));
             const from = this._zoom, to = m._limitZoom(from + more);
-            // keep the place under the fingers where it is: the same offset from the centre at the new zoom
+            // Keep the place under the fingers fixed: the same offset from the centre at the new zoom
             const offset = m.project(this._pinchStartLatLng, from).subtract(m.project(this._center, from));
             this._center = m.unproject(m.project(this._pinchStartLatLng, to).subtract(offset), to);
             this._zoom = to;
@@ -149,8 +139,8 @@ const subscribeVisibility = callback => {
     return () => document.removeEventListener('visibilitychange', callback);
 };
 
-// Which way a route runs: small chevrons along the selected line, a fixed number of pixels apart at any zoom (redrawn when
-// the zoom changes), each turned to the way the line heads there (measured over a few pixels, so a kink does not twist it)
+// Direction chevrons along the selected route, ARROW_GAP pixels apart at any zoom. Each is aimed along the line over a
+// few pixels, so a kink does not twist it.
 const ARROW_GAP = 90, ARROW_SIZE = 4.5;
 function chevrons(map, path) {
     const pts = path.map(p => map.latLngToLayerPoint(p));
@@ -181,11 +171,9 @@ function chevrons(map, path) {
 }
 const pointKey = p => (p ? `${p.lat},${p.lng}` : '');
 
-// Grow lines from the start of a route to its end: the drawn part of the path follows a critically damped spring (no
-// overshoot, so it never runs past the end) and the width settles with a little bounce. The path itself is extended
-// frame by frame, so a dashed line is dashed from the first moment. While the map zooms or flies the growth waits:
-// redrawing a line mid-flight would place it at the new zoom inside a layer Leaflet is still scaling, so it would
-// drift off its start and end. Returns a function that stops the growth.
+// Grow route lines from start to end on a critically damped spring, so they never run past the end. The path is extended
+// frame by frame, so dashes show from the first moment. Growth pauses while the map zooms, since a line redrawn inside a
+// layer Leaflet is still scaling drifts off the route. Returns a function that stops the growth.
 function grow(map, layers, path, delay) {
     if (reducedMotion() || path.length < 2) return () => {};
     const points = path.map(p => L.latLng(p));
@@ -229,9 +217,9 @@ function grow(map, layers, path, delay) {
     return () => { cancelAnimationFrame(frame); finish(); for (const layer of layers) layer.setLatLngs(points); };
 }
 
-// A start or end point pops in from a smaller size with a light bounce; a stop's pin drops in onto its tip
+// Pop a point in with a light bounce, or drop a pin in onto its tip
 function pop(layer, drop = false) {
-    // a marker's own element is placed by Leaflet's transform: its inner mark is what grows
+    // Leaflet positions a marker's element with a transform, so animate its inner mark instead
     const el = layer instanceof L.Marker ? layer.getElement?.()?.firstElementChild : layer.getElement?.();
     if (!el?.animate || reducedMotion()) return;
     el.style.transformBox = 'fill-box';
@@ -241,10 +229,9 @@ function pop(layer, drop = false) {
         : [{ transform: 'scale(0.6)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: s.duration, easing: s.easing });
 }
 
-// A point on the map: a glossy pin standing on its tip, with a soft shadow on the ground, and a white disc in its head. A
-// stop's pin is in the stops' palette with its number on the disc, in a deeper shade of that colour (readable on the white,
-// amber too); the start and the destination are smaller pins in their colours (as in the fields), a dot of it on the disc.
-// The shine is white over any colour, so every pin can share it.
+// Map pins: a glossy pin with a ground shadow and a white disc in its head. A stop shows its number in a deeper shade of
+// its colour, so amber stays readable; start and destination are smaller pins with a coloured dot. The shine gradient is
+// white over any colour, so every pin shares it.
 const deeper = (hex, k = 0.42) => `#${[1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - k)).toString(16).padStart(2, '0')).join('')}`;
 const pinHtml = (colour, label, [w, h]) => `<span class="pin-body"><svg viewBox="0 0 28 40" width="${w}" height="${h}" aria-hidden="true">`
     + '<defs><radialGradient id="pin-shine" cx="34%" cy="26%" r="70%"><stop offset="0" stop-color="#fff" stop-opacity="0.6"/>'
@@ -254,12 +241,12 @@ const pinHtml = (colour, label, [w, h]) => `<span class="pin-body"><svg viewBox=
     + (label == null ? `<circle cx="14" cy="14" r="3.75" fill="${colour}"/>`
         : `<text x="14" y="14.6" text-anchor="middle" dominant-baseline="central" fill="${deeper(colour)}">${label}</text>`)
     + '</svg></span><span class="pin-ground"></span>';
-const STOP_PIN = [30, 43], END_PIN = [24, 34];      // on screen; the tip is at 38/40 of the height
+const STOP_PIN = [30, 43], END_PIN = [24, 34];      // px; the tip is at 38/40 of the height
 const pinIcon = (colour, label, size, extra) => L.divIcon({
     className: label == null ? 'map-pin end-pin' : 'map-pin', html: pinHtml(colour, label, size) + extra,
     iconSize: size, iconAnchor: [size[0] / 2, Math.round((size[1] * 38) / 40)],
 });
-// The words over a point: its name (shown on a tap, or with the mouse over it), and how to move it
+// Tooltip over a point: its name on tap or hover, and how to move it
 const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const holdTip = name => '<em class="hold-tip">' + (name ? `<b class="tip-name">${escapeHtml(name)}</b>` : '')
     + '<span class="tip-mouse">Drag to move</span><span class="tip-touch">Hold to move</span></em>';
@@ -267,29 +254,21 @@ const DRAG_PX = 3;            // a mouse moving a point this far carries it
 const HOLD_MS = 200;          // a finger held this long on a point picks it up
 const HOLD_SLOP_PX = 10;      // a finger moving further before that pans the map instead
 
-// scan: {key, cells, route} the cells to scan around the shortest route ([[lat, lng], ...]); a new key starts afresh.
-// values: {h3_index: match 0..1 or null}, growing as predictions arrive. heat: off | scan | settle | shown | hidden;
-// onHeatSettled(): the scan finished and the heatmap faded by itself.
-// points: {origin, destination, via: [...]} as {lat, lng} or null (a stop not set yet is null); onPick(latlng): the map was clicked.
-// onPointMove(which, {lat, lng}) or null: a point was held and dragged there (returns false if it cannot go there); while
-// it is null the points cannot be picked up.
-// routes: route options (GeoJSON LineStrings, [lon, lat]); selected: the pinned route (drawn on top), chosen: the route
-// the conversation is about (the others are dimmed).
-// onRouteHover(kind or null, latlng), onRouteSelect(kind, latlng): the pointer is over / clicked a route line, at the
-// nearest point on it. me: {lat, lng, accuracy, heading} the rider's own position (a blue dot with the accuracy around it and
-// a cone for the way they face; heading null draws no cone) or null; onMeCentred(bool): the rider is (not) in the middle of the open
-// part of the map, reported whenever the map stops moving or the rider moves. shots: [{lat, lng, photo}] places on the selected
-// route with a street photo (a dot with the photo above it; photo: {thumb, link, captured_at}); onShot(shot): one was clicked
-// (the page opens it in the street viewer). viewer: {lat, lng, compass} where the photo in the street viewer was taken, or
-// null. changed: stretches ([[lat, lng], ...]) where a changed route leaves the original, lit up underneath. routeHeat: colour the selected route by the scores in `values` (with `colors`), against its own range (route-heat.mjs). overlay(project): HTML drawn over the map; project(latlng) gives the pixel position.
-// areas: [[[lat, lng], ...], ...] outlines of the supported areas (a state's shape, or a box), one ring each. onCentre(latlng): the map stopped moving
-// with its middle there. focus: {key, points, settle?, ifHidden?, glide?}; the map flies to the points each time the key changes
-// (with settle, it only adjusts: it is already close; with ifHidden, only when one of them is out of sight; with glide, it
-// glides there that slowly (s), even close by: the tour's moves, slow enough to follow).
-// inset: {top, right, bottom, left} pixels covered by panels. routeColours: routePalette() of the colours chosen in
-// Settings. zoomRef: given {zoomIn, zoomOut} for the zoom buttons in the corner. simplified: a phone; the map rests while
-// the app is in the background, and a ride's points are flown to only when there is room for them. Its animations (the
-// heat growing and fading, the routes drawing, the points dropping) are the same as on a computer. paused: covered.
+// scan {key, cells, route} sets the cells to score around the shortest route; a new key starts afresh. values maps
+// h3_index to a 0..1 match and grows as predictions arrive. heat (off, scan, settle, shown, hidden) drives the cells.
+// points {origin, destination, via} hold {lat, lng} or null. onPointMove(which, latlng) returns false to refuse a drop;
+// without it the points cannot be dragged.
+// routes are GeoJSON LineStrings in [lon, lat]. selected is the pinned route, drawn on top; chosen is the route the
+// conversation is about, and the others are dimmed. onRouteHover and onRouteSelect get the kind and the nearest point.
+// me {lat, lng, accuracy, heading} is the rider, with no cone when heading is null. onMeCentred(bool) reports whether the
+// rider is in the middle of the open map, each time the map stops or the rider moves.
+// shots are street photos along the selected route, opened with onShot; viewer {lat, lng, compass} marks the photo open
+// in the street viewer. changed holds the stretches where an edited route leaves the original. routeHeat colours the
+// selected route by values, against its own range. overlay(project) draws HTML over the map at project(latlng) pixels.
+// focus {key, points, settle, ifHidden, glide} frames the points each time key changes. settle only adjusts a close
+// view, ifHidden moves only if a point is out of sight, and glide is a slow flight time in seconds for the tour.
+// inset {top, right, bottom, left} is the pixels covered by panels. simplified means a phone: the map rests in the
+// background and rides are flown to only when there is room. paused means the map is covered.
 export default function HexMap({
     scan, values, heat, onHeatSettled, colors, points, onPick, routes, changed, selected, chosen, onRouteHover, onRouteSelect,
     onPointMove, faded, basemap, reach, me, onMeCentred, shots, onShot, viewer, routeHeat, labels, mapColours, areas, onCentre, focus,
@@ -303,23 +282,23 @@ export default function HexMap({
     const field = useRef(null);
     const renderers = useRef({});
     const markers = useRef({ group: null, origin: '', destination: '', via: [] });
-    const grab = useRef(false);                     // a point is pressed or carried: the points are not drawn again under it
-    const drawLatest = useRef(null);                // draws the points as they are now (once a point is let go)
-    const tipped = useRef(null);                    // the point whose name a tap shows, and until when: { key, until }
+    const grab = useRef(false);                     // a point is pressed or dragged, so don't redraw the points under it
+    const drawLatest = useRef(null);                // redraws the points once a dragged point is let go
+    const tipped = useRef(null);                    // { key, until } of the point whose name a tap is showing
     const lines = useRef({ group: null, drawn: new Set(), stops: [] });
-    const placed = useRef(false);               // the map has a view (set by the first fit or the first focus)
+    const placed = useRef(false);               // the map has a view, from the first fit or focus
     const focusedKey = useRef(null);            // the focus the map was last sent to
-    const focusMoving = useRef(false);          // the map is gliding or flying to a focus (until it comes to rest)
+    const focusMoving = useRef(false);          // gliding or flying to a focus, until moveend
     const latest = useRef({});
     latest.current = { me, onMeCentred, onPick, onHeatSettled, onRouteHover, onRouteSelect, onPointMove, onShot, onCentre, values, heat, inset, colors, labels, mapColours, areas, paused, simplified };
     const [view, setView] = useState(0);        // bumps when the map moves, so the overlay follows
     const [zooming, setZooming] = useState(false);
-    const [streetFailed, setStreetFailed] = useState(false);   // the vector street map could not load: Esri's raster stands in
+    const [streetFailed, setStreetFailed] = useState(false);   // the vector street map failed, so Esri's raster stands in
     const [creditsOpen, setCreditsOpen] = useState(true);
     const creditsTimer = useRef(0);
 
-    // The first view shows all the supported areas, once the map has a size and the areas are known (unless a route was
-    // focused first). Reads refs only, so the resize observer can keep the copy of the first render.
+    // Fit all supported areas as the first view once the map has a size, unless a route was focused first. Reads refs
+    // only, so the resize observer can keep the first render's copy.
     function showAreas() {
         const m = map.current, all = latest.current.areas, i = latest.current.inset || {};
         if (!m || latest.current.paused || placed.current || !all?.length || !container.current?.clientWidth) return;
@@ -327,8 +306,8 @@ export default function HexMap({
         placed.current = true;
     }
 
-    // Is the rider in the middle of the open part of the map (the part not covered by panels)? Reads refs only. The map
-    // has no view until the areas or a ride place it, and the first fix can come before that (location allowed already).
+    // Whether the rider is in the middle of the map area not covered by panels. Reads refs only. The first fix can arrive
+    // before the map has a view, which counts as not centred.
     function reportCentred() {
         const m = map.current, who = latest.current.me, size = m?.getSize();
         if (!m || !m._loaded || !who || !size?.x) { latest.current.onMeCentred?.(false); return; }
@@ -338,18 +317,16 @@ export default function HexMap({
     }
 
     useEffect(() => {
-        // inertia (a mouse; a finger gets the fling below, flingAndCarry): Leaflet works out the glide after a drag from the
-        // last pointer moves; when a busy frame squeezes those together the speed comes out huge and a short drag throws
-        // the map far away, so it is capped. zoomDelta: half a level for a double click (a whole one for a double tap,
-        // flingAndCarry). wheelPxPerZoomLevel: a notch of a mouse wheel is about half a level (Leaflet divides a Mac's wheel
-        // by three times the pixel ratio, so at 90 a notch was a quarter of a level and took several to zoom). maxBounds: the world cannot be dragged off the top or bottom (sideways it repeats, as on any web map)
+        // Mouse inertia is capped: a busy frame can squeeze the last moves together and make a short drag throw the map
+        // far. A wheel notch is about half a level; Leaflet divides a Mac's wheel by 3x the pixel ratio, so at 90 a notch
+        // was only a quarter. maxBounds stops the world being dragged off the top or bottom. Touch is in flingAndCarry.
         const m = L.map(container.current, {
             zoomControl: false, attributionControl: false, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 30, inertiaMaxSpeed: 600, inertiaDeceleration: 3400,
             maxBounds: L.latLngBounds([-85.05, -1e5], [85.05, 1e5]), maxBoundsViscosity: 1,
         });
         flingAndCarry(m);
-        // Zoomed out no further than the world filling the map's height: past that it shrank into a strip with grey
-        // above and below and copies of it side by side. The world is 256 px tall at zoom 0, twice that each level up.
+        // Don't zoom out past the world filling the map's height, or it shrinks into a strip with grey above and below.
+        // The world is 256 px tall at zoom 0 and doubles each level.
         const fitWorld = () => {
             const height = m.getSize().y;
             if (height) m.setMinZoom(Math.max(0, Math.ceil(Math.log2(height / 256) * 4) / 4));
@@ -359,8 +336,8 @@ export default function HexMap({
         // Panes keep the order labels < cells < routes < markers however late each layer is added
         m.createPane('labels').style.zIndex = 300;
         m.getPane('labels').style.pointerEvents = 'none';
-        // A zoom of more than one level at once (a ride opened nearby, a flight to another place) would blow the names up
-        // with the map as it moves: they are put away until it stops, and the new level's names fade in as they load
+        // Hide place names during zooms of more than one level, which would blow them up mid-animation; the new level's
+        // names fade in as they load
         const names = m.getPane('labels');
         m.on('zoomanim', e => { if (Math.abs(e.zoom - m.getZoom()) > 1) names.classList.add('names-away'); });
         m.on('zoom', e => { if (e.flyTo) names.classList.add('names-away'); });
@@ -372,8 +349,8 @@ export default function HexMap({
             routes: L.svg({ pane: 'routes', padding: 0.4 }),
             markers: L.svg({ pane: 'markers', padding: 0.4 }),
         };
-        // A flight only scales the drawn lines until it lands, so a route flown into would swell many times its width:
-        // during a flight the lines are redrawn at the current zoom every few frames, so they keep their width
+        // During flyTo Leaflet only scales the SVG, so routes would swell to many times their width. Redraw them at the
+        // current zoom every 50 ms instead.
         let redrawn = 0;
         m.on('zoom', e => {
             if (!e.flyTo || performance.now() - redrawn < 50) return;
@@ -390,7 +367,7 @@ export default function HexMap({
         m.on('move zoom viewreset resize', bump);
         m.on('zoomanim', () => setZooming(true));
         m.on('zoomend', () => { setZooming(false); bump(); });
-        // Re-measure when the window changes (the first time the map has a size, it may show the areas)
+        // Re-measure on resize; the first real size may also fit the areas
         const observer = new ResizeObserver(() => {
             if (latest.current.paused) return;
             m.invalidateSize();
@@ -406,14 +383,14 @@ export default function HexMap({
         field.current?.setPresentation({ paused });
         const m = map.current;
         if (paused) {
-            // a flight to a ride that is cut short here never got there: it is flown again once the map shows
+            // a flight cut short here is flown again once the map shows
             if (focusMoving.current) focusedKey.current = null;
             m?.stop();
             if (layers.current.base?.vector) layers.current.base.getMaplibreMap()?.stop();
             lines.current.stops.forEach(stop => stop());
         } else { m?.invalidateSize({ pan: false }); showAreas(); }
-        // Covered, the map's own animations wait (a mark pulsing, a line fading in). CSS transitions are left to run: they
-        // are Leaflet's zoom (a quarter of a second), and one held mid-way leaves a layer of names scaled up over the next
+        // While covered, pause the map's own animations. CSS transitions keep running: they are Leaflet's 0.25 s zoom, and
+        // one held mid-way leaves a scaled-up layer of names over the next.
         const animations = (container.current?.getAnimations?.({ subtree: true }) || []).filter(animation => !(window.CSSTransition && animation instanceof CSSTransition));
         animations.forEach(animation => { if (paused) animation.pause(); });
         return () => { animations.forEach(animation => { if (animation.playState === 'paused') animation.play(); }); };
@@ -430,8 +407,8 @@ export default function HexMap({
         return () => outlines.remove();
     }, [areas]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-    // The basemap. The vector map is painted with the chosen colours before it is created (so it never flashes the
-    // style's own colours); if its style cannot be loaded, the raster street map stands in.
+    // The basemap. The vector map is painted with the chosen colours before it is created, so it never flashes the
+    // style's defaults; if its style cannot be loaded, the raster street map stands in.
     useEffect(() => {
         const m = map.current;
         if (!m) return undefined;
@@ -442,12 +419,11 @@ export default function HexMap({
         layers.current.under?.remove();
         layers.current.under = null;
         const raster = url => {
-            // fixed order (the map may have no view yet, when bringToBack does nothing): the coarse copy under the map
-            // (the coarse copy: one or two tiles cover the window, nothing to fetch ahead)
+            // Fixed zIndex, since bringToBack does nothing before the map has a view. The coarse layer needs no prefetch.
             const phone = latest.current.simplified;
             layers.current.under = L.tileLayer(url, { subdomains: ESRI_HOSTS, minZoom: UNDER_FROM, maxNativeZoom: UNDER_NATIVE, maxZoom: 19, zIndex: 0, ...(phone && PHONE_TILES) }).addTo(m);
             layers.current.base = new Tiles(url, { subdomains: ESRI_HOSTS, maxNativeZoom: style.native, maxZoom: 19, zIndex: 1, ...tileOptions(phone) }).addTo(m);
-            // the street map's code is fetched once this map's first tiles are in (it is not needed to show them)
+            // prefetch MapLibre once the first raster tiles are in
             if (!vectorLib) layers.current.base.once('load', () => {
                 const fetchVector = () => loadVector().catch(() => {});
                 if (window.requestIdleCallback) window.requestIdleCallback(fetchVector, { timeout: 5000 }); else setTimeout(fetchVector, 1000);
@@ -466,7 +442,7 @@ export default function HexMap({
         return () => { cancelled = true; };
     }, [basemap, simplified]);
 
-    // Place names: the vector map hides its text layers; the raster maps add or drop a label tile layer
+    // Place names. The vector map toggles its text layers; the raster maps add or drop a label tile layer.
     useEffect(() => {
         const m = map.current;
         if (!m) return;
@@ -480,7 +456,7 @@ export default function HexMap({
             ...tileOptions(simplified) }).addTo(m);
     }, [basemap, labels, mapColours, simplified]);
 
-    // The cells: a new scan replaces them; predictions colour them; the heat mode drives the animation
+    // The H3 cells. A new scan replaces them, predictions colour them, and the heat mode drives the animation.
     useEffect(() => {
         field.current?.setScan(scan);
         field.current?.setValues(latest.current.values || {});
@@ -490,9 +466,8 @@ export default function HexMap({
     useEffect(() => { field.current?.setMode(heat); }, [heat]);
     useEffect(() => { field.current?.setColors(colors); }, [colors]);
 
-    // A panel opening on the left (or closing) shifts the open part of the map: slide the map by half as much, so what
-    // was in the middle of the open part stays in its middle. If the same change also flies to a route (which already
-    // frames it in the open part), the slide is skipped: two camera moves at once make the map judder.
+    // When a left panel opens or closes, pan by half the change so the middle of the open map stays put. Skip it if a
+    // flight to a route just started, since two camera moves at once make the map judder.
     const insetLeft = inset?.left ?? 0;
     const lastLeft = useRef(insetLeft);
     const flewAt = useRef(0);
@@ -507,13 +482,11 @@ export default function HexMap({
         return () => cancelAnimationFrame(frame);
     }, [insetLeft]);
 
-    // A phone: the conversation (or the keyboard under it) rising or going down shifts the open part of the map the same
-    // way, so the map slides up (or down) by half as much and what was in the middle of the open part stays in its middle,
-    // moving with the card. While the map flies to a route it is left to land, then framed again for the new open part
-    // (flown: the inset the flight framed for). Covered (the card at its highest), the map rests and slides once it shows.
+    // The same on a phone, vertically, as the conversation card or keyboard rises and falls. A flight in progress is
+    // left to land and then refitted for the new inset; while covered, the map waits and slides once it shows.
     const insetBottom = simplified ? inset?.bottom ?? 0 : 0;
     const lastBottom = useRef(insetBottom);
-    const flown = useRef(null);         // {bounds, room, bottom}: the last focus flown to
+    const flown = useRef(null);         // {bounds, room, bottom} of the last focus flown to
     useEffect(() => {
         const m = map.current;
         if (!simplified || paused) return undefined;
@@ -544,21 +517,19 @@ export default function HexMap({
         return () => circle.remove();
     }, [reach?.lat, reach?.lng, reach?.radius_m, basemap]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Pick a point up and move it: a mouse carries it as soon as it moves; a finger holds it HOLD_MS first (moving before that
-    // pans the map, as usual). Where it is let go it moves to (the page plans again, even while it is still planning: the last
-    // place wins). A tap on it does nothing (it does not drop another point).
+    // Drag a point to move it. A mouse picks it up on the first move; a finger must hold HOLD_MS first, and moving sooner
+    // pans the map. Each drop replans and the last one wins. A tap on a point never drops another point.
     function holdToMove(marker, which) {
         const el = marker.getElement();
         if (!el) return;
         el.classList.add('point-hold');
         el.addEventListener('click', e => e.stopPropagation());
-        // Leaflet drags the map from the touch events on a touch screen (iOS), not the pointer ones: a finger on the point
-        // must not reach it, or the map pans under the point instead of the point moving (the pointer handler pans it)
+        // On iOS Leaflet pans from touch events, not pointer events, so stop them here or the map pans under the point
         el.addEventListener('touchstart', e => { if (latest.current.onPointMove) e.stopPropagation(); }, { passive: true });
         el.addEventListener('pointerdown', e => {
             const m = map.current;
             if (!m || !latest.current.onPointMove || (e.pointerType === 'mouse' && e.button !== 0) || grab.current) return;
-            e.stopPropagation();                    // not the map's own drag: this pointer is the point's now
+            e.stopPropagation();                    // this pointer now belongs to the point, not the map drag
             e.preventDefault();
             el.setPointerCapture?.(e.pointerId);
             grab.current = true;
@@ -571,7 +542,7 @@ export default function HexMap({
                 el.dataset.held = 'lifted';
                 marker.setZIndexOffset(1000);
                 m.getContainer().classList.add('point-dragging');
-                // where on the point it was taken, so it does not jump under the pointer
+                // keep the grab offset so the point does not jump under the pointer
                 offset = m.latLngToContainerPoint(from).subtract(m.mouseEventToContainerPoint({ clientX: last.x, clientY: last.y }));
                 if (!mouse) navigator.vibrate?.(8);
             };
@@ -610,7 +581,7 @@ export default function HexMap({
                     }
                     marker.setLatLng(from);
                 } else if (mode === 'wait' && ev.type === 'pointerup' && !mouse) {
-                    // a tap on a touch screen: its name, and how to move it
+                    // a tap on a touch screen shows its name and how to move it
                     tipped.current = { key: pointKey(from), until: Date.now() + 2600 };
                     showTip(el, tipped.current.until);
                 }
@@ -622,8 +593,8 @@ export default function HexMap({
         });
     }
 
-    // The name on a tapped point, until `until`. The points are drawn anew whenever any of them changes (a new fix of the
-    // rider's place, a name found), so the label is put back on the new marker of the same point
+    // Show a tapped point's name until `until`. Points are redrawn whenever any of them changes, so drawPoints puts the
+    // tip back on the new marker.
     function showTip(el, until) {
         const left = until - Date.now();
         if (!el || left <= 0) return;
@@ -638,14 +609,13 @@ export default function HexMap({
         if (!m) return;
         const previous = markers.current;
         previous.group?.remove();
-        // Markers (not circle markers): the vector layer is scaled while the map flies and redrawn only once it stops, so a
-        // dot sized in pixels on it swells to a huge disc on a long zoom (to the rider, from the whole state)
+        // Markers, not circle markers: the vector layer is only scaled during a flight, so a pixel-sized dot on it swells
+        // into a huge disc on a long zoom
         const tip = p => (movable ? holdTip(p.name || (p.here ? 'Your location' : 'Dropped pin')) : '');
         const end = (p, color) => L.marker(p, { pane: 'markers', interactive: false, keyboard: false, icon: pinIcon(color, null, END_PIN, tip(p)) });
         const origin = points?.origin && end(points.origin, ROUTE_LINES.light.shortest);
         const destination = points?.destination && end(points.destination, ROUTE_LINES.light.preferred);
-        // the stops are pins with their number and colour (amber to blue), as in the fields; an empty stop keeps its place,
-        // so the numbers stay
+        // Stops are numbered pins coloured amber to blue, as in the fields. An empty stop keeps its slot so numbers stay.
         const pin = (p, i) => L.marker(p, {
             pane: 'markers', interactive: false, keyboard: false,
             icon: pinIcon(stopColour(i), i + 1, STOP_PIN, tip(p)),
@@ -660,7 +630,7 @@ export default function HexMap({
             const again = t && t.until > Date.now() && [origin, destination, ...stops].find(mk => mk && pointKey(mk.getLatLng()) === t.key);
             if (again) showTip(again.getElement(), t.until);
         }
-        // a point that appears (or moves) pops in; one just dragged there is already in place
+        // new or moved points pop in; one just dragged there is already in place
         const dropped = previous.dropped;
         const stopKeys = (points?.via || []).map(p => pointKey(p));
         const fresh = (p, before) => pointKey(p) !== before && pointKey(p) !== dropped;
@@ -673,7 +643,7 @@ export default function HexMap({
     }
     drawLatest.current = drawPoints;
     useEffect(() => {
-        // a point in the hand is not taken from under it: the points are drawn once it is let go
+        // don't redraw under a held point; it redraws once let go
         if (grab.current) { markers.current.stale = true; return; }
         drawPoints();
     }, [points, movable, paused]);  // eslint-disable-line react-hooks/exhaustive-deps
@@ -690,7 +660,7 @@ export default function HexMap({
                 className: 'me-icon', iconSize: [64, 64], iconAnchor: [32, 32],
                 html: '<div class="me"><i class="me-beam"></i><i class="me-dot"></i></div>',
             });
-            const marker = L.marker([me.lat, me.lng], { pane: 'markers', icon, interactive: false, keyboard: false, zIndexOffset: -1000 });   // under the pins: a start set to it stands on it
+            const marker = L.marker([me.lat, me.lng], { pane: 'markers', icon, interactive: false, keyboard: false, zIndexOffset: -1000 });   // below the pins, so a start set here stands on it
             const halo = L.circle([me.lat, me.lng], {
                 pane: 'markers', renderer: renderers.current.markers, radius: me.accuracy || 1, interactive: false,
                 stroke: false, fillColor: '#1a73e8', fillOpacity: 0.14,
@@ -725,7 +695,7 @@ export default function HexMap({
             const img = document.createElement('img');
             img.alt = 'Street photo along the route';
             img.width = 120; img.height = 80; img.draggable = false;
-            // a panorama is the whole way round: the card shows its middle (a quarter of it across, from the larger picture)
+            // for a 360° panorama the card shows the middle quarter of the larger picture
             const pano = s.photo.is_pano && secure(s.photo.large);
             img.src = pano ? s.photo.large : s.photo.thumb;
             let pic = img;
@@ -769,8 +739,8 @@ export default function HexMap({
         return () => { m.off('zoomend moveend', arrange); group.remove(); };
     }, [shots]);
 
-    // Where the photo in the street viewer was taken: a green dot with a cone for the way the camera faced. It turns the short
-    // way round, and the map moves along when the walk leaves the open part of the map.
+    // Where the street viewer's photo was taken: a green dot with a cone for the camera heading. The cone turns the short
+    // way round, and the map pans along when the walk leaves the open area.
     const viewerMark = useRef(null);
     const viewerHeading = useRef(null);
     useEffect(() => {
@@ -801,11 +771,9 @@ export default function HexMap({
     useEffect(() => () => { viewerMark.current?.remove(); }, []);
 
     const heatValues = routeHeat ? values : null;
-    // Route lines: a solid line (the shortest route dashed) on an edge a deeper shade of its colour, so it stands out on the
-    // dark imagery and the light maps alike (as Google draws routes), and a wide invisible line on top that catches the
-    // pointer. Once there are several routes only the selected one stands out, with chevrons for the way it runs; the
-    // others step back (thin and faint) until one is pointed at or clicked. The selected route is drawn last, on top;
-    // routes not seen before grow in one after another.
+    // Route lines. Each is a line on a darker casing so it reads on imagery and light maps alike, under a wide invisible
+    // line that catches the pointer; the shortest route is dashed. With several routes only the selected one stands out,
+    // drawn last with chevrons, and the rest stay faint until hovered. New routes grow in one after another.
     useEffect(() => {
         const m = map.current;
         if (!m) return;
@@ -823,8 +791,8 @@ export default function HexMap({
         const fresh = [];
         const colorFor = colors || (v => v);
         const several = routes.length > 1;
-        // Where a changed route leaves the original: one white band under those stretches (22px; the 16px pale yellow one
-        // at 0.45 was lost on the satellite photos)
+        // A white band under the stretches where a changed route leaves the original. A 16px pale yellow band at 0.45
+        // was lost on the satellite photos, hence 22px white.
         if (!faded) {
             for (const path of changed || []) {
                 L.polyline(path, {
@@ -839,7 +807,7 @@ export default function HexMap({
             const back = !on && !faded && several;           // another route of the set: faint until clicked
             const dim = faded || (chosen && r.kind !== chosen);
             const weight = on ? 6 : back ? 3.5 : 4.25;
-            // The selected route in the heatmap's colours, stretch by stretch, on a casing that sets it off the map
+            // The selected route in heatmap colours, stretch by stretch, over a casing that sets it off the map
             const stretches = on && heatValues ? heatStretches(r.geometry.coordinates, heatValues) : [];
             const heated = stretches.length > 0;
             const dashed = r.kind === 'shortest' && !heated;     // the base route: plain square-ended dashes
@@ -855,7 +823,7 @@ export default function HexMap({
                 pane: 'routes', renderer: renderers.current.routes, lineCap: dashed ? 'butt' : 'round', lineJoin: dashed ? 'miter' : 'round', interactive: false,
                 color: palette[r.kind], weight, opacity: lineOpacity, dashArray: dashed ? (on ? '12 7' : '9 6') : undefined,
             }).addTo(group);
-            // a new route grows in as its casing; its colours follow once it has grown (route-heat in global.css)
+            // a new route grows in as its casing and the colours follow (route-heat in global.css)
             const parts = stretches.map(part => L.polyline(part.path, {
                 pane: 'routes', renderer: renderers.current.routes, lineCap: 'round', lineJoin: 'round', interactive: false,
                 color: colorFor(part.value), weight, opacity: dim ? 0.35 : 1, className: isFresh ? 'route-heat fresh' : 'route-heat',
@@ -869,15 +837,14 @@ export default function HexMap({
                     }).addTo(group);
                 }
             }
-            // The way the selected route runs: white chevrons with a thin dark outline, so they show on any colour under them
-            // (the pale lines over the imagery, the deep ones on the light maps, the heatmap's colours from blue through
-            // near-white). A new route shows them once it has grown.
+            // Direction chevrons: white with a thin dark outline so they show on any line colour. On a new route they fade
+            // in once it has grown.
             if (on && path.length > 1) {
                 const arrows = L.layerGroup().addTo(group);
                 let first = isFresh && !reducedMotion();
                 const draw = () => {
                     arrows.clearLayers();
-                    if (!m._loaded) return;            // no view yet (a fresh map): drawn at the first zoomend, once it has one
+                    if (!m._loaded) return;            // no view yet; drawn at the first zoomend
                     for (const chevron of chevrons(m, path)) {
                         const strokes = [['#15161b', 4.5, dim ? 0.2 : 0.55], ['#ffffff', 2.25, dim ? 0.4 : 1]].map(([color, w, opacity]) => L.polyline(chevron, {
                             pane: 'routes', renderer: renderers.current.routes, lineCap: 'round', lineJoin: 'round', interactive: false,
@@ -904,8 +871,7 @@ export default function HexMap({
                 }
                 return best ? m.layerPointToLatLng(best) : latlng;
             };
-            // Under the pointer the line thickens a little (no card: a click pins the route's card)
-            // a faint route comes forward while it is pointed at
+            // Hover thickens the line and brings a faint route forward; only a click pins the route's card
             const strokes = [line, ...parts].filter(Boolean);
             const thicken = by => {
                 for (const stroke of strokes) stroke.setStyle({ weight: weight + by, ...(back ? { opacity: by ? 0.9 : lineOpacity } : {}) });
@@ -914,7 +880,7 @@ export default function HexMap({
             hit.on('mouseover', e => { thicken(1.75); latest.current.onRouteHover?.(r.kind, nearest(e.latlng)); });
             hit.on('mouseout', () => { thicken(0); latest.current.onRouteHover?.(null); });
             hit.on('click', e => latest.current.onRouteSelect?.(r.kind, nearest(e.latlng)));
-            // a phone: a route tapped twice opens the conversation to it (page.jsx tapRoute), so the map does not zoom in too
+            // on a phone a double tap opens the conversation for the route (page.jsx tapRoute), so don't zoom as well
             hit.on('dblclick', e => { if (latest.current.simplified) L.DomEvent.stop(e); });
             if (isFresh) fresh.push([r, path, [edge, line].filter(Boolean)]);
         }
@@ -927,14 +893,13 @@ export default function HexMap({
         state.group = group;
     }, [routes, changed, selected, chosen, basemap, faded, traffic, routeColours, heatValues, colors, paused]);
 
-    // Fly to the routes, keeping them clear of the panels (focusedKey, focusMoving: above); room: more kept clear on a side
-    // for this focus alone (the tour's card beside the routes)
+    // Fly to a focus, keeping it clear of the panels. focus.room adds clearance on one side, e.g. for the tour's card.
     const focusSpace = !simplified || window.innerHeight - (inset?.top || 0) - (inset?.bottom || 0) >= 120;
     const paddingFor = (i, room = {}) => ({
         paddingTopLeft: [(i.left ?? 0) + 40 + (room.left || 0), (i.top ?? 0) + 40 + (room.top || 0)],
         paddingBottomRight: [(i.right ?? 0) + 40 + (room.right || 0), (i.bottom ?? 0) + 40 + (room.bottom || 0)],
     });
-    // the last focus framed again for the open part as it is now (a phone's card moved while the map flew)
+    // refit the last focus to the current inset, after a phone's card moved during the flight
     const refit = () => {
         const m = map.current, f = flown.current;
         if (!m || !f || latest.current.paused) return;
@@ -950,7 +915,7 @@ export default function HexMap({
         const options = paddingFor(i, focus.room);
         const bounds = L.latLngBounds(focus.points);
         const size = m.getSize();
-        // ifHidden: only when a point is out of sight (off the map, or under a panel); a place typed in view leaves it be
+        // with ifHidden, move only if a point is off the map or under a panel
         if (focus.ifHidden && placed.current && m._loaded) {
             const seen = focus.points.every(p => {
                 const c = m.latLngToContainerPoint(p);
@@ -960,17 +925,17 @@ export default function HexMap({
         }
         flewAt.current = performance.now();
         flown.current = { bounds, room: focus.room, bottom: i.bottom ?? 0 };
-        // Flying needs a current view and a size; the very first placement (a ride opened while the map loads) jumps there
+        // Flying needs a current view and size, so the very first placement jumps instead
         if (!placed.current || !m._loaded || !size.x || !size.y || reducedMotion()) m.fitBounds(bounds, { ...options, animate: false });
         else {
-            // set first: a move that ends at once (nothing to animate) comes to rest inside the call (moveend, above)
+            // set first: a move with nothing to animate fires moveend inside the call
             focusMoving.current = true;
-            // settle: the map already flew close (to a ride's two ends while it loaded): adjust, rather than fly again
+            // with settle the map is already close, e.g. at a ride's ends while it loaded, so adjust instead of flying
             if (focus.settle) m.fitBounds(bounds, { ...options, animate: true });
             else if (focus.glide) m.flyToBounds(bounds, { ...options, duration: focus.glide, easeLinearity: 0.25 });
             else {
-                // Somewhere in view (another ride in the same area, the routes of this one): a quick glide and zoom, so the
-                // imagery stays sharp. Only a place out of sight is flown to (out, across and in).
+                // A target in view gets a quick pan and zoom so the imagery stays sharp; only one out of sight gets a
+                // full flight out, across and in.
                 const target = m._getBoundsCenterZoom(bounds, options);
                 const near = m.getBounds().intersects(bounds) && Math.abs(target.zoom - m.getZoom()) <= 4;
                 if (near) m.fitBounds(bounds, { ...options, animate: true });
@@ -986,10 +951,10 @@ export default function HexMap({
         return map.current.latLngToContainerPoint(latlng);
     }, [view]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-    // The credits of the map on screen (kept here, not by Leaflet: the street map's plugin adds its own and never takes it off)
+    // Map credits are drawn here, not by Leaflet, because the street map plugin adds its own and never removes it
     const credit = (BASEMAPS[basemap] || BASEMAPS.satellite).vector && !streetFailed ? 'street' : 'esri';
     const [creditsFor, setCreditsFor] = useState(credit);
-    if (creditsFor !== credit) { setCreditsFor(credit); setCreditsOpen(true); }     // another map's credits: shown again
+    if (creditsFor !== credit) { setCreditsFor(credit); setCreditsOpen(true); }     // a new basemap shows its credits again
     useEffect(() => {
         creditsTimer.current = setTimeout(() => setCreditsOpen(false), CREDITS_MS);
         return () => clearTimeout(creditsTimer.current);

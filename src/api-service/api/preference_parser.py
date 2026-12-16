@@ -1,9 +1,6 @@
-"""Preference parser: turns the rider's description into weights over the 15 scenery dimensions with one Gemini call.
-The description may come with a photo of a place, which Gemini reads into the same weights (the scores themselves still
-come from aerial imagery alone).
-
-Not the ride advisor (api/advisor/, the agent that answers questions about a chosen route). Here: the prompt, then a
-harness around Gemini: ask, check, if it fails ask again with the error message, done once we get a valid Preference.
+"""Preference parser: one Gemini call turns the rider's description into weights over the 15 scenery dimensions.
+A photo with the description only shapes the weights; the scores still come from aerial imagery alone.
+Not the ride advisor, which is in api/advisor/.
 """
 import base64
 import binascii
@@ -91,8 +88,8 @@ Examples:
 """
 
 
-# A photo with the description: a data URL of a JPEG, PNG or WebP image. The browser shrinks the picked file first (about
-# 1024 px, JPEG), so a real photo is far below the limit.
+# The photo arrives as a JPEG, PNG or WebP data URL. The browser shrinks it to about 1024 px first, so a real photo is far
+# below the limit.
 IMAGE_MAX_CHARS = 2_000_000                         # about 1.5 MB of image
 _DATA_URL = re.compile(r"data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})\Z")
 _MAGIC = {"jpeg": b"\xff\xd8\xff", "png": b"\x89PNG\r\n\x1a\n", "webp": b"RIFF"}
@@ -134,7 +131,7 @@ MAX_ATTEMPTS = 3
 
 def _ask_until_valid(prompt_for, instruction: str, schema, photo, ask, event: str):
     """Ask, check with pydantic, and ask again with the validator's message, up to MAX_ATTEMPTS times.
-    prompt_for(error) builds the user prompt. (value or None, attempts): None when every attempt failed."""
+    prompt_for(error) builds the user prompt. Returns (value, attempts), with value None when every attempt failed."""
     attempts, error = [], None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         user_prompt = prompt_for(error)
@@ -171,7 +168,7 @@ def get_preference(text: str, ask=llm.ask, image: str | None = None) -> AgentRes
     return AgentResult(preference=preference or Preference(), attempts=attempts, used_fallback=preference is None)
 
 
-# ---------- A message after a route was chosen ----------
+# A message after a route was chosen.
 
 FOLLOWUP_INSTRUCTION = SYSTEM_INSTRUCTION + """
 A follow-up message:
@@ -220,8 +217,8 @@ def build_followup_prompt(text: str, earlier_text: str, earlier: Preference, err
 
 
 def get_followup(text: str, earlier_text: str, earlier: Preference, ask=llm.ask, image: str | None = None) -> FollowUpResult:
-    """What a message written after a route was chosen asks for: a question (for the advisor), or a change to the route
-    with the whole new wish. If Gemini gives no valid answer it counts as a question, so the route never changes by mistake."""
+    """Classify a message written after a route was chosen: a question for the advisor, or a change with the whole new wish.
+    Without a valid answer from Gemini it counts as a question, so the route never changes by mistake."""
     photo = read_image(image) if image else None
     followup, attempts = _ask_until_valid(
         lambda error: build_followup_prompt(text, earlier_text, earlier, error, photo=photo is not None),
@@ -231,13 +228,12 @@ def get_followup(text: str, earlier_text: str, earlier: Preference, ask=llm.ask,
     return FollowUpResult(followup=followup or FollowUp(intent="question"), attempts=attempts, used_fallback=followup is None)
 
 
-EMPHASIS = 0.7      # "more water" when water_access is at 1.0 already: the other weights are brought this much closer to 0
+EMPHASIS = 0.7      # for "more water" when water_access is already 1.0, the other weights are scaled by this
 
 
 def emphasize(followup: FollowUp | Triage, earlier: Preference) -> FollowUp | Triage:
-    """A change that asks for more (or less) of dimensions whose weight is at the end of the scale already leaves the wish as
-    it was; then the other weights shrink (x EMPHASIS), so those dimensions count for more. A change: a follow-up that refines
-    the chosen route, or a wish typed before a route is ticked that builds on the routes on the map."""
+    """Make "more of X" count when X is already at the end of the scale and the weights did not change.
+    The other weights shrink by EMPHASIS instead. Applies to a refine follow-up, or a wish that builds on the routes."""
     asked = set(followup.asked_for)
     same = {w.dimension: w.weight for w in followup.weights} == {w.dimension: w.weight for w in earlier.weights}
     change = followup.intent == "refine" if isinstance(followup, FollowUp) else followup.intent == "wish" and followup.builds_on
@@ -247,7 +243,7 @@ def emphasize(followup: FollowUp | Triage, earlier: Preference) -> FollowUp | Tr
     return followup.model_copy(update={"weights": weights})
 
 
-# ---------- A message before a route is ticked ----------
+# A message before a route is ticked.
 
 TRIAGE_INSTRUCTION = SYSTEM_INSTRUCTION + """
 A message before a route is ticked:
@@ -295,9 +291,8 @@ def build_triage_prompt(text: str, earlier_text: str, earlier: Preference, error
 
 def get_triage(text: str, earlier_text: str = "", earlier: Preference | None = None, ask=llm.ask,
                image: str | None = None) -> TriageResult:
-    """What a message typed before a route is ticked is for: a question (for the advisor) or a wish for the ride, and with
-    routes on the map already (earlier_text, earlier), whether the wish builds on them. If Gemini gives no valid answer it
-    counts as a wish with no weights, as a description that could not be read does (get_preference)."""
+    """Classify a message typed before a route is ticked: a question for the advisor or a wish for the ride, and with
+    routes already on the map, whether the wish builds on them. Without a valid answer it counts as a wish with no weights."""
     earlier = earlier or Preference()
     photo = read_image(image) if image else None
     triage, attempts = _ask_until_valid(

@@ -1,5 +1,5 @@
-"""POST /geocode: places matching a name, inside one region or several; POST /geocode/reverse: the name of a point tapped on
-the map. POST, so what the rider types (and where they tap) is not written into access logs."""
+"""Place search (POST /geocode) and the name of a point tapped on the map (POST /geocode/reverse).
+Both are POST so that what the rider types, and where they tap, stays out of access logs."""
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -15,7 +15,7 @@ router = APIRouter(tags=["places"])
 class PlaceQuery(BaseModel):
     q: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100)]
     region_id: str = Field(max_length=100)    # where to look: no region is the default
-    # Look in all of these instead (no point set yet and the map is not over any region); region_id is then one of them
+    # Search all of these instead when no point is set and the map is over no region; region_id is one of them
     region_ids: list[Annotated[str, StringConstraints(max_length=100)]] | None = Field(default=None, min_length=1, max_length=10)
     near: Coordinate | None = None            # where the rider is looking: the places near it come first
 

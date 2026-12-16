@@ -1,8 +1,6 @@
-// Full rides kept in this tab, so a ride opened again (or hovered just before the click) shows at once.
-// The ride list on the server stays the truth: a kept ride is used only while
-//   - the list still shows the revision and time it was read at (a change from another device moves them),
-//   - nothing was changed here since it was read (`invalidate`, on every save from this page),
-//   - no advisor turn on it may still be writing (`hold` ... `release`): its messages do not move the revision.
+// Full rides kept in this tab, so reopening one, or clicking one just hovered, shows it at once. The server's list stays
+// the truth: a kept ride is used only while its revision and time still match the list, nothing was saved from here since
+// it was read, and no advisor turn on it may still be writing, since those messages do not move the revision.
 export function createRideCache(fetchRide, { size = 8, now = () => Date.now() } = {}) {
     const entries = new Map();     // id -> {ride, revision, at}, least recently used first
     const loading = new Map();     // id -> {promise, epoch}

@@ -1,15 +1,6 @@
 """Road graph for route planning: loading, nearest-node lookup, shortest paths and the detour ellipse.
-
-The graph is built offline by src/region-builder (with src/routing-graph) and read from a state network's tiles
-(api/network.py, which joins the tiles a ride needs into one Graph with from_tables).
-Every edge knows which H3 cells (resolution 10) it passes through. A route keeps to the direction of one-way streets
-(OBEY_ONE_WAY; a bike may still ride the ones that are exempt for bikes, see routing-graph/attributes.py). The other street
-attributes (speed limit, lighting, traffic lights, turn restrictions) are only reported about a route (conditions()), not
-used to find it.
-
-Memory: per-edge lists (shape points, H3 cells) are kept as two numpy arrays each (Ragged) and every attribute as one
-array, read straight from Parquet, so an edge costs tens of bytes instead of several Python objects (Boston's inner
-region: about 160 MB instead of 600 MB).
+Graphs are joined from a state network's tiles (api/network.py), and each edge knows the H3 cells it passes through.
+Routes keep to one-way streets; other street attributes are only reported about a route, never used to find it.
 """
 import heapq
 import math
@@ -23,8 +14,8 @@ from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
 
 
-OBEY_ONE_WAY = True      # routes never ride against a one-way street (False: every road can be ridden both ways)
-WALK_M = 30.0            # ... except that a rider may walk the bike against one this far (along the roads) from the start and the end
+OBEY_ONE_WAY = True      # routes never ride against a one-way street; False treats every road as two-way
+WALK_M = 30.0            # except that a rider may walk the bike against one this far along the roads from the start and end
 SAME_JUNCTION_M = 40     # signal nodes closer than this along a route belong to one junction
 UNPAVED = {"unpaved", "gravel", "fine_gravel", "dirt", "earth", "ground", "grass", "sand", "mud", "pebblestone", "woodchips",
            "compacted"}
@@ -35,13 +26,13 @@ class UnknownGraphError(ValueError):
 
 
 class NoRouteError(ValueError):
-    """No route can be planned (the API answers 422). `code` says why, `info` gives the details:
-      too_far_from_road  a point is farther than MAX_SNAP_M from any road; info: which ("start" or "end"), distance_m, nearest ([lon, lat]
-                         of the nearest road node, to offer as the point instead)
+    """No route can be planned; the API answers 422 with `code` and the details in `info`.
+      too_far_from_road  a point is farther than COVERAGE_MARGIN_M from any road; info: which, distance_m, and nearest,
+                         the [lon, lat] of the nearest road node to offer instead
       outside_coverage   a point is outside the area the road graph covers; info: which
       not_connected      no road joins the two points
-      need_loop_length   the ride starts and ends at one place: it needs a length (loop_m) or a stop to be a loop
-      too_large          the ride's area holds more roads than the API plans on (network.MAX_RIDE_NODES); info: nodes, max_nodes
+      need_loop_length   the ride starts and ends at one place and needs a length or a stop to be a loop
+      too_large          the ride's area holds more road nodes than network.MAX_RIDE_NODES; info: nodes, max_nodes
     The message is a sentence the app can show as it is."""
 
     def __init__(self, message: str, code: str = "not_connected", **info):
@@ -49,7 +40,7 @@ class NoRouteError(ValueError):
         self.code, self.info = code, info
 
 
-COVERAGE_MARGIN_M = 500.0    # a point this far outside the box of a graph's nodes cannot be within reach of a road (MAX_SNAP_M)
+COVERAGE_MARGIN_M = 500.0    # a point farther than this from every road gets too_far_from_road
 
 
 def snap_points(graph: "Graph", start: tuple[float, float], end: tuple[float, float]) -> tuple[int, float, int, float]:
@@ -71,7 +62,8 @@ def metres_per_degree(lat: float) -> tuple[float, float]:
 
 
 class Ragged:
-    """Rows of different lengths in two arrays, without a Python object per row: row k is values[ptr[k]:ptr[k + 1]]."""
+    """Rows of different lengths in two flat arrays, with no Python object per row; row k is values[ptr[k]:ptr[k + 1]].
+    Storing per-edge lists this way cut Boston's inner region from about 600 MB to 160 MB."""
 
     def __init__(self, values: np.ndarray, ptr: np.ndarray):
         self.values, self.ptr = values, ptr
@@ -126,14 +118,14 @@ class Graph:
     u: np.ndarray          # edge endpoints (node numbers)
     v: np.ndarray
     length: np.ndarray     # edge length in metres
-    cells: list | Ragged   # per edge: H3 cells it passes through, in travel order (as Ragged: indexes into cell_list)
+    cells: list | Ragged   # per edge: H3 cells it passes through in travel order, as Ragged indexes into cell_list
     coords: list | Ragged  # per edge: flat [lon, lat, lon, lat, ...] from u to v
     attributes: dict | None = None    # per edge columns (way_id, maxspeed_mph, lit, surface, bike, oneway); None in old files
     signal: np.ndarray | None = None  # per node: traffic lights there
     restrictions: tuple = ()          # (from_way, via node, to_way, "no" | "only")
     cell_list: list | None = None     # the H3 cells that Ragged cells refer to (made here when cells are lists)
-    ref_lat: float | None = None      # latitude of the metres-per-degree scale (default: the nodes' mean). The tiles of a
-                                      # network share one, so a part of it measures distances exactly like the whole
+    ref_lat: float | None = None      # latitude for metres per degree, default the nodes' mean. A network's tiles share
+                                      # one, so any part of it measures distances exactly like the whole
 
     def __post_init__(self):
         if not isinstance(self.cells, Ragged):      # lists of H3 cells, as in the small graphs that tests make by hand
@@ -253,11 +245,11 @@ def from_tables(nodes, edges, rules=None, ref_lat=None) -> Graph:
         cell_list=[found[i] for i in order], ref_lat=ref_lat)
 
 
-# ---------- Shortest paths (scipy) ----------
+# Shortest paths, with scipy.
 
 def one_way(graph: Graph) -> np.ndarray | None:
-    """Per edge 1 (only from u to v), -1 (only from v to u) or 0 (both ways); None when every road can be ridden both ways
-    (no one-way street, no attributes, or OBEY_ONE_WAY off)."""
+    """Per edge: 1 for u to v only, -1 for v to u only, 0 for both ways.
+    None when every road can be ridden both ways, including when attributes are missing or OBEY_ONE_WAY is off."""
     if not OBEY_ONE_WAY or graph.attributes is None or "oneway" not in graph.attributes:
         return None
     cached = graph.__dict__.get("_one_way", False)
@@ -273,8 +265,7 @@ def _directed(direction) -> bool:
 
 
 def _keep_cheapest(key: np.ndarray, cost: np.ndarray, order: np.ndarray) -> np.ndarray:
-    """order sorts the arcs by key (ties in input order). The indexes of the cheapest arc of each key, the first one on a
-    tie, in ascending key order."""
+    """Index of the cheapest arc per key, the first on a tie, in ascending key order. `order` sorts the arcs by key, stably."""
     sorted_key = key[order]
     first = np.r_[True, sorted_key[1:] != sorted_key[:-1]] if len(key) else np.zeros(0, dtype=bool)
     keep = order[first]
@@ -289,23 +280,21 @@ def _keep_cheapest(key: np.ndarray, cost: np.ndarray, order: np.ndarray) -> np.n
 
 
 def _matrix(n, u, v, cost, ids, direction=None):
-    """Sparse matrix keeping only the cheapest of several parallel edges (the first one on a tie).
+    """Sparse cost matrix keeping only the cheapest of parallel edges, the first one on a tie.
 
-    Without one-way streets (direction None or all 0) it is undirected: one entry per node pair, a < b. With them it has
-    one entry per direction of travel: the cheapest edge that may be ridden from a to b, and the cheapest from b to a.
-    direction: per edge 1 (u -> v only), -1 (v -> u only) or 0 (both).
+    Without one-way streets it is undirected, with one entry per node pair a < b. With them it has one entry per direction
+    of travel, the cheapest edge that may be ridden that way. `direction` is per edge as in one_way().
 
-    Returns (matrix, keys, kept): kept are the ids of the edges that were kept, one per entry of the matrix, in the order
-    of its data. Undirected: keys are their node pairs as a * n + b, in ascending order, so the edge between two nodes is
-    found with a binary search. Directed: keys is None (see _trace)."""
+    Returns (matrix, keys, kept), where kept holds the edge ids in the order of the matrix data. Undirected keys are the
+    node pairs a * n + b in ascending order, for binary search; directed keys are None, see _trace."""
     a, b = np.minimum(u, v), np.maximum(u, v)
     key = a.astype(np.int64) * n + b
     order = np.argsort(key, kind="stable")
     keep = _keep_cheapest(key, cost, order)                             # the cheapest edge of each node pair
     if not _directed(direction):
         return csr_matrix((np.maximum(cost[keep], 1e-6), (a[keep], b[keep])), shape=(n, n)), key[keep], ids[keep]
-    # The arcs of those edges. Where a pair has several edges and one of them is a one-way street, the cheapest edge need not
-    # be the cheapest one that may be ridden in each direction: those pairs are worked out arc by arc.
+    # Where a pair has several edges and one is one-way, the cheapest edge need not be the cheapest rideable one in each
+    # direction, so those pairs are worked out arc by arc.
     sorted_key = key[order]
     starts = np.flatnonzero(np.r_[True, sorted_key[1:] != sorted_key[:-1]])
     several = np.diff(np.r_[starts, len(key)]) > 1
@@ -329,8 +318,8 @@ def _matrix(n, u, v, cost, ids, direction=None):
 
 
 def _lengths(graph: Graph):
-    """_matrix of the edge lengths over the whole graph. Lengths never change, so it is built once per graph (again if
-    OBEY_ONE_WAY was switched)."""
+    """_matrix of the edge lengths over the whole graph. Lengths never change, so it is built once per graph, and again
+    only if OBEY_ONE_WAY changes."""
     direction = one_way(graph)
     cached = graph.__dict__.get("_length_matrix")
     if cached is None or cached[0] is not direction:
@@ -371,12 +360,12 @@ WALK_STEPS = (1.0, 4.0, 12.0)    # a ride through points that is shut in by one-
 
 
 def walking(graph: Graph, s: int, t: int, radius: float | None = None, via=()) -> Graph:
-    """The graph for a ride from node s to node t (through the nodes `via`): the same, except that the one-way streets within
-    radius metres (WALK_M) of s, t or a via node may be ridden against, which a rider does by walking the bike. Without it a start or end in the middle of a
-    one-way street could only be reached from its legal end, which may be a long way round.
+    """The graph for a ride from s to t through `via`, where one-way streets within `radius` metres of those nodes may be
+    ridden against, as a rider walking the bike would. Otherwise a start in the middle of a one-way street could only be
+    reached from its legal end, which may be a long way round.
 
-    A shallow copy that shares every array with graph and has its own one-way directions and length matrices (the graph itself
-    is shared by many rides). release() it when the length matrices are no longer needed."""
+    Returns a shallow copy that shares every array with graph but has its own one-way directions and length matrices,
+    since the graph itself is shared by many rides. release() it when the matrices are no longer needed."""
     radius = WALK_M if radius is None else radius
     direction = one_way(graph)
     if direction is None or radius <= 0:
@@ -393,10 +382,10 @@ def walking(graph: Graph, s: int, t: int, radius: float | None = None, via=()) -
     ride._one_way = ride_direction if ride_direction.any() else None
     for name in ("_length_matrix", "_length_matrix_reversed", "_arcs"):
         ride.__dict__.pop(name, None)
-    if ride._one_way is None:                                  # every one-way street of the graph is here: the plain graph
+    if ride._one_way is None:                                  # every one-way street is freed, so the ride is undirected
         return ride
-    # The arcs against the one-way streets that were left out of the matrix. Where the matrix has an arc between the two nodes
-    # already (a parallel road), the cheaper of the two counts.
+    # Add the arcs against the freed one-way streets. Where the matrix already has an arc between the two nodes, as for a
+    # parallel road, the cheaper one counts.
     reverse = _reversed(graph)
     best = {}                                                  # arc -> [cost, edge, cost in the matrix or None]
     for k in free.tolist():
@@ -437,14 +426,14 @@ def _find(matrix, row: int, column: int):
 
 
 def release(graph: Graph) -> None:
-    """Let go of the length matrices of a walking() graph (they are built again if they are needed after all)."""
+    """Free the length matrices of a walking() graph; they are rebuilt if needed again."""
     for name in ("_length_matrix", "_length_matrix_reversed", "_arcs"):
         graph.__dict__.pop(name, None)
 
 
 def distances(graph: Graph, source: int, limit: float = np.inf, reverse: bool = False) -> np.ndarray:
-    """Length in metres from source to every node (reverse: from every node to source); inf beyond limit (the search stops
-    there, which is much faster). The two only differ where there are one-way streets."""
+    """Metres from source to every node, or with `reverse` from every node to source; inf beyond `limit`.
+    Stopping at the limit is much faster. The two directions differ only where there are one-way streets."""
     matrix, *_ = _lengths(graph)
     if not _directed(one_way(graph)):
         return dijkstra(matrix, directed=False, indices=source, limit=limit)
@@ -452,8 +441,8 @@ def distances(graph: Graph, source: int, limit: float = np.inf, reverse: bool = 
 
 
 def shortest_tree(graph: Graph, s: int, t: int):
-    """(route from s to t by length as (nodes, edge numbers) or None, length in metres from s to every node): one
-    Dijkstra for both. The route is the one shortest_path(graph, graph.length, s, t) gives."""
+    """The shortest route from s to t as (nodes, edge numbers) or None, and the metres from s to every node, from one
+    Dijkstra. The route matches shortest_path(graph, graph.length, s, t)."""
     matrix, keys, kept = _lengths(graph)
     dist, pred = dijkstra(matrix, directed=keys is None, indices=s, return_predecessors=True)
     return _trace(graph, matrix, dist, pred, keys, kept, s, t), dist
@@ -494,9 +483,8 @@ def shortest_path(graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids=None)
 
 
 class Through:
-    """The cheapest rides s -> via -> t over edge_ids under one cost, for any node via: one search from s and one back from
-    t, however many via nodes are asked about. Each of the two legs is the route shortest_path gives for it (where two
-    routes cost the same, either may come out)."""
+    """Cheapest rides s -> via -> t over edge_ids under one cost, for any via node, from one search out of s and one back
+    from t. Each leg matches shortest_path, except that either of two equally cheap routes may come out."""
 
     def __init__(self, graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids):
         ids = np.asarray(edge_ids)
@@ -529,25 +517,18 @@ class Through:
 
 
 class Network:
-    """A fixed set of edges as a graph that is built once and re-weighted for every cost vector. A search runs
-    about 30 shortest paths over the same edges (the ellipse) with different costs; rebuilding the matrix each time took
-    about as long as Dijkstra itself.
+    """A fixed set of edges, built once and re-weighted for every cost vector.
+    A search runs about 30 shortest paths over the same edges, and rebuilding the matrix each time took as long as
+    Dijkstra itself. Routes match shortest_path(graph, cost, s, t, edge_ids), down to the choice among parallel edges.
 
-    Gives the same routes as shortest_path(graph, cost, s, t, edge_ids): of parallel edges (between the same two nodes) a
-    path uses the cheapest, the first one in edge_ids order on a tie.
-
-    Dijkstra runs on a smaller graph. Most nodes join exactly two roads (a bend, or where a street changes name); a route
-    that enters such a node leaves it by the other road. So every chain of them becomes one edge between the nodes at its
-    ends, costing the sum of its roads, and only those end nodes (and the kept ones, the start and the end of the ride)
-    are left to Dijkstra. A route over a chain is the same route, road for road, as over the full graph.
-
-    One-way streets (road_graph.one_way) make it a directed graph. A chain is ridden from one end to the other only if every
-    road of it may be, and its two directions can cost differently; most roads are two-way, so the costs of the two
-    directions are only worked out apart for the few node pairs that have a one-way street."""
+    Dijkstra runs on a smaller graph. Most nodes join exactly two roads, and a route entering one leaves by the other,
+    so each chain of them becomes one edge between its end nodes, costing the sum of its roads.
+    One-way streets make the graph directed. A chain can be ridden one way only if all its roads can, and per-direction
+    costs are worked out only for the few node pairs that have a one-way street."""
 
     def __init__(self, graph: Graph, edge_ids, keep=()):
-        """keep: graph nodes that must stay (the start and the end of the routes asked for). path() with another start
-        or end inside a chain builds a Network that keeps it."""
+        """`keep` lists graph nodes that must stay, such as the start and end of the routes asked for.
+        path() with another start or end inside a chain builds a Network that keeps it."""
         self.graph = graph
         self.ids = np.asarray(edge_ids, dtype=np.int64)
         u, v = graph.u[self.ids], graph.v[self.ids]
@@ -599,8 +580,8 @@ class Network:
         direct = ~loop & ~a_in & ~b_in                                   # a road between two nodes that stay
         link = ~loop & a_in & b_in                                       # a road inside a chain
         edge = ~loop & (a_in ^ b_in)                                     # the first or last road of a chain
-        # The chains: connected parts of the inner nodes. Each is a path with exactly two end roads, or a closed loop
-        # without any (dropped: no route uses it).
+        # Chains are connected sets of inner nodes. Each is a path with exactly two end roads, or a closed loop with none,
+        # which no route uses and is dropped.
         links = csr_matrix((np.ones(int(link.sum())), (ga[link], gb[link])), shape=(n, n))
         _, chain = connected_components(links, directed=False)
         end_groups = np.flatnonzero(edge)
@@ -684,12 +665,11 @@ class Network:
         return i if i < self.k and self.nodes[i] == node else None
 
     def path(self, cost: np.ndarray, s: int, t: int, bound: float = np.inf):
-        """Cheapest route from s to t (kept nodes of this Network: the start and the end of the ride) with the given cost
-        per graph edge. Returns (nodes, edge numbers) or None.
+        """Cheapest route from s to t with the given cost per graph edge, as (nodes, edge numbers) or None.
+        s and t should be kept nodes of this Network, normally the start and end of the ride.
 
-        bound: an upper bound on the cost of that route (route_cost of any route from s to t over these edges). Dijkstra
-        then stops at it: a node farther than the cheapest route cannot be on it, and the nodes nearer than the bound are
-        settled in the same order as without it, so the route is the same."""
+        `bound` is an upper bound on that route's cost, such as route_cost of any route from s to t over these edges.
+        Dijkstra stops there, and nodes nearer than the bound settle in the same order, so the route is unchanged."""
         if s == t:
             return [s], []
         start, end = self._local(s), self._local(t)
@@ -704,8 +684,8 @@ class Network:
         on = self.super >= 0
         group_cost = np.maximum(np.minimum.reduceat(c, self.starts), 1e-6) if len(c) else np.empty(0)
         if self.directed:
-            # The cost of a node pair in each direction is the same, except where there is a one-way street: inf if it may
-            # not be ridden that way. A chain's cost runs from its first end x (sx) to its other end y (sy), and back.
+            # Both directions of a node pair cost the same except at a one-way street, which is inf against its direction.
+            # A chain's cost runs from its first end x (sx) to its other end y (sy), and back.
             part = c[self.odd_edges]
             up = np.maximum(np.minimum.reduceat(np.where(self.odd_forward, part, np.inf), self.odd_starts), 1e-6)
             down = np.maximum(np.minimum.reduceat(np.where(self.odd_backward, part, np.inf), self.odd_starts), 1e-6)
@@ -734,9 +714,9 @@ class Network:
         return self._expand(hops, *costs)
 
     def _expand(self, hops, c, merged_up, merged_down):
-        """The route over the full graph, from the kept nodes Dijkstra went through. c: the cost of each edge (in the order
-        of self.order); merged_up, merged_down: the cost of each merged edge (in the order of self.order2) from the lower
-        kept node to the higher, and back."""
+        """Expand the kept nodes Dijkstra went through into a route over the full graph.
+        c is each edge's cost in self.order; merged_up and merged_down are each merged edge's cost in self.order2, from
+        the lower kept node to the higher and back."""
         nodes, groups = [int(self.kept[hops[0]])], []
         p, q = np.array(hops[:-1], dtype=np.int64), np.array(hops[1:], dtype=np.int64)
         pairs = np.searchsorted(self.pair2, np.minimum(p, q) * self.m + np.maximum(p, q))

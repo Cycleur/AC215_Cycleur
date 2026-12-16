@@ -14,3 +14,4 @@ resources:
   - model-service.yaml
   - api-service.yaml
   - frontend.yaml
+  - autoscaling.yaml # HPAs for api-service, frontend and rag-service

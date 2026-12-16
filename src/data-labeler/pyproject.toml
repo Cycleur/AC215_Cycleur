@@ -1,15 +1,13 @@
-# Python packages this container needs (like a shopping list)
-# Exact versions are locked into uv.lock by `uv lock`; the image build installs exactly what uv.lock says, so you, teammates and Vertex all get the same env
-# After changing this, run `uv lock` again
+# Dependencies for this container. uv.lock pins the exact versions the image installs; run `uv lock` after editing.
 [project]
 name = "greenpath-data-labeler"
 version = "0.1.0"
 description = "GreenPath data labeler: score aerial tiles and street photos with Gemini on Vertex AI"
 requires-python = ">=3.12"
 dependencies = [
-    "google-genai>=2.33.0",                # calls Gemini (Vertex AI) with the current identity, no API key needed
-    "google-auth>=2.62.0",                 # finds the current identity automatically (locally your account, in the cloud the service account)
-    "pydantic>=2.14.1",                    # defines the format of Gemini's answer
+    "google-genai>=2.33.0",                # Gemini on Vertex AI, no API key needed
+    "google-auth>=2.62.0",                 # picks up your gcloud login locally, the job's service account on Vertex
+    "pydantic>=2.14.1",                    # schema for Gemini's structured answer
     "fsspec>=2026.9.0",
     "gcsfs>=2026.10.1",                    # read/write the bucket
     "python-dotenv>=1.2.4",

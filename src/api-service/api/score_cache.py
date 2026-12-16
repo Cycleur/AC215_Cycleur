@@ -1,9 +1,6 @@
 """Scores of cells already predicted, shared by all requests of this process.
-
-A cell's scores depend only on the model and its aerial image, never on the rider's words, so one prediction serves every
-description and every pair of points that covers the cell. A cell being predicted for one request is not sent again by
-another: the second one waits for it. Entries expire after TTL_S, and all of them are dropped when the Model Service
-answers with another model (run_id). Live scores (score_source "live") skip it: they always come from the Model Service."""
+A cell's scores depend only on the model and its aerial image, so one prediction serves every ride that covers it.
+A cell being predicted for one request is waited for, not sent again, by another. Live scores skip the cache."""
 import queue
 import threading
 import time
@@ -39,7 +36,7 @@ def _store(rows: list[TileScore]) -> None:
     now = time.monotonic()
     with _lock:
         run_id = model_client.last_run_id
-        if run_id != _run_id[0]:
+        if run_id != _run_id[0]:          # a different model answered, so every entry is stale
             _done.clear()
             _run_id[0] = run_id
         if len(_done) + len(rows) > MAX_CELLS:
@@ -61,9 +58,9 @@ def _release(cells: list[str]) -> None:
 
 
 def _request(cells: list[str], cached: list[TileScore], report) -> None:
-    """Predict `cells` (claimed by the caller), storing each batch as it arrives. report(rows) is called from this thread,
-    for the cached rows too, and only after the Model Service has been asked: reporting may block (the page's colours
-    wait for Gemini)."""
+    """Predict `cells`, already claimed by the caller, storing each batch as it arrives.
+    report(rows) runs on this thread, cached rows included, and only after the Model Service has been asked, because
+    reporting may block while the page's colours wait for Gemini."""
     batches: queue.Queue = queue.Queue()
 
     def work():
@@ -99,10 +96,9 @@ def _request(cells: list[str], cached: list[TileScore], report) -> None:
 
 
 def predict(cell_ids: list[str], on_batch=None, ready=(), cache: bool = True) -> list[TileScore]:
-    """Predictions for the cells, in the same order. on_batch(rows), called from this thread, reports them as they become
-    available: `ready` first (rows known in advance: a region's precomputed scores), then the cached ones, then each
-    batch of the Model Service. cache=False (live scores): every other cell goes to the Model Service now, and nothing is
-    read from or kept in the cache."""
+    """Predictions for the cells, in the same order.
+    on_batch(rows) reports them on this thread as they become available: `ready` rows such as precomputed scores first,
+    then cached ones, then each Model Service batch. cache=False, used for live scores, bypasses the cache entirely."""
     report = on_batch or (lambda rows: None)
     cells = list(dict.fromkeys(cell_ids))
     got: dict[str, TileScore] = {row.h3_index: row for row in ready}

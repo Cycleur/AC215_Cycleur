@@ -1,18 +1,18 @@
-"""Run the regression cases and compare two runs (snapshots), from src/api-service:
+"""Run the regression cases and compare two runs (snapshots). From src/api-service:
 
-  # locally, through the same code path as POST /route/plan + /route/stream (precomputed scores; the preference comes
-  # from cases.json instead of Gemini, and no cell goes to the Model Service)
+  # locally, on the same code path as POST /route/plan + /route/stream, with precomputed scores only; preferences
+  # come from cases.json instead of Gemini and nothing goes to the Model Service
   REGIONS_ROOT=<folder with regions/> python -m regression.run local --region city_ma_greater_boston --out before.json
 
-  # against a running app, through the frontend's /api proxy (the deployed site, or docker compose); the Firebase ID token
-  # of a signed-in user is read from GREENPATH_ID_TOKEN and never printed. One request at a time.
+  # against a running app (deployed or docker compose) through the frontend's /api proxy, one request at a time;
+  # a signed-in user's Firebase ID token is read from GREENPATH_ID_TOKEN and never printed
   python -m regression.run http --url https://<frontend> --region city_ma_greater_boston --out prod-before.json
 
-  # what changed between two runs: routes, lengths, matches and where the time went. With --regions-root, every route of
-  # both runs is also re-measured with one fixed yardstick (regression/yardstick.py) and compared at equal detour budgets
+  # what changed between two runs: routes, lengths, matches and timings; --regions-root also re-measures every route
+  # with one fixed yardstick (regression/yardstick.py) and compares the runs at equal detour budgets
   python -m regression.run compare before.json after.json --regions-root <folder with regions/>
 
-Routes are compared by their geometry (a hash of the coordinates), so local and HTTP runs can be compared too.
+Routes are compared by a hash of their coordinates, so local and HTTP runs can be compared too.
 """
 import argparse
 import hashlib
@@ -37,8 +37,8 @@ def geometry_hash(coordinates) -> str:
 
 
 def encode_line(coords) -> str:
-    """(lon, lat) points as Google's encoded polyline at 5 decimals (about 1 m), so that snapshots with long routes stay
-    under git's 1 MB limit (about a quarter of the size of a list of numbers)."""
+    """(lon, lat) points as a Google encoded polyline at 5 decimals (about 1 m). It is about a quarter the size of a
+    list of numbers, which keeps snapshots of long routes under git's 1 MB limit."""
     out, last = [], (0, 0)
     for x, y in coords:
         point = (round(float(y) * 1e5), round(float(x) * 1e5))         # lat, lon
@@ -123,7 +123,7 @@ def _print_line(row: dict) -> None:
           + (f"  OVER LIMIT: {row['over_limit']}" if row["over_limit"] else ""), flush=True)
 
 
-# ---------- local ----------
+# Local runs
 
 class SignInExpired(RuntimeError):
     pass
@@ -173,7 +173,7 @@ def run_local(cases, add) -> None:
         add(row)
 
 
-# ---------- http ----------
+# Runs against a running app
 
 def run_http(cases, url: str, prefix: str, token: str | None, add) -> None:
     """Run every case against a running app, one request at a time; add(row) records each result as soon as it is known."""
@@ -218,15 +218,15 @@ def run_http(cases, url: str, prefix: str, token: str | None, add) -> None:
             add(row)
 
 
-# ---------- compare ----------
+# Comparing two runs
 
 def _median(values):
     return statistics.median(values) if values else float("nan")
 
 
 def compare(a: dict, b: dict, fixed=None) -> str:
-    """A Markdown report of what changed from run a to run b. fixed(row) -> the fixed-yardstick match of each route of a
-    row (regression/yardstick.py), or None to leave out the comparison at equal detour budgets."""
+    """A Markdown report of what changed from run a to run b. `fixed(row)` gives each route's fixed-yardstick match
+    (regression/yardstick.py); pass None to leave out the comparison at equal detour budgets."""
     rows_a, rows_b = {r["key"]: r for r in a["results"]}, {r["key"]: r for r in b["results"]}
     lines = [f"**{a.get('label') or 'A'}** ({a['mode']}, {a.get('git', '')}) → **{b.get('label') or 'B'}** ({b['mode']}, {b.get('git', '')})", "",
              "| case | routes | options | max detour | longest option | best match | total s | search s |",
@@ -298,7 +298,7 @@ def _fit_report(rows_a: dict, rows_b: dict, fixed) -> list[str]:
     return lines
 
 
-# ---------- command line ----------
+# Command line
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

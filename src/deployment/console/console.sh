@@ -1,10 +1,9 @@
 #!/bin/bash
-# Open the read-only Cycleur console at http://localhost:8095 (on this computer only).
+# Open the read-only Cycleur console at http://localhost:8095.
 #   ./console/console.sh               start it in the background (stop: docker stop cycleur-console)
 #   ./console/console.sh --foreground  keep it in this terminal (Ctrl+C stops it)
-# It runs in the deployment image (./docker-shell.sh builds it) with your gcloud login, mounted read-only, and the
-# cluster's credentials from .local/kubeconfig, like the deployment shell. No key files, no .env.
-# The port is published on 127.0.0.1 only: nobody else on the network can open it.
+# Runs in the deployment image with your gcloud login and .local/kubeconfig mounted read-only. No key files, no .env.
+# The port is published on 127.0.0.1 only, so nobody else on the network can open it.
 
 set -e
 cd "$(dirname "$0")/.."   # src/deployment

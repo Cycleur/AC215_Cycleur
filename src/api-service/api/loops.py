@@ -1,16 +1,6 @@
-"""Waypoints and loops: the pieces that turn "the cheapest route from s to t" into "the cheapest ride through several points".
-
-A ride through the points p0, p1, ..., pk is its legs one after the other (p0 -> p1, p1 -> p2, ...). Each leg is a cheapest route
-as before, with one change: the roads the earlier legs used, and the roads close to them, cost more (a leg runs along an
-earlier one only when there is no other way). Without that, the way back of a loop is the way out. This is how round trips are
-made elsewhere too: GraphHopper's round_trip routes legs through points on a circle and penalises the edges of the legs before.
-The extra here is the penalty on roads NEAR the earlier legs: a way back one street over is still the same scenery.
-
-A loop from one point and a length (a ride with no end point) tries HEADINGS directions: the start and LOOP_VIA more points are
-the corners of a regular polygon that lies in that direction; the loop is the ride through them and back to the start. The
-roundest loops of about the right length are the ones offered (route_search.prepare_loop, search).
-
-Nothing here depends on route_search: it works on a Graph, a road_graph.Network (or anything with path(cost, s, t)) and costs.
+"""Rides through waypoints, and loops from one point and a length. Nothing here depends on route_search.
+Each leg is a cheapest route where roads used by earlier legs cost more, as in GraphHopper's round_trip, so a loop does not
+come back the way it went. Roads near those legs cost more too, since a way back one street over is the same scenery.
 """
 import math
 
@@ -23,16 +13,16 @@ from api.road_graph import Graph, NoRouteError
 MAX_VIA = 3                  # points a rider may add between the start and the end
 CIRCUITY = 1.3               # road length / straight length of a loop's polygon (measured on the benchmark routes)
 HEADINGS = 8                 # directions tried for a loop from a length
-LOOP_VIA = 3                 # via points of such a loop: with the start, the corners of a square
+LOOP_VIA = 3                 # via points of such a loop; with the start, the corners of a square
 LOOP_TOLERANCE = 0.15        # a loop may be this much shorter or longer than the length asked for
 MIN_LOOP_M, MAX_LOOP_M = 3000.0, 60000.0
 LEG_FACTOR = 8.0             # a road an earlier leg used costs this much more; falls off linearly to 1 at LEG_REACH_M
 LEG_REACH_M = 400.0
-FREE_ZONE_M = 300.0          # near a point of the ride the legs meet: no penalty and no measuring there
-CLOSE_M = 150.0              # a road closer than this to another leg counts as "close to itself" (see shape)
-MAX_CLOSE = 0.10             # a loop offered keeps below this share of its length close to itself
-MIN_ROUNDNESS = 0.25         # ... and is at least this round (a circle is 1, a square 0.79, an out-and-back 0)
-BASE_BOUND = 1.4             # the tiles of a ride through points are chosen for a base route up to this much longer than its plain legs
+FREE_ZONE_M = 300.0          # legs meet near the ride's points, so nothing is penalised or measured there
+CLOSE_M = 150.0              # a road this close to another leg counts as doubling back, see shape()
+MAX_CLOSE = 0.10             # an offered loop doubles back on less than this share of its length
+MIN_ROUNDNESS = 0.25         # and is at least this round: circle 1, square 0.79, out-and-back 0
+BASE_BOUND = 1.4             # tiles of a ride through points cover a base route up to this much longer than its plain legs
 
 
 def polygon_radius(loop_m: float) -> float:
@@ -94,8 +84,8 @@ class Pricer:
         return np.unique(rows[rows >= 0])
 
     def factor(self, used_edges) -> np.ndarray:
-        """Cost factor of every edge of the graph for a leg that follows legs which used these edges: 1 away from them,
-        LEG_FACTOR on them, in between along a line (and 1 within FREE_ZONE_M of the ride's points)."""
+        """Cost factor per edge for the next leg: LEG_FACTOR on roads the earlier legs used, falling linearly to 1 at
+        LEG_REACH_M. Edges within FREE_ZONE_M of the ride's points stay at 1."""
         out = np.ones(self.graph.m)
         rows = self.rows(used_edges)
         if not len(rows):
@@ -130,10 +120,8 @@ def ride_path(network, graph: Graph, cost: np.ndarray, anchors, pricer: Pricer):
 
 
 def shape(graph: Graph, pricer: Pricer, legs, nodes) -> tuple[float, float | None]:
-    """(share of the ride's length that runs within CLOSE_M of another leg, roundness).
-
-    The share counts roads outside the free zones (where the legs meet). roundness is 4 pi A / P^2 for a ride that ends where
-    it started (A: the area the ride encloses, P: its length; a circle is 1), else None."""
+    """Share of the ride's length within CLOSE_M of another leg, free zones excluded, and the ride's roundness.
+    Roundness is 4 pi A / P^2, 1 for a circle, for a ride that returns to its start; otherwise None."""
     close = total = 0.0
     rows = [pricer.where[np.asarray(leg, dtype=np.int64)] if leg else np.empty(0, dtype=np.int64) for leg in legs]
     for i, leg in enumerate(legs):
@@ -156,10 +144,9 @@ def shape(graph: Graph, pricer: Pricer, legs, nodes) -> tuple[float, float | Non
 
 
 def corners(graph: Graph, near_nodes: np.ndarray, tree: cKDTree, start: int, loop_m: float, heading: int) -> list[int] | None:
-    """The via nodes of the loop that heads in direction number `heading` (of HEADINGS): the corners of the regular polygon
-    that has the start as one corner and lies that way, each moved to the nearest of near_nodes (tree: their KD-tree, in metres).
-    None when two coincide
-    (a start in a dead end of the network)."""
+    """Via nodes of the loop heading in direction `heading` of HEADINGS: the corners of a regular polygon with the start
+    as one corner, each moved to the nearest of near_nodes, whose KD-tree in metres is `tree`.
+    None when two corners coincide, as for a start in a dead end."""
     r = polygon_radius(loop_m)
     sx, sy = graph.lon[start] * graph.kx, graph.lat[start] * graph.ky
     theta = 2 * math.pi * heading / HEADINGS

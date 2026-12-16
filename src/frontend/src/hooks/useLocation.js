@@ -1,10 +1,9 @@
 'use client';
-// The rider's live position and the way they face. Nothing is asked until `start()` is called. iOS asks for the compass
-// only inside a tap: started without one (when the map opens), the compass is asked for again by the next `start()` from
-// a tap, while the position keeps coming. While started, the position comes from watchPosition and the heading from the
-// direction of travel (while moving) or the compass.
+// The rider's live position and heading. Nothing is asked until start() is called. iOS grants the compass only inside a
+// tap, so when the map starts without one, the next start() from a tap asks again while the position keeps coming.
+// The heading follows the direction of travel while moving, otherwise the compass.
 // status: off | asking (waiting for the first fix) | on | denied | unavailable | timeout | unsupported
-// me: {lat, lng, accuracy, heading} or null; heading is degrees clockwise from north, or null when it is not known.
+// me: {lat, lng, accuracy, heading} or null; heading is degrees clockwise from north, or null when unknown.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { compassOf, courseOf, fixOf, failureOf, nearestTurn, pickHeading, turned } from '@/lib/location.mjs';
 
@@ -18,7 +17,7 @@ export default function useLocation() {
     const compass = useRef(null);               // {event, handler} while listening to the compass
     const state = useRef({ course: null, compass: null, heading: null });     // what is drawn now, and its two sources
 
-    // Set the heading (the angle nearest to the last one, so the cone turns the short way); a change under 2 degrees is skipped
+    // Update the heading the short way round so the cone never spins; changes under 2 degrees are skipped
     const show = useCallback(() => {
         const s = state.current;
         const next = pickHeading({ course: s.course, compass: s.compass, last: s.heading });

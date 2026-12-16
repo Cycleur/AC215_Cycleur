@@ -23,3 +23,6 @@ src/rag-service/**/*.bin
 # Local only: the Kubernetes tutorial copy (own git repo, kubeconfig) and Claude Code skills
 k8s reference/
 .claude/
+
+# Local only: the human-rating tool and its data
+Human-Rating 2/

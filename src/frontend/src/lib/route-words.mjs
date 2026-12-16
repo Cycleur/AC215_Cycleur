@@ -56,10 +56,9 @@ function lengthWords(route, base) {
     return `${km(Math.abs(d))} ${d > 0 ? 'more' : 'less'}`;
 }
 
-// Why this route is offered, in one sentence. base: the shortest route (the original, when an earlier route is changed;
-// for a loop, the plain loop: the loop planned without the wish, versions.mjs isLoopResult).
-// hideBase: the base is not shown (a loop of a length), so the sentence says what the route has, not its length
-// against the base
+// Why this route is offered, in one sentence. base is what it is compared with: the shortest route, the original when a
+// route is changed, or for a loop the loop planned without the wish. With hideBase, as for a loop of a set length, the
+// sentence says what the route has rather than its length against the base.
 export function whyRoute(route, base, weights = [], { refine = false, loop = false, hideBase = false } = {}) {
     if (route.kind === 'shortest' || !base) return refine ? 'Your route as it was.' : loop ? 'The loop as it would be without your wish.' : 'The most direct way.';
     const better = gains(route, base, weights).slice(0, 2).map(g => phrase(g.dimension, g.more));
@@ -69,10 +68,8 @@ export function whyRoute(route, base, weights = [], { refine = false, loop = fal
     return `${capital(both(better))}${length ? `, for ${length} riding` : ', about as long'}.`;
 }
 
-// The details under a route opened in the list: its length and time against the base, and how the qualities asked for
-// change along it, in words
-// hideBase: the base is not shown (a loop of a length): how well the route fits the wish (its sentence already says what
-// it has more of)
+// The details under a route opened in the list: length and time against the base, and how the asked-for qualities change.
+// With hideBase only the fit is given, since the route's sentence already says what it has more of.
 export function routeDetails(route, base, weights = [], { refine = false, loop = false, hideBase = false } = {}) {
     const lines = [];
     if (hideBase && route.kind !== 'shortest') return [`Fits your wish: ${Math.round(route.match * 100)}%.`];

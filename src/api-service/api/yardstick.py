@@ -1,15 +1,6 @@
-"""What "good" and "poor" are measured against, for live and precomputed scores alike: the model's own predictions on
-its training places. Every training run writes them next to the model, in
-gs://<bucket>/results/<training_id>/final/<model_run_id>/predictions.parquet (validation cells) and
-predictions_train.parquet (training cells): about 21,000 cells from 25 places in 6 states for the current model.
-
-The yardstick belongs to the model, not to a place. So it exists as soon as training ends, needs no cell scored in
-advance, does not depend on states, regions or the ride, and works anywhere in the country. A cell's colour then depends
-only on its own scores and the preference: the same street has the same colour in every ride, and each batch of live
-scores is coloured as soon as it comes back (docs/routing/baseline-experiment.md).
-
-The model is the one in data/baselines/manifest.json, which src/deployment checks against the Model Service's /health.
-YARDSTICK_FILE=<parquet> reads the yardstick from that one file instead (tests, local runs).
+"""The yardstick every score is measured against: the model's own predictions on its training cells, about 21,000.
+It belongs to the model, not a place, so it works anywhere and a street gets the same colour in every ride.
+Read from the training run named in data/baselines/manifest.json, or from YARDSTICK_FILE in tests and local runs.
 """
 import json
 import os

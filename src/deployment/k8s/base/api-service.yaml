@@ -1,6 +1,6 @@
-# The API: reads the ride with Gemini, plans the routes, and sends the cells to model-service in batches.
-# Any copy can answer any request. Each copy keeps the tiles it has read and the ride it has just prepared, so the
-# Gateway sends a rider's route requests to the same copy (k8s/gke/gateway.yaml).
+# The API reads the wish with Gemini, plans the routes and sends the cells to model-service in batches.
+# Any copy can answer any request, but each keeps the tiles it has read and the ride it just prepared, so the Gateway
+# sends a rider's route requests to the same copy (k8s/gke/gateway.yaml).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -12,7 +12,7 @@ metadata:
   name: api-config
 data:
   MODEL_SERVICE_URL: http://model-service:8080 # plain http inside the cluster: no Cloud Run ID token needed
-  MODEL_MAX_CONCURRENCY: "1" # batches sent at once by each copy: there is one model pod (live scores are off here)
+  MODEL_MAX_CONCURRENCY: "1" # batches in flight per copy; there is one model pod and live scores are off here
   RAG_SERVICE_URL: http://rag-service:8001
   LLM_PROVIDER: gemini
   GEMINI_MODEL: gemini-3.1-flash-lite
@@ -31,17 +31,14 @@ metadata:
   name: api-service
   labels: { app: api-service }
 spec:
-  # Fixed (no HPA, so no cold copy appears in the middle of a demo). A route search keeps one CPU busy for seconds and
-  # a copy plans one route at a time, so 56 copies (7 on each of the 8 api nodes) plan 56 routes at once, for an event
-  # of a hundred people or more. The Gateway spreads riders by cookie, not by load, so two can still share a copy.
-  # Warm every copy before the event: scripts/warm-api.sh.
-  replicas: 56
+  # No replicas here: the HPA in autoscaling.yaml sets them, 7 to 56 by CPU. A copy plans one route at a time, so the
+  # copy count is the number of routes planned at once. The Gateway spreads riders by cookie, not by load, so two can
+  # still share a copy. Warm new copies with scripts/warm-api.sh.
   selector:
     matchLabels: { app: api-service } # the glue: the Service uses the same label
   strategy:
     type: RollingUpdate
-    # New pods are ready before old ones leave; each api node has room for one pod more than its 7 (900m CPU each),
-    # so 8 new pods at a time, one per node
+    # New pods are ready before old ones leave. Each api node has room for one pod beyond its 7, so 8 roll at a time.
     rollingUpdate: { maxSurge: 8, maxUnavailable: 0 }
   template:
     metadata:
@@ -69,18 +66,17 @@ spec:
               valueFrom: { secretKeyRef: { name: tomtom, key: api-key, optional: true } }
             - name: MAPILLARY_TOKEN # deploy-k8s.sh makes the Secret from .env; without it there are no street photos
               valueFrom: { secretKeyRef: { name: mapillary, key: token, optional: true } }
-            # The state network's tiles (about 4.5 MB each in memory) and joined graphs (about 650 bytes a node) kept in
-            # memory between rides, smaller than on Cloud Run (400 tiles, 3 million nodes)
+            # Smaller network caches than on Cloud Run (400 tiles, 3 million nodes). A tile takes about 4.5 MB in memory
+            # and a joined graph about 650 bytes a node.
             - { name: NETWORK_MAX_TILES, value: "150" }
             - { name: NETWORK_MAX_NODES, value: "1500000" }
           resources:
-            # 900m: 7 copies per n2-standard-8 with room left for GKE's own pods and a rolling update. No CPU limit,
-            # so a copy may use a CPU its neighbours leave idle.
-            # Memory: a copy idles at about 1.3 GiB and, with the smaller caches above, usually stays within 2-3 GiB:
-            # 7 x 3 GiB requested fits the node's ~28 GiB. But one long ride needs more while it is planned, about 1 GB per
-            # million road nodes (a 64 km ride 2.7 GB; the API refuses rides over 4 million, NETWORK_MAX_RIDE_NODES in
-            # api/network.py): a 4 GiB limit killed a copy planning a 200 km loop (December 2026). 8 GiB, as on Cloud
-            # Run, leaves room for the largest ride the API plans; a node has room for a few copies doing that at once.
+            # 900m fits 7 copies per n2-standard-8 with room for GKE's own pods and a rolling update. No CPU limit, so a
+            # copy may use a CPU its neighbours leave idle.
+            # A copy idles at about 1.3 GiB and usually stays within 2-3 GiB, so 7 x 3 GiB fits the node's ~28 GiB. A long
+            # ride needs about 1 GB per million road nodes while it is planned (2.7 GB for 64 km), and the API refuses
+            # rides over 4 million (NETWORK_MAX_RIDE_NODES). A 4 GiB limit killed a copy planning a 200 km loop in
+            # December 2026, so the limit is 8 GiB as on Cloud Run. A node has room for a few copies doing that at once.
             requests: { cpu: 900m, memory: 3Gi }
             limits: { memory: 8Gi }
           readinessProbe:

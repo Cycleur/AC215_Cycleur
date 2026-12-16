@@ -113,7 +113,7 @@ test('a tap counts within 40 m of the place asked for', () => {
     assert.equal(near(null, DEMO.start), false);
 });
 
-// ---- the phone's layout of the same steps
+// The phone's layout of the same steps
 const phone = id => forPhone(TOUR[indexOf(id)]);
 
 test('on a phone every step docks its card, and the steps on the map put the conversation away and dock at the bottom', () => {
@@ -122,8 +122,8 @@ test('on a phone every step docks its card, and the steps on the map put the con
         assert.equal(phone(id).sheet, 'away', id);
         assert.equal(phone(id).dock, 'bottom', id);
     }
-    // the steps about the conversation open it half way and put the card above it; what they are about is lit by itself,
-    // as on a computer (a route's card, the button, the message box), and the answer, once in, with the whole conversation
+    // steps about the conversation open it half way with the card above; their part is lit by itself, and once the
+    // answer is in, the whole conversation
     for (const id of ['routes', 'tick', 'ask', 'refine', 'versions']) {
         assert.equal(phone(id).sheet, 'half', id);
         assert.equal(phone(id).dock, 'top', id);

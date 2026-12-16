@@ -1,4 +1,4 @@
-"""Reading from Chroma (rag/retrieval.py) with a stand-in client: retries, missing or mismatched collections, counts."""
+"""Tests for reading from Chroma in rag/retrieval.py, using a stand-in client."""
 import pytest
 from chromadb.errors import NotFoundError
 

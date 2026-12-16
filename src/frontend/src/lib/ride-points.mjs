@@ -1,9 +1,7 @@
-// The points of a ride and what the API is asked for them. A ride is either
-//   a route: a start, up to MAX_VIA stops in order, and a destination; or
-//   a round trip (`loop`), which ends where it started: with stops it goes through them and back; without any it is a loop
-//   of a length from the start alone (the API makes it: api-service/api/loops.py).
-// A point is {lat, lng, name?}. `draft` is what the fields show: it may hold empty stops, and a destination that a round
-// trip ignores. `effective(draft)` is what is planned and saved with the ride.
+// The points of a ride and what the API is asked for them. A ride is a route from a start through up to MAX_VIA stops to
+// a destination, or a round trip back to the start: through its stops, or without any, a loop of a chosen length.
+// A point is {lat, lng, name?}. A draft is what the fields show, empty stops included; effective(draft) is what is
+// planned and saved.
 export const MAX_VIA = 3;                                  // the API accepts this many (loops.MAX_VIA)
 export const LOOP_MIN_KM = 3, LOOP_MAX_KM = 60, LOOP_DEFAULT_KM = 15;   // the API: loop_m between 3000 and 60000
 export const NO_POINTS = { origin: null, destination: null, via: [], loop: null };
@@ -32,8 +30,8 @@ export function setPoint(points, id, point) {
     return { ...points, via };
 }
 
-// A point tapped on the map gets its name once it is known (the API's reverse lookup): every unnamed point at those
-// coordinates is named; the same object back when there is none (it was moved or cleared meanwhile)
+// Name every unnamed point at these coordinates once the reverse lookup answers. Returns the same object if none is
+// left, because the point was moved or cleared meanwhile.
 export function namePoint(points, at, name) {
     if (!points || !at || !name) return points;
     let changed = false;

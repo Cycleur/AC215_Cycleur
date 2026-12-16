@@ -1,26 +1,27 @@
 """
-GreenPath region builder: prepares one area for the app from a box of coordinates, in steps that can run separately:
-  prepare  the road graph from OpenStreetMap, then the plan: every cell to crop (in the box and under its roads), in chunks.
-           With --network instead of --bbox: a whole state, every cell under the roads of its network (built by
-           network-build) and no graph of its own: the API routes it on the network's tiles (network-sync); its outline
-           (outline.json, the shape of its road cells) is what the map draws instead of the box
-  crop     an aerial tile per cell, chunk by chunk (data-collector's code, shared cache). A finished chunk is saved and
-           skipped next time, so after an interruption just run crop again. On Cloud Run each task takes its own chunks.
-  finish   joins the chunks into cells.parquet, completes region.json, then scores every cell with the Model Service
-  all      the three in a row;   score: only the scores again (e.g. after a new model). score never replaces a model's
-           scores file that is already there (--overwrite to score it again), and --model RUN_ID scores only if the Model
-           Service answers with that model: both are checked before the first cell is scored
-  outline  only the outline of a whole-state region again (prepare --network writes it)
-  webp     a WebP copy of every usable tile (a quarter of the bytes, for the Model Service), beside the PNG; a run over the
-           whole region then lists them in cells.parquet (tile_path_webp). Again after finish, which writes cells.parquet anew.
-           With --training-id instead of --region: the tiles of training/<id>/dataset.parquet, which training then reads
-Everything goes to gs://<bucket>/regions/<region>/: region.json, plan.parquet, graph/ (or outline.json), chunks/,
+GreenPath region builder: prepares one area for the app. Each step can run on its own.
+  prepare  builds the road graph from OpenStreetMap and plans every cell to crop (in the box or under its roads), in
+           chunks. With --network instead of --bbox it plans a whole state: every cell under the roads of a network
+           from network-build, and no graph of its own. The API routes such a region on the network's tiles
+           (network-sync), and the map draws its outline.json, the shape of its road cells, instead of the box.
+  crop     crops an aerial tile per cell, chunk by chunk, with data-collector's code and cache. Finished chunks are
+           skipped, so after an interruption just run crop again. On Cloud Run each task takes its own chunks.
+  finish   joins the chunks into cells.parquet, completes region.json, then scores every cell with the Model Service.
+  all      prepare, crop and finish in a row.
+  score    scores again, e.g. after a new model. An existing scores file is kept unless --overwrite, and with
+           --model RUN_ID nothing is scored unless the Model Service answers with that model. Both checks run first.
+  outline  redraws the outline of a whole-state region (prepare --network writes it).
+  webp     writes a WebP copy of every usable tile beside the PNG, a quarter of the bytes, for the Model Service.
+           A run over the whole region lists them in cells.parquet (tile_path_webp). finish rewrites that file,
+           so run webp again after it.
+           With --training-id instead of --region it converts the tiles of training/<id>/dataset.parquet.
+Output goes to gs://<bucket>/regions/<region>/: region.json, plan.parquet, graph/ (or outline.json), chunks/,
 cells.parquet, scores/<model_run_id>.parquet
 
-A state's roads, as one network cut into tiles that the API reads as needed (routing-graph/tiles.py), in
+A network is a state's roads cut into tiles that the API reads as needed (routing-graph/tiles.py), in
 gs://<bucket>/networks/<network>/:
-  network-build  the whole state's road graph from OpenStreetMap (20 GB of memory or more)
-  network-sync   the cells and scores of the regions it serves; from then on the API routes those regions on it
+  network-build  builds the whole state's road graph from OpenStreetMap (needs 20 GB of memory or more)
+  network-sync   syncs the cells and scores of the regions it serves; from then on the API routes them on it
 
   python cli.py all --region city_ma_cambridge --bbox -71.16 42.35 -71.06 42.40
   python cli.py all --region state_ma --network us_ma
@@ -62,15 +63,15 @@ MAX_CELLS = 250_000
 COLS = ["h3_index", "lat", "lon", "tile_path", "tile_ok", "tile_reason", "naip_item", "naip_date", "naip_year", "nodata_frac"]
 MODEL_SERVICE = "projects/{project}/locations/us-east4/services/greenpath-model-service"
 BATCH, SCORE_WORKERS = 200, 24          # cells per /predict call, calls at a time (6 GPU instances x 8)
-# A /predict call that fails for a moment is made again after these waits (seconds, about 8 minutes in all): a cold Model
-# Service answers 429 / 5xx while it starts, and a network can drop for a while (a Wi-Fi that reconnects)
+# Retry waits for /predict, in seconds (about 8 minutes in all). A cold Model Service answers 429 or 5xx while it
+# starts, and Wi-Fi can drop for a while.
 RETRY_WAITS = (5, 10, 20, 40, 60, 120, 120, 120)
 RETRY_STATUS = (429, 500, 502, 503, 504)
 NETWORK_ERRORS = (requests.exceptions.ConnectionError, requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError,
                   google.auth.exceptions.TransportError)
-SCORES_DIR = Path(__file__).resolve().parent / "tmp" / "scores"   # a copy of every scores file on this machine (score)
+SCORES_DIR = Path(__file__).resolve().parent / "tmp" / "scores"   # local copy of every scores file
 
-# the settings the collector's own setup() would make
+# The settings the collector's own setup() would make.
 c.BUCKET = BUCKET
 for k in ("h3_res", "ground_m", "tile_px", "naip_min_year"):
     setattr(c, k.upper(), CONFIG[k])
@@ -93,10 +94,8 @@ def done_chunks(region):
     return {Path(p).stem for p in c.fs.glob(out(region, "chunks/*.parquet"))}
 
 
-# ---------- prepare ----------
-
 def osm_url(box):
-    # the newest OpenStreetMap extract (usually a US state) containing the box centre, from Geofabrik's index
+    # Newest Geofabrik extract (usually a US state) that contains the box centre.
     idx = c.gs("cache/osm/geofabrik_index.json")
     if not c.fs.exists(idx):
         with c.fs.open(idx, "w") as f:
@@ -109,7 +108,7 @@ def osm_url(box):
 
 
 def place_name(lat, lon):
-    # e.g. "Boston, Massachusetts" from Photon (OpenStreetMap), for the advisor; None if it does not answer
+    # e.g. "Boston, Massachusetts" from Photon, for the advisor. None if Photon does not answer.
     try:
         p = requests.get("https://photon.komoot.io/reverse", params={"lat": lat, "lon": lon}, timeout=30,
                          headers={"User-Agent": "GreenPath region-builder"}).json()["features"][0]["properties"]
@@ -119,7 +118,7 @@ def place_name(lat, lon):
 
 
 def prepare(region, bbox):
-    # Starts the region over: a new graph and plan, earlier chunks dropped (their tiles stay in the cache)
+    # Starts the region over with a new graph and plan. Earlier chunks are dropped, but their tiles stay cached.
     w, s, e, n = bbox
     box = [w - MARGIN, s - MARGIN, e + MARGIN, n + MARGIN]
     url = osm_url(box)
@@ -128,7 +127,7 @@ def prepare(region, bbox):
     for name, df in [("nodes", out_nodes), ("edges", out_edges), ("restrictions", info.pop("restrictions"))]:
         df.to_parquet(out(region, f"graph/{name}.parquet"), index=False)
 
-    # every cell in the box, plus the road cells just outside it (roads that cross the edge are kept whole)
+    # Every cell in the box, plus road cells just outside it, so roads crossing the edge stay whole.
     road = {cell for cells in out_edges.cells for cell in cells}
     plan = c.full_grid(box)
     extra = sorted(road - set(plan.h3_index))
@@ -151,9 +150,9 @@ def prepare(region, bbox):
 
 
 def prepare_network(region, network):
-    # A whole state: the plan is every cell under the roads of its network (network-build), nothing else, and there is no
-    # graph of the region's own (the API routes it on the network's tiles once network-sync lists it). No cell limit: a
-    # state's road cells (Massachusetts: 626,582 in 690 chunks) stay in a few hundred MB at every step
+    # A whole state: the plan is just the cells under its network's roads, with no graph of its own; the API routes it
+    # on the network's tiles once network-sync lists it. No cell limit, since a state's road cells (Massachusetts has
+    # 626,582 in 690 chunks) fit in a few hundred MB at every step.
     meta = tiles._read_json(f"{network_out(network)}/network.json")
     road = tiles.road_cells(network_out(network))
     plan = pd.DataFrame([(h, *h3.cell_to_latlng(h)) for h in road], columns=["h3_index", "lat", "lon"])
@@ -174,7 +173,7 @@ def prepare_network(region, network):
 
 
 def write_outline(region, cells=None):
-    # outline.json: the shape of the region's road cells (outline.py), which the map draws instead of the box
+    # outline.json is the shape of the region's road cells, which the map draws instead of the box.
     if cells is None:
         assert read_info(region).get("network"), f"{region} is made from a box: the map draws the box, it has no outline"
         cells = pd.read_parquet(out(region, "plan.parquet"), columns=["h3_index"]).h3_index
@@ -185,12 +184,10 @@ def write_outline(region, cells=None):
           f"{sum(len(p[0]) for p in geometry['coordinates']):,} points -> {out(region, 'outline.json')}", flush=True)
 
 
-# ---------- crop ----------
-
 def crop(region):
     plan = pd.read_parquet(out(region, "plan.parquet"))
     task, tasks = int(os.getenv("CLOUD_RUN_TASK_INDEX", 0)), int(os.getenv("CLOUD_RUN_TASK_COUNT", 1))
-    mine = sorted(set(plan.chunk))[task::tasks]                 # on Cloud Run: every n-th chunk, so tasks never share one
+    mine = sorted(set(plan.chunk))[task::tasks]                 # every n-th chunk, so Cloud Run tasks never share one
     todo = [chunk for chunk in mine if chunk not in done_chunks(region)]
     c.catalog = c.pystac_client.Client.open(c.STAC_URL, modifier=c.planetary_computer.sign_inplace)
     print(f"{region}: task {task + 1}/{tasks} has {len(todo)} of its {len(mine)} chunks to crop", flush=True)
@@ -204,14 +201,12 @@ def crop(region):
         if c.step_status(chunk, "naip") == "complete":
             cells[COLS].to_parquet(out(region, f"chunks/{chunk}.parquet"), index=False)
         else:
-            failed.append(chunk)                                # a network problem: left for the next run
+            failed.append(chunk)                                # a network problem, left for the next run
         took = time.time() - started
         print(f"{region}: task {task + 1}/{tasks}, chunk {i}/{len(todo)} {'FAILED' if failed and failed[-1] == chunk else 'done'}: "
               f"{len(cells):,} cells in {took:.0f} s ({len(cells) / took:.1f}/s)", flush=True)
     assert not failed, f"{len(failed)} chunks failed: run crop again, it only does the missing ones"
 
-
-# ---------- finish ----------
 
 def finish(region):
     plan = pd.read_parquet(out(region, "plan.parquet"), columns=["h3_index", "chunk"])
@@ -224,7 +219,7 @@ def finish(region):
     cells.to_parquet(out(region, "cells.parquet"), index=False)
 
     info = read_info(region)
-    if info.get("network"):                               # prepare --network: every cell of the plan is under a road
+    if info.get("network"):                               # with prepare --network every planned cell is under a road
         road = set(plan.h3_index)
     else:
         road = {h for hs in pd.read_parquet(out(region, "graph/edges.parquet"), columns=["cells"]).cells for h in hs}
@@ -233,13 +228,11 @@ def finish(region):
                 naip_years=sorted(int(y) for y in cells.naip_year.dropna().unique()), finished_at=c.now())
     write_info(region, info)
     print(json.dumps(info, indent=2), flush=True)
-    score(region, overwrite=True)        # the cells were made again: so are their scores
+    score(region, overwrite=True)        # new cells, so new scores
 
-
-# ---------- score ----------
 
 def model_url():
-    # the live Model Service's address: MODEL_SERVICE_URL (set on the Cloud Run jobs), else asked from Cloud Run
+    # MODEL_SERVICE_URL is set on the Cloud Run jobs; elsewhere ask Cloud Run for the live service's address.
     if os.getenv("MODEL_SERVICE_URL"):
         return os.environ["MODEL_SERVICE_URL"]
     creds, _ = google.auth.default()
@@ -251,8 +244,8 @@ _token = {"at": 0.0, "headers": {}}
 
 
 def auth(url):
-    # an ID token to call the Model Service (your gcloud login, or the job's service account). It lasts an hour, so a
-    # long scoring run gets a new one every 30 minutes
+    # ID token for the Model Service, from your gcloud login or the job's service account. Tokens last an hour, so
+    # long runs fetch a new one every 30 minutes.
     if time.time() - _token["at"] > 1800:
         creds, _ = google.auth.default()
         creds.refresh(google.auth.transport.requests.Request())
@@ -262,7 +255,7 @@ def auth(url):
 
 
 def predict(url, ids):
-    # tried again after RETRY_WAITS on a 429 / 5xx or a network error; any other answer (401, 403, 404, ...) is raised at once
+    # Retries 429, 5xx and network errors after RETRY_WAITS; any other error, such as 401 or 404, is raised at once.
     for pause in (*RETRY_WAITS, None):
         try:
             r = requests.post(f"{url}/predict", json={"h3_indices": ids}, headers=auth(url), timeout=300)
@@ -278,8 +271,8 @@ def predict(url, ids):
 
 
 def predict_batch(url, ids):
-    # one /predict call, made small at once (a whole state is 3,000 calls): (run_id, {status: cells}, float32 scores of the
-    # cells scored)
+    # One /predict call, kept compact right away since a whole state takes 3,000 calls.
+    # Returns (run_id, count per status, float32 scores of the cells scored).
     answer = predict(url, ids)
     ok = [r for r in answer["results"] if r["status"] == "ok"]
     scores = pd.DataFrame([r["scores"] for r in ok], dtype="float32")
@@ -288,15 +281,15 @@ def predict_batch(url, ids):
 
 
 def model_run(url):
-    # the model the Model Service at url scores with (GET /health; a cold start loads the model first: a few minutes)
+    # run_id of the model the service scores with. A cold start loads the model first, which takes a few minutes.
     r = requests.get(f"{url}/health", headers=auth(url), timeout=600)
     r.raise_for_status()
     return r.json()["run_id"]
 
 
 def score(region, overwrite=False, model=None):
-    # Before any cell is scored: the model must be the one asked for (model), and its scores file must not be there yet
-    # (unless overwrite). So a wrong address (the live service instead of a new model) never replaces older scores
+    # Both checks run before any cell is scored: the model must be the one asked for, and its scores file must not
+    # exist yet unless overwrite. That way pointing at the wrong service never replaces older scores.
     cells = pd.read_parquet(out(region, "cells.parquet"), columns=["h3_index", "tile_ok"])
     ids = cells.h3_index[cells.tile_ok].tolist()
     url = model_url()
@@ -316,8 +309,7 @@ def score(region, overwrite=False, model=None):
     runs = sorted({a[0] for a in answers})
     assert runs == [run_id], f"the Model Service changed model during the run ({run_id} at the start, then {runs}): run score again"
     scores = pd.concat([a[2] for a in answers], ignore_index=True)
-    # first a copy on this machine, then to the bucket with a timeout, tried 3 times (tiles.py): an upload that fails or
-    # hangs loses nothing (the copy can go up with gcloud storage cp)
+    # Save a local copy first, so a failed or hung upload loses nothing; it can go up later with gcloud storage cp.
     local = SCORES_DIR / region / f"{run_id}.parquet"
     local.parent.mkdir(parents=True, exist_ok=True)
     scores.to_parquet(local, index=False)
@@ -326,8 +318,8 @@ def score(region, overwrite=False, model=None):
 
 
 def run_batches(region, url, batches):
-    # every batch's answer, in order, SCORE_WORKERS calls at a time; progress about every 5%. When one call fails (after
-    # its tries), the calls not started yet are cancelled, so a failed run stops in minutes instead of scoring the rest
+    # Answers in batch order, SCORE_WORKERS calls at a time, with progress about every 5%. Once a call fails for good,
+    # the calls not started yet are cancelled, so a failed run stops in minutes instead of scoring the rest.
     started, finished, lock = time.time(), [0], threading.Lock()
     every = max(1, len(batches) // 20)
 
@@ -360,15 +352,13 @@ def run_batches(region, url, batches):
     return [f.result() for f in futures]
 
 
-# ---------- networks ----------
-
-NETWORK_OSM = {"us_ma": "massachusetts", "us_ny": "new-york", "us_wa": "washington"}   # network -> its OpenStreetMap extract (Geofabrik, north-america/us/)
+NETWORK_OSM = {"us_ma": "massachusetts", "us_ny": "new-york", "us_wa": "washington"}   # network -> Geofabrik extract under north-america/us/
 network_out = lambda network: f"gs://{BUCKET}/networks/{network}"
 
 
 def network_build(network, out=None, pbf=None):
-    # The whole state's roads, the largest connected part, in tiles. The regions the network served stay listed, with
-    # their cells and scores (they do not depend on the graph). A new graph numbers nodes anew: restart the API after it
+    # Builds the largest connected part of the state's roads, in tiles. Served regions keep their cells and scores,
+    # which do not depend on the graph. A new graph renumbers the nodes, so restart the API afterwards.
     out = out or network_out(network)
     url = f"https://download.geofabrik.de/north-america/us/{NETWORK_OSM[network]}-latest.osm.pbf"
     pbf = pbf or c.get_pbf(url)
@@ -395,8 +385,8 @@ def network_build(network, out=None, pbf=None):
 
 
 def network_sync(network, regions=None, out=None, regions_root=None, resample=False):
-    # The cells and scores of these regions (by default the ones it serves now) per tile, in place of the earlier ones, and
-    # each model's scores of the baseline sample (drawn the first time, then kept unless resample)
+    # Replaces the per-tile cells and scores with those of these regions (default: the ones it serves now), plus each
+    # model's scores of the baseline sample, which is drawn once and kept unless resample.
     out = out or network_out(network)
     root = regions_root or f"gs://{BUCKET}/regions"
     regions = regions or tiles._read_json(f"{out}/network.json")["regions"]
@@ -432,7 +422,7 @@ def main():
             network_sync(a.network, a.regions, a.out, a.regions_root, a.resample)
         return
     task = int(os.getenv("CLOUD_RUN_TASK_INDEX", 0)), int(os.getenv("CLOUD_RUN_TASK_COUNT", 1))
-    if a.step == "webp" and a.training_id:     # on Cloud Run each task converts its own share
+    if a.step == "webp" and a.training_id:     # each Cloud Run task converts its own share
         webp.convert_training(f"gs://{BUCKET}", a.training_id, *task, log=lambda line: print(line, flush=True))
         return
     if not (a.region and re.fullmatch(r"[a-z0-9_]+", a.region)):
@@ -451,7 +441,7 @@ def main():
         score(a.region, a.overwrite, a.model)
     if a.step == "outline":
         write_outline(a.region)
-    if a.step == "webp":         # on Cloud Run each task converts its own share; one task also writes tile_path_webp
+    if a.step == "webp":         # each Cloud Run task converts its own share; one task also writes tile_path_webp
         webp.convert(f"gs://{BUCKET}", a.region, *task, log=lambda line: print(line, flush=True))
 
 

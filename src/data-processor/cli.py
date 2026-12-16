@@ -33,19 +33,19 @@ def log_event(event, message, severity="INFO", **fields):
                       "event": event, "request_id": None, "trace_id": None, **fields}), flush=True)
 
 
-# ==================== 1. Functions for reading data ====================
+# Reading the dataset
 
 class Inputs:
     """Dataset root: gs://... or a local folder, with cells/, labels/ etc. under it, one Parquet per area."""
 
-    def __init__(self, root: str):#When running python cli.py --prepare, cli.py:946 first builds the dataset path. Here we keep the root path, and if it starts with gs://, set up a tool that can read cloud files and store it in self.fs
+    def __init__(self, root: str):#When running python cli.py --prepare, main() first builds the dataset path. Here we keep the root path, and if it starts with gs://, set up a tool that can read cloud files and store it in self.fs
         self.root = root.rstrip("/")
         self.fs = gcsfs.GCSFileSystem(token="google_default") if root.startswith("gs://") else None
 
     def metadata(self, folder: str) -> dict: #shortcut for json: reads meta.json in a folder
         return self.json(f"{folder}/meta.json")
 
-    # Join the Parquet files of all areas in one folder (cells/, streetview/, labels/aerial_a5_gemini-2.5-flash/cell_labels/ and so on) into one table, and add an area_id column (= file name)
+    # One table from the per-area Parquet files in a folder, with an area_id column taken from each file name.
     def areas(self, folder: str, columns: list[str] | None = None) -> pd.DataFrame:
         path = f"{self.root}/{folder}"
         files = self.files(f"{folder}/*.parquet")
@@ -75,7 +75,7 @@ class Inputs:
         return sorted(self.fs.glob(f"{self.root}/{pattern}") if self.fs else Path(self.root).glob(pattern))
 
 
-# Reads the manual review flags CSV, returns the table plus the raw file bytes for the hash (so later we can answer "which version of the review flags was this training set built from").
+# The manual review flags CSV, plus its raw bytes so meta.json can record which version of the flags was used.
 def read_flags(path: str) -> tuple[pd.DataFrame, bytes]:
     if str(path).startswith("gs://"):
         with gcsfs.GCSFileSystem(token="google_default").open(path, "rb") as stream:
@@ -85,8 +85,8 @@ def read_flags(path: str) -> tuple[pd.DataFrame, bytes]:
     return pd.read_csv(io.BytesIO(data)), data
 
 
-# ==================== Rule 1: was the street photo taken indoors / in a tunnel / under a bridge ====================
-# Doesn't look at the image, only at the wording in the rationale Gemini wrote when scoring
+# Rule 1: street photos taken indoors, in a tunnel or under a bridge.
+# It never looks at the image, only at the wording of the rationale Gemini wrote when scoring it.
 '''
 Here we build word lists that cover different kinds of words (they can be put together into a sentence)
 phrases() turns a word list into a regex. Longer words go first so no stray s is left after NEGATED_OBSTRUCTION removes a match
@@ -101,13 +101,15 @@ try the 9 EXCLUDE patterns in order: strong evidence matched, EXCLUDE right away
 '''
 
 def phrases(words: list[str]) -> str:
-    """Turn a word list into a regex: longer phrases first (match "parking garages" before "parking garage"), a space matches any whitespace."""
+    """Regex for a word list. Longer phrases go first so "parking garages" beats "parking garage",
+    and a space matches any whitespace."""
     patterns = [r"\s+".join(re.escape(word) for word in phrase.split())
                 for phrase in sorted(words, key=len, reverse=True)]
     return "(?:" + "|".join(patterns) + ")"
 
 
-# Word lists: edit them like normal words, write plurals yourself. parking lot is left out on purpose; only mentioning a building doesn't count either
+# Edit these like plain words and spell out plurals. "parking lot" is left out on purpose, and a building alone
+# doesn't count.
 SPACE_WORDS = [
     "tunnel", "tunnels", "garage", "garages",
     "parking garage", "parking garages", "parking structure", "parking structures",
@@ -167,8 +169,8 @@ NEGATED_EVIDENCE = re.compile(
     FLAGS,
 )
 
-# Each entry is (reason, regex, can KEEP evidence override it)
-# The first 6 are direct evidence (indoors, blocked by a structure), removed right away; the last 3 are uncertain, kept if there is clear KEEP evidence
+# (reason, regex, whether KEEP evidence can override it). The first six are direct evidence and always exclude;
+# the last three are uncertain and give way to clear KEEP evidence.
 EXCLUDE = [
     ("explicit indoor viewpoint", rf"""
         \b(?:{VIEWPOINT}|this|it)\s+{STATE}{CAPTURE}(?:indoors|(?:an?\s+)?indoor\b)
@@ -253,7 +255,7 @@ def classify_street(rationale: str | None) -> tuple[str, str]:
 
 
 def street_candidates(images: pd.DataFrame) -> pd.DataFrame:
-    """Rule 1: the sentence check above says EXCLUDE, or the extra tunnel check matches (Gemini says usable, but the rationale has tunnel words + enclosure words)."""
+    """Rule 1: photos that classify_street excludes, or that Gemini marked usable while the rationale describes a tunnel."""
     #Check A: pass each rationale to classify_street, it's a hit if the result is EXCLUDE.
     context = pd.DataFrame(
         images.rationale.map(classify_street).tolist(),
@@ -271,8 +273,7 @@ def street_candidates(images: pd.DataFrame) -> pd.DataFrame:
     selected = excluded | tunnel
     result = images.loc[selected].copy()
 
-    # Union of check A (classify_street says EXCLUDE) and check B (selected = excluded | tunnel), then write the reason and add flag columns
-    # Each photo shows up only once; if both match, both reasons are written
+    # Each photo appears once; when both checks match, both reasons are written.
     reason = context.reason.copy()
     tunnel_reason = "Gemini-usable Street photo: tunnel/garage/underpass plus enclosure wording (extra tunnel check)."
     reason.loc[tunnel & ~excluded] = tunnel_reason
@@ -286,10 +287,10 @@ def street_candidates(images: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
-# ==================== Rule 2: aerial tile is broken / misread ====================
+# Rule 2: broken or misread aerial tiles.
 
 def aerial_candidates(tiles: pd.DataFrame, dimensions: list[str]) -> pd.DataFrame:
-    """Rule 2: every dimension has the lowest score, or the "misread" condition (at least 14 scores of 1 but open_landscape is 5). Two checks per tile, selected if either one hits"""
+    """Rule 2: tiles where every score is the lowest, or that look misread (14 or more scores of 1 but open_landscape 5)."""
     scores = tiles[dimensions]
     minimum = (scores.eq(1) | scores.eq(0) | scores.isna()).all(axis=1) & scores.eq(1).any(axis=1) #every score is 1, 0 or empty, and at least one is a real 1
     misread = scores.eq(1).sum(axis=1).ge(14) & tiles.open_landscape.eq(5)
@@ -306,17 +307,17 @@ def aerial_candidates(tiles: pd.DataFrame, dimensions: list[str]) -> pd.DataFram
     return result
 
 
-# ==================== Rule 3: aerial score too far from its neighbors ====================
+# Rule 3: low aerial scores surrounded by high-scoring neighbors.
 
 @dataclass(frozen=True)
 class SpatialConfig:
     dimensions: tuple[str, ...] = ("farmland_pastoral", "grassland")
-    low_score: float = 0.25          # own score <= 2 counts as "low"
+    low_score: float = 0.25          # own score <= 2 counts as low (scores here are 0-1, so 0.25 is 2 on 1-5)
     high_neighbor: float = 0.75      # neighbor median >= 4 counts as "high"
-    min_difference: float = 0.75     # neighbors at least 3 points higher (lowest score is 1, so a gap of 0.75 = 3 points)
-    min_neighbors: int = 4           # at least 4 of the 6 neighbors have a score, too few means no call
-    agreement: float = 0.75          # at least 75% of neighbors within 1 point of the median, so the neighbors agree
-    tolerance: float = 0.25          # at least 75% of neighbors within 1 point of the median, so the neighbors agree
+    min_difference: float = 0.75     # neighbors at least 3 points higher
+    min_neighbors: int = 4           # at least 4 of the 6 neighbors must have a score, else no call
+    agreement: float = 0.75          # share of neighbors that must agree with the median
+    tolerance: float = 0.25          # within 1 point of the median counts as agreeing
 
 SUBURB_ONLY = {"farmland_pastoral", "grassland"}
 SPATIAL_COLUMNS = [
@@ -327,7 +328,8 @@ SPATIAL_COLUMNS = [
 
 
 def spatial_candidates(cells: pd.DataFrame, config: SpatialConfig) -> pd.DataFrame:
-    # One score per H3 location, neighbors across area borders count too; groupby.first keeps the notebook's "first non-null value in file order"
+    # One score per H3 location, so neighbors across area borders count too. groupby.first matches the notebook's
+    # "first non-null value in file order".
     scores = cells.groupby("h3_index", sort=False)[list(config.dimensions)].first().astype(float)
     records = []
     for row in cells.itertuples(index=False):
@@ -360,30 +362,28 @@ def spatial_candidates(cells: pd.DataFrame, config: SpatialConfig) -> pd.DataFra
     return pd.DataFrame(records, columns=SPATIAL_COLUMNS)
 
 
-# ==================== Detection only (without --prepare) ====================
+# Detection only (without --prepare)
 
 #prepare the inputs
 def load_inputs(root: str, street_id: str, aerial_id: str, spatial: SpatialConfig):
-    # Decide where to read: the dataset root and the names of the two label folders
     # root defaults to gs://ac215-notebook/datasets/1026_Full_data
     source = Inputs(root)
     street_folder, aerial_folder = f"labels/{street_id}", f"labels/{aerial_id}"
 
-    # Read the 16 dimensions of each label set. Dimension names aren't hardcoded, the labeler's record decides; fail right away if they don't match
+    # Dimension names come from the labeler's meta.json rather than being hardcoded; fail early if they don't fit.
     street_dims = source.metadata(street_folder)["dimensions"]
     aerial_dims = source.metadata(aerial_folder)["dimensions"]
     if not street_dims or not aerial_dims or set(spatial.dimensions) - set(aerial_dims):
         raise ValueError("Missing scoring dimensions or unsupported spatial dimensions.")
 
-    # Read 5 tables: cells/ and streetview/ are written by the collector; image_labels/, tile_labels/, cell_labels/ by the labeler.
-    # areas() joins the per-area files and adds an area_id column
+    # cells/ and streetview/ come from the collector; the three label tables come from the labeler.
     cells = source.areas("cells", ["cell_id", "h3_index", "tile_path", "area_type"])
     streetview = source.areas("streetview", ["image_id", "cell_id", "h3_index", "image_path"])
     street_raw = source.areas(f"{street_folder}/image_labels", ["image_id", "usable", "rationale", *street_dims])
     aerial_raw = source.areas(f"{aerial_folder}/tile_labels", ["cell_id", "rationale", *aerial_dims])
     aerial_normalized = source.areas(f"{aerial_folder}/cell_labels", ["cell_id", *spatial.dimensions])
 
-    # Build 3 inputs
+    # One input per rule.
     street = streetview.merge(street_raw, on=["area_id", "image_id"], how="inner", validate="many_to_one") #input for rule 1: which cell the photo belongs to + Gemini's rationale for the photo
     keys = ["area_id", "cell_id"]
     tiles = aerial_raw.merge(cells.drop(columns="area_type"), on=keys, how="left", validate="one_to_one") #input for rule 2: raw aerial scores + location and image path, goes to rule 2
@@ -416,7 +416,7 @@ def detect(street: pd.DataFrame, tiles: pd.DataFrame, cells: pd.DataFrame,
             frame["image_id"] = frame.cell_id
             frame["image_path"] = frame.tile_path
 
-    # Common header, combine into one table, aligning the columns of the three small tables
+    # Align the three tables on one set of columns and stack them.
     columns = [
         "candidate_type", "source", "area_id", "cell_id", "h3_index", "image_id", "image_path",
         "dimension", "reason", "rationale", "score_scale", "original_score", "neighbor_median",
@@ -429,7 +429,7 @@ def detect(street: pd.DataFrame, tiles: pd.DataFrame, cells: pd.DataFrame,
         "dimension", "reason", "rationale", "score_scale",
     ]
 
-    # Text columns become strings; number columns become nullable numbers; neighbor count is an integer
+    # Strings for text, nullable floats for numbers, a nullable integer for the neighbor count.
     result[text_columns] = result[text_columns].astype("string")
     for column in set(columns) - set(text_columns) - {"n_neighbors"}:
         result[column] = result[column].astype("Float64")
@@ -444,7 +444,7 @@ def write_candidates(candidates: pd.DataFrame, output: str, metadata: dict) -> N
         b"greenpath.detection": json.dumps(metadata, sort_keys=True).encode(),
     })
     if output.startswith("gs://"):
-        # Writing to the bucket needs an explicit path, and not under datasets/ (source data stays untouched)
+        # Never write under datasets/, so the source data stays untouched.
         if "datasets" in output.removeprefix("gs://").split("/")[1:]:
             raise ValueError("Write candidates outside datasets/; source artifacts must remain untouched.")
         fs = gcsfs.GCSFileSystem(token="google_default")
@@ -459,7 +459,7 @@ def write_candidates(candidates: pd.DataFrame, output: str, metadata: dict) -> N
             pq.write_table(table, stream, compression="zstd")
 
 
-# ==================== Training data prep (--prepare) ====================
+# Training data prep (--prepare)
 '''
 prepare_dataset runs 7 steps in order (all in memory, only step 7 writes files):
 Step 1 load_preparation_inputs: read the 8 tables the collector / labeler wrote to the bucket, check they are complete and match
@@ -471,7 +471,8 @@ Step 6 validate_table + build_metadata: check targets are in 0-1, build the cont
 Step 7 write_prepared: write dataset.parquet / exclusions.parquet / meta.json to a new folder
 '''
 
-# Street weight in the fusion (the rest is aerial). Source: set from a blind review of 1000 cells; "how much" trusts aerial (tree 0.1), "how nice it looks" trusts street (architectural 0.7)
+# Street weight in the fusion; the rest is aerial. Set from a blind review of 1,000 cells: amounts trust aerial
+# (tree_canopy 0.1), looks trust street (architectural_character 0.7).
 WEIGHTS = {
     "tree_canopy": 0.1, "forest_environment": 0.4, "grassland": 0.3,
     "open_landscape": 0.3, "road_width": 0.3, "water_access": 0.0,
@@ -484,26 +485,26 @@ UNUSED = ["hilly_terrain"]                # not used (slopes can't be seen from 
 TARGETS = list(WEIGHTS) + STREET_ONLY     # 15 targets = 14 fused + visual_clutter
 
 
-# Settings for this training set version; main builds it from CLI args (dataset-id, street-id, aerial-id, training-id), the rest use the defaults here
+# Settings for one training set version. main sets dataset_id, street_id, aerial_id and training_id from the CLI.
 @dataclass(frozen=True)
 class PreparationConfig:
     dataset_id: str = "1026_Full_data"                 # which dataset under datasets/ in the bucket to read
     street_id: str = "street_v7_gemini-2.5-flash"      # street label folder labels/<street_id>/
     aerial_id: str = "aerial_a5_gemini-2.5-flash"      # aerial label folder labels/<aerial_id>/
-    seed: int = 42                                     # hash seed for splitting: the same seed gives the exact same split every time
+    seed: int = 42                                     # hash seed: the same seed always gives the same split
     # places held out entirely as Test (areas within 3 km of them are held out too)
     test_areas: tuple[str, ...] = (
         "city_ma_boston_big", "sub_co_palisade_farm",
         "city_ny_ithaca_mid", "city_ca_santacruz_mid",
     )
     adjacent_km: float = 3          # two areas whose boxes are < 3 km apart count as the same place
-    block_res: int = 8              # split Train / Val by H3 level 8 hexagons (one hexagon is about 0.7 sq km and holds many small cells)
+    block_res: int = 8              # Train / Val are split by H3 resolution-8 blocks, about 0.7 km2 each
     val_share: float = 0.15         # about 15% of the hexagons go to Val
     n_folds: int = 5                # Train + Val are split again into 5 folds (for cross-validation)
     training_id: str = "full_v2"    # name of this training set (main passes it in, default <dataset-id>_<time>)
 
     def notebook_config(self):
-        # Settings record written into meta.json: splits, weights, conversion method, removal rules (so later we can see how this training set was made)
+        # Recorded in meta.json, so you can later see how this training set was made.
         values = asdict(self)
         values.pop("training_id")
         values.update(test_areas=list(self.test_areas), weights=WEIGHTS,
@@ -512,7 +513,7 @@ class PreparationConfig:
         return values
 
 
-# The 8 things read in step 1, kept together so later steps can take them by name. All come from datasets/<dataset_id>/ in the bucket:
+# Everything load_preparation_inputs reads from datasets/<dataset_id>/.
 @dataclass
 class PreparationInputs:
     cells: pd.DataFrame          # cells/ (collector): one row per cell, location, city/suburb, aerial tile path, tile_ok, naip_year
@@ -525,22 +526,22 @@ class PreparationInputs:
     dimensions: list[str]        # the 16 dimension names in labels/<street_id>/meta.json
 
 
-# Step 1: read all tables and check the dataset is complete and the tables match (stop with an error on any problem, don't carry bad data forward)
+# Read every table and check the dataset is complete and consistent. Any problem stops the run.
 def load_preparation_inputs(source: Inputs, config: PreparationConfig) -> PreparationInputs:
     
-    # Check collection is done: status in manifest.json (written by the collector) must have both numbers equal, like "29/29 bboxes complete"
+    # The collector's manifest must say every area is done, e.g. "29/29 bboxes complete".
     manifest = source.json("manifest.json")
     match = re.match(r"(\d+)/(\d+)", manifest["status"])
     if not match or match[1] != match[2]:
         raise ValueError(f"Dataset is incomplete: {manifest['status']}")
 
-    # Check dimension names: meta.json of both label sets (written by the labeler) must match, and be exactly the 15 targets + hilly_terrain
+    # Both label sets must have the same dimensions: the 15 targets plus hilly_terrain.
     street, aerial = f"labels/{config.street_id}", f"labels/{config.aerial_id}"
     dimensions = source.metadata(street)["dimensions"]
     if dimensions != source.metadata(aerial)["dimensions"] or set(TARGETS + UNUSED) != set(dimensions):
         raise ValueError("Street/aerial dimensions do not match the expected targets.")
 
-    # Read 7 tables (each is the 29 area files joined by areas, see Inputs.areas at lines 45-59); drop the two osm columns that duplicate cells
+    # osm_features repeats h3_index and area_id from cells, so drop them there.
     data = PreparationInputs(
         source.areas("cells"), source.areas("osm_features").drop(columns=["h3_index", "area_id"]),
         source.areas("streetview"), source.areas(f"{aerial}/cell_labels"),
@@ -548,8 +549,8 @@ def load_preparation_inputs(source: Inputs, config: PreparationConfig) -> Prepar
         source.areas(f"{street}/image_labels"), dimensions,
     )
 
-    # Cells with an unusable aerial tile (tile_ok is set by the collector, e.g. mostly blank) aren't scored by the labeler, drop them here
-    # 1026 was already cleaned, so there are none; a newly collected dataset may have a few
+    # The labeler skips cells whose aerial tile is unusable (tile_ok false, e.g. mostly blank), so drop them.
+    # 1026 has none after cleaning, but a newly collected dataset may.
     bad = ~data.cells.tile_ok.astype(bool)
     if bad.any():
         log_event("unusable_tiles_removed", "Dropping cells without a usable aerial tile", severity="WARNING", cell_count=int(bad.sum()))
@@ -563,33 +564,30 @@ def load_preparation_inputs(source: Inputs, config: PreparationConfig) -> Prepar
     if not cells.cell_id.is_unique or not cells.h3_index.is_unique:
         raise ValueError("Expected unique cells/H3 locations.")
 
-    # Check coverage: map features and aerial scores must match the cells one to one (none extra, none missing)
+    # Map features and aerial scores must match the cells one to one.
     cell_ids = set(cells.cell_id)
     for table in [data.osm, data.aerial_cell, data.aerial_tile]:
         if not table.cell_id.is_unique or set(table.cell_id) != cell_ids:
             raise ValueError("Map/aerial tables do not cover exactly the source cells.")
 
-    # Only some cells have street scores (the ones with street photos), so we only require "no duplicates, no unknown cells"
+    # Only cells with street photos have street scores, so just require no duplicates and no unknown cells.
     if not data.street_cell.cell_id.is_unique or not set(data.street_cell.cell_id) <= cell_ids:
         raise ValueError("Street cell IDs are inconsistent.")
     return data
 
 
-# Step 2: split Train/Val/Test before removing any cells
-# Test = the chosen places held out entirely (the four chosen areas all go to Test);
-# Val is not by place: in the other 25 places, cut each place into "small blocks" (H3 level 8 hexagons, about 0.7 sq km) and randomly pick 15% of the blocks for Val. Why blocks and not random single cells? Because neighboring cells are almost the same: same street, same trees.
-# Train = the rest of the blocks
-
-# Input cells (read in step 1), output the same table with 4 more columns: region, block_id, split, fold
+# Split before any cells are removed, so removals can't shift the split. Test is the four held-out places. Val is 15%
+# of the resolution-8 blocks elsewhere rather than single cells, because neighboring cells share the same street and
+# trees. Train is the remaining blocks. Adds the columns region, block_id, split and fold.
 def assign_splits(cells: pd.DataFrame, config: PreparationConfig) -> pd.DataFrame:
     cells = cells.copy() #copy before adding columns, so the original table from step 1 isn't changed
 
-    # For each area, get a lat/lon box (south, north, west, east edges) and the mean latitude
+    # Bounding box and mean latitude of each area.
     boxes = cells.groupby("area_id").agg(
         lat0=("lat", "min"), lat1=("lat", "max"), lon0=("lon", "min"),
         lon1=("lon", "max"), lat=("lat", "mean"))
 
-    # Merge neighboring areas into groups ("union-find"): parent records which area each one hangs under, root walks up to the group's leader
+    # Union-find to merge neighboring areas into groups.
     parent = {area: area for area in boxes.index}
 
     def root(area):
@@ -598,7 +596,8 @@ def assign_splits(cells: pd.DataFrame, config: PreparationConfig) -> pd.DataFram
             area = parent[area]
         return area
 
-    # Compare the gap between the boxes of every pair of areas (1 degree of latitude is about 111 km, longitude is multiplied by cos(latitude)), same group if < 3 km. This avoids testing on sfrichmond while Train has sanfrancisco right next to it.
+    # Areas whose boxes are within adjacent_km form one group, so Test never sits right next to Train (sfrichmond and
+    # sanfrancisco, for example). A degree is about 111 km, scaled by cos(lat) for longitude.
     for p, q in itertools.combinations(boxes.index, 2):
         dlat = max(0, boxes.lat0[q] - boxes.lat1[p], boxes.lat0[p] - boxes.lat1[q])
         dlon = max(0, boxes.lon0[q] - boxes.lon1[p], boxes.lon0[p] - boxes.lon1[q])
@@ -610,28 +609,27 @@ def assign_splits(cells: pd.DataFrame, config: PreparationConfig) -> pd.DataFram
     regions = {area: max((other for other in boxes.index if root(other) == root(area)),
                          key=lambda other: sizes[other]) for area in boxes.index}
 
-    # Test places: if none are in this dataset (e.g. a trial dataset with one small area), there is no Test split, only Train / Val;
-    # if only some are there, a name is probably misspelled, so raise an error
+    # A trial dataset may hold none of the Test places, leaving just Train and Val. Holding only some of them usually
+    # means a misspelled name, so that is an error.
     present = set(config.test_areas) & set(boxes.index)
     if not present:
         log_event("test_split_unavailable", "None of the Test areas are in this dataset", severity="WARNING")
     elif present != set(config.test_areas):
         raise ValueError(f"Unknown Test areas: {sorted(set(config.test_areas) - present)}")
 
-    # Add the region column; the whole group of a Test place counts as Test
+    # The whole group of a Test place counts as Test.
     cells["region"] = cells.area_id.map(regions)
     test_regions = {regions[area] for area in present}
 
-    # Add the block_id column: the H3 level 8 hexagon each small cell is in
     cells["block_id"] = [h3.cell_to_parent(index, config.block_res) for index in cells.h3_index]
 
-    # Each hexagon gets a fixed 0-1 "random number" (hash of seed + ID, same every time), < 0.15 goes to Val, the rest to Train
+    # A seeded hash gives each block a stable number in [0, 1); below val_share goes to Val, the rest to Train.
     block_hash = cells.block_id.map(
         lambda block: int(hashlib.sha256(f"{config.seed}:{block}".encode()).hexdigest()[:8], 16) / 16**8)
     cells["split"] = np.where(cells.region.isin(test_regions), "test",
                               np.where(block_hash < config.val_share, "val", "train"))
 
-    # Add the fold column: another hash mod 5 gives folds 0-4; Test isn't part of cross-validation, left empty
+    # A second hash picks the cross-validation fold; Test has none.
     cells["fold"] = cells.block_id.map(
         lambda block: int(hashlib.sha256(f"{config.seed}:fold:{block}".encode()).hexdigest()[:8], 16)
         % config.n_folds).astype("Int64")
@@ -639,82 +637,72 @@ def assign_splits(cells: pd.DataFrame, config: PreparationConfig) -> pd.DataFram
     return cells
 
 
-# Step 3 (read the round 2 list): manual review flags, a frozen CSV (default {dataset}/corrections/v2/manual_flags.csv, only 1026 has one for now)
-# If not found, treat it as 0 rows (nobody has reviewed a new city yet, so just keep going); --manual-flags-csv none turns it off
-# Returns: flags table (each row: reviewer, cell, aerial or street, which dimension) + the CSV hash (recorded in meta.json)
+# Manual review flags for round 2. Defaults to {dataset}/corrections/v2/manual_flags.csv, which only 1026 has so far.
+# A missing file just means nobody has reviewed yet; "none" turns it off. Returns the flags and the CSV hash.
 def load_manual_flags(source: Inputs, csv_path: str | None):
     
-    # Use the default location if no path is given
     columns = ["reviewer", "cell_id", "source", "dimension"]
     csv_path = csv_path or f"{source.root}/corrections/v2/manual_flags.csv"
 
-    # Does the file exist: none = turned off; gs:// checks the bucket; otherwise check locally
     exists = (csv_path.lower() != "none" and
               (gcsfs.GCSFileSystem(token="google_default").exists(csv_path) if csv_path.startswith("gs://")
                else Path(csv_path).is_file()))
 
-    # Not there: return an empty table with only the header, and no hash
     if not exists:
         log_event("manual_flags_unavailable", "No manual reviewer flags")
         return pd.DataFrame(columns=columns), None
 
-    # There: read it (read_flags is at line 75), drop exact duplicate rows, compute the hash
     flags, raw_csv = read_flags(csv_path)
     log_event("manual_flags_loaded", "Manual reviewer flags loaded")
     return flags[columns].drop_duplicates(), hashlib.sha256(raw_csv).hexdigest()[:16]
 
 
-# Step 3 (combine both rounds): collect the cells to remove, one record per rule / per reviewer; a cell hit by any of them is removed entirely
-# Input: cells (step 2), candidates (the suspicious list from detect), flags (manual review); output: the removal records, written as exclusions.parquet at the end
+# The cells to remove, one record per rule or reviewer, later written as exclusions.parquet. A cell hit by any of
+# them is removed entirely.
 def collect_exclusions(cells: pd.DataFrame, candidates: pd.DataFrame, flags: pd.DataFrame) -> pd.DataFrame:
-    # Check: cells in the candidate list and in the manual flags must all be in this dataset
+    # Every flagged cell must be in this dataset.
     known = set(cells.cell_id)
     if not set(candidates.cell_id) <= known or not set(flags.cell_id) <= known:
         raise ValueError("Candidate/manual flags contain unknown cell IDs.")
     records = []
 
-    # Small helper: dedupe and sort the cells hit by one rule (or one reviewer), record them as a small table (cell, round, rule name, detail)
     def add(ids, round_number, rule, detail=""):
         records.append(pd.DataFrame({"cell_id": sorted(set(ids)), "round": round_number,
                                      "rule": rule, "detail": detail}))
 
-    # Round 1: cells found live by the three detection rules, recorded per rule (rule:street_scene_keyword etc.)
+    # Round 1: the three detection rules, recorded per rule (rule:street_scene_keyword etc.).
     for kind, group in candidates.groupby("candidate_type"):
         add(group.cell_id, 1, f"rule:{kind}")
 
-    # Round 2: manual review, recorded per reviewer (manual:wxz etc.); detail lists which "aerial/street + dimension" they flagged, max 200 characters
+    # Round 2: manual review, recorded per reviewer (manual:wxz etc.) with what they flagged.
     for reviewer, group in flags.groupby("reviewer"):
         detail = "; ".join(sorted({f"{row.source}/{row.dimension}" for row in group.itertuples()}))[:200]
         add(group.cell_id, 2, f"manual:{reviewer}", detail)
 
-    # Nothing hit: return an empty table with only the header
     if not records:
         return pd.DataFrame(columns=["cell_id", "round", "rule", "detail", "area_id"])
 
-    # Stack all the small tables into one and add the area of each cell
     return pd.concat(records, ignore_index=True).merge(cells[["cell_id", "area_id"]], on="cell_id")
 
 
-# Helper called by step 4, does the actual "street score to aerial scale" math
+# Quantile matching from the street scale to the aerial scale, used by fuse_scores.
 def quantile_map(street_fit, aerial_fit, street_new):
-    # Whatever percentile a street score is at among all street scores, it becomes the aerial score at the same percentile.
-    # street_fit and aerial_fit: the two scores of the same cells (cells in Train + Val that have both street and aerial scores)
-    # street_new: all cells with a street score, including Test
+    # A street score becomes the aerial score at the same percentile. street_fit and aerial_fit are paired scores of
+    # Train + Val cells; street_new is every street score to convert, Test included.
 
     street_fit = np.sort(street_fit[~np.isnan(street_fit)]) #street scores to learn from, drop empty values first, then sort from small to large.
     output = np.full(len(street_new), np.nan) #start with a blank answer sheet. Same length as the street scores to convert, every slot starts empty.
     valid = ~np.isnan(street_new) # mark which slots really have a score and need converting.
 
-    # For each street score to convert, find the earliest (low) and latest (high) position it can be inserted at in the sorted street scores
+    # Ties take the middle of the range where the score would be inserted.
     low = np.searchsorted(street_fit, street_new[valid], side="left")
     high = np.searchsorted(street_fit, street_new[valid], side="right")
 
-    # Take the middle rank, turn it into a percentage, take the aerial score at the same percentage; cells without a street score stay empty
     output[valid] = np.quantile(aerial_fit, np.clip((low + high) / 2 / len(street_fit), 0, 1))
     return output
 
 
-# Output format of step 4
+# What fuse_scores returns.
 @dataclass
 class FusedScores:
     aerial: pd.DataFrame       # raw aerial scores (1-5), not converted
@@ -724,11 +712,11 @@ class FusedScores:
     curves: dict               # conversion curve per dimension (101 quantiles, recorded in meta.json)
 
 
-# Step 4: calibrate street to the aerial scale (curves learned on Train + Val only, Test isn't used for learning but is converted the same way), then fuse with WEIGHTS
-# Input: data (step 1), kept (cells left after removal, with the split column); output: FusedScores
+# Put street scores on the aerial scale, then fuse the two with WEIGHTS. The curves are learned on Train + Val only;
+# Test is converted the same way but never learned from.
 def fuse_scores(data: PreparationInputs, kept: pd.DataFrame) -> FusedScores:
 
-    # Convert both cell scores from 0-1 back to raw 1-5 (*4+1), only for cells not removed; missing scores stay empty, never treated as 0
+    # Back to the raw 1-5 scale for the kept cells. Missing scores stay empty, never 0.
     aerial = data.aerial_cell.set_index("cell_id")[data.dimensions].reindex(kept.cell_id) * 4 + 1
     street = data.street_cell.set_index("cell_id")[data.dimensions].reindex(kept.cell_id) * 4 + 1
 
@@ -737,7 +725,7 @@ def fuse_scores(data: PreparationInputs, kept: pd.DataFrame) -> FusedScores:
     converted = pd.DataFrame(index=aerial.index, columns=list(WEIGHTS), dtype=float) #holds the converted street scores
     parameters, curves = [], {} #holds each dimension's mean/std and conversion curve, written to meta.json at the end
 
-    # For each dimension (14): learn the curve on cells "with both scores in Train + Val", then convert every cell's street score to the aerial scale
+    # Per dimension, learn the curve on Train + Val cells with both scores, then convert every street score.
     for dimension in WEIGHTS:
         observed = (aerial[dimension].notna() & street[dimension].notna()).to_numpy() & fit
         a, s = aerial[dimension][observed], street[dimension][observed]
@@ -746,12 +734,12 @@ def fuse_scores(data: PreparationInputs, kept: pd.DataFrame) -> FusedScores:
         mu_a, sd_a, mu_s, sd_s = a.mean(), a.std(), s.mean(), s.std()
         parameters.append((dimension, int(observed.sum()), mu_a, sd_a, mu_s, sd_s))
         converted[dimension] = quantile_map(s.to_numpy(), a.to_numpy(), street[dimension].to_numpy())
-        # Save the curve: 101 quantiles from each side (0%, 1% ... 100%), written to meta.json so it's easy to plot and check
+        # 101 quantiles per side go into meta.json, so the curve is easy to plot and check.
         grid = np.linspace(0, 1, 101)
         curves[dimension] = {"street_q": np.quantile(s, grid).round(4).tolist(),
                              "aerial_q": np.quantile(a, grid).round(4).tolist()}
 
-    # Fuse: if both exist, weight * converted street + (1 - weight) * aerial; if only one side, use that side; if neither, empty
+    # weight * street + (1 - weight) * aerial when both exist, else whichever side exists.
     fused = pd.DataFrame(index=aerial.index, columns=TARGETS, dtype=float)
     for dimension, weight in WEIGHTS.items():
         a, s = aerial[dimension], converted[dimension]
@@ -762,17 +750,17 @@ def fuse_scores(data: PreparationInputs, kept: pd.DataFrame) -> FusedScores:
     for dimension in STREET_ONLY:
         fused[dimension] = street[dimension]
 
-    # Pack and return; targets go from 1-5 back to 0-1 (minus 1, then divide by 4)
+    # Targets go back to 0-1.
     parameters = pd.DataFrame(parameters, columns=["dimension", "n_cells", "muA", "sdA", "muS", "sdS"]).set_index("dimension")
     return FusedScores(aerial, street, ((fused - 1) / 4).astype("float32"), parameters, curves)
 
 
-# Step 5: build the training table (87 columns): IDs, splits, aerial tile path, 23 map features, 15 targets, each side's own scores, quality info
-# Input: data (step 1), kept (what's left after step 3), scores (step 4); output: training table, column groups, cells left after each step
+# The training table, 87 columns: IDs, splits, tile path, 23 map features, 15 targets, each side's own scores and
+# quality info. Returns the table, its column groups and the cell count after each step.
 def assemble_table(data: PreparationInputs, kept: pd.DataFrame,
                    scores: FusedScores, config: PreparationConfig):
     
-    # ID and split columns: taken from kept (the original cells columns + region, split, block_id, fold added in step 2); plus the dataset name and city (= area name)
+    # IDs and split columns, plus the dataset name and city.
     identifiers = ["cell_id", "h3_index", "area_id", "region", "area_type", "area_subtype",
                    "lat", "lon", "split", "block_id", "fold", "tile_path", "naip_year"]
     out = kept[identifiers].copy() #from here on, out only has the 25,380 rows of kept (what's left after the three rules). Everything added to out later is taken for the cells kept in out
@@ -782,33 +770,36 @@ def assemble_table(data: PreparationInputs, kept: pd.DataFrame,
     # Map features: join the 23 osm features by cell
     out = out.merge(data.osm, on="cell_id", how="left", validate="1:1")
 
-    # Score columns: three per target, the fused ground truth (used for training), aerial__ raw aerial score, street__ raw street score (the last two are only for reference, 0-1)
+    # Three columns per target: the fused ground truth used for training, plus the aerial__ and street__ scores (0-1)
+    # kept for reference.
     for dimension in TARGETS:
         out[dimension] = scores.targets[dimension].to_numpy()
         out[f"aerial__{dimension}"] = (((scores.aerial[dimension] - 1) / 4).astype("float32").to_numpy()
                                       if dimension not in STREET_ONLY else np.float32("nan"))
         out[f"street__{dimension}"] = ((scores.street[dimension] - 1) / 4).astype("float32").to_numpy()
 
-    # Quality columns: earliest / latest street capture month per cell (from captured_at in streetview), photo count / usable photo count (from street cell_labels)
+    # Quality columns: first and last street capture month, and the photo and usable photo counts.
     capture = data.streetview.assign(t=pd.to_datetime(data.streetview.captured_at, utc=True)).groupby("cell_id").t.agg(["min", "max"])
     dates = capture.assign(capture_min=capture["min"].dt.strftime("%Y-%m"),
                            capture_max=capture["max"].dt.strftime("%Y-%m"))[["capture_min", "capture_max"]]
     quality = data.street_cell.set_index("cell_id")[["n_images", "n_usable"]].join(dates)
     out = out.merge(quality, left_on="cell_id", right_index=True, how="left")
 
-    # year_gap: years between the aerial year and the street capture year (midpoint of earliest and latest); only recorded, not used to filter
+    # year_gap: years between the aerial image and the middle of the street captures. Recorded only, never filtered on.
     mid_year = (pd.to_datetime(out.capture_min, format="%Y-%m").dt.year
                 + pd.to_datetime(out.capture_max, format="%Y-%m").dt.year) / 2
     out["year_gap"] = (out.naip_year.astype(float) - mid_year).abs().astype("float32")
 
-    # n_targets: how many target scores this cell has; cells with none are dropped (no ground truth, can't train); funnel records how many cells are left after each step, right now no cell gets dropped for "no targets at all"
+    # Cells with no target can't be trained on, so drop them (currently none).
+    # funnel records the cell count after each step.
     out["n_targets"] = out[TARGETS].notna().sum(axis=1).astype("int8")
     funnel = [("cells in the dataset", len(data.cells)), ("after round 1 and round 2", len(out))]
     out = out[out.n_targets > 0]
     funnel.append(("has at least one target", len(out)))
     out = out.sort_values(["split", "cell_id"]).reset_index(drop=True)
 
-    # Column groups and order: the training table columns are ordered by group so it's easy to read when opened (the groups also go into meta.json, training picks columns by group)
+    # Columns are ordered by group for readability. The groups also go into meta.json, and training picks columns
+    # by group.
     features = [column for column in data.osm if column != "cell_id"]
     groups = {
         "id": ["cell_id", "dataset_id", "h3_index", "city", "region", "area_type", "area_subtype", "lat", "lon"],
@@ -826,56 +817,54 @@ def assemble_table(data: PreparationInputs, kept: pd.DataFrame,
     return out, groups, dict(funnel)
 
 
-# Step 6 (check): all target scores must be between 0 and 1
 def validate_table(out: pd.DataFrame):
     values = out[TARGETS].to_numpy()
     if not 0 <= np.nanmin(values) <= np.nanmax(values) <= 1:
         raise ValueError("Targets must be normalized to 0-1.")
 
 
-# Step 6 (metadata): contents of meta.json, how this training set was made, how many cells, what was removed, conversion curves
+# meta.json: how this training set was made, its counts, what was removed and the conversion curves.
 def build_metadata(out, groups, funnel, scores, exclusions, flags, csv_hash, config):
     timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     return {
-        # Name, source dataset, which two label sets, settings record (PreparationConfig.notebook_config), creation time
+        # Identity and settings
         "training_id": config.training_id, "dataset_ids": [config.dataset_id],
         "label_id": f"{config.street_id}+{config.aerial_id}+fused",
         "config": config.notebook_config(), "embeddings": {}, "created_at": timestamp, "updated_at": timestamp,
-        # Counts: cells left after each step, cells and hexagons in each of Train/Val/Test, cells per area
+        # Counts per step, split and area
         "funnel": funnel, "counts": {split: int(out.split.eq(split).sum()) for split in ["train", "val", "test"]},
         "blocks": {split: int(out.loc[out.split.eq(split)].block_id.nunique()) for split in ["train", "val", "test"]},
         "cells_per_city": {city: int(count) for city, count in out.city.value_counts().sort_index().items()},
         "columns": groups, "cities": sorted(out.city.unique().tolist()), "n_cells": len(out),
-        # Manual review: how many rows, how many cells, how many each reviewer flagged, CSV hash
+        # Manual review
         "manual_flags": {"rows": len(flags), "cells": int(flags.cell_id.nunique()),
                          "cells_per_reviewer": flags.groupby("reviewer").cell_id.nunique().to_dict(),
                          "csv_sha256": csv_hash},
-        # Conversion: method, curves, mean and std of both sides
+        # Street-to-aerial conversion
         "street_to_aerial_method": "quantile", "street_to_aerial_curve": scores.curves,
         "street_to_aerial_parameters": scores.parameters.round(4).to_dict("index"),
-        # Removal: how many cells each rule / each reviewer removed
+        # Cells removed per rule or reviewer
         "removed_by_rule": exclusions.groupby("rule").cell_id.nunique().to_dict(),
         "notes": "targets are fused street+aerial scores (0 to 1, NaN = not used for that dimension); street scores put on the aerial scale by "
                  + "quantile matching; hilly_terrain is not used",
     }
 
 
-# Full prep: runs steps 1-6 in order, returns (training table, removal records, meta.json contents) for write_prepared; called by usage 1 in main
+# The whole prep, in memory. Returns (training table, exclusions, meta.json contents) for write_prepared.
 def prepare_dataset(source: Inputs, config: PreparationConfig, manual_flags_csv: str | None = None):
-    # Steps 1-2: read and check, then split
+    # Read and check, then split.
     data = load_preparation_inputs(source, config)
     cells = assign_splits(data.cells, config)
 
-    # Step 3: round 1 runs the three detection rules live (same code as the "detection only" usage), round 2 is manual review, then remove the hit cells
+    # Round 1 reruns the three detection rules, round 2 is manual review; cells hit by either are removed.
     spatial = SpatialConfig()
     candidates = detect(*load_inputs(source.root, config.street_id, config.aerial_id, spatial), spatial)
-    candidates = candidates[candidates.cell_id.isin(cells.cell_id)]   # cells already dropped in step 1 (unusable aerial tile) don't need removing again
+    candidates = candidates[candidates.cell_id.isin(cells.cell_id)]   # cells with an unusable tile are already gone
     flags, csv_hash = load_manual_flags(source, manual_flags_csv)
     exclusions = collect_exclusions(cells, candidates, flags)
     removed = set(exclusions.cell_id) #IDs of the cells to remove
     kept = cells.loc[~cells.cell_id.isin(removed)].reset_index(drop=True) #cells left after removal (with split columns), used from here on
 
-    # Steps 4-6: convert + fuse, build the table, check, build the metadata
     scores = fuse_scores(data, kept)
     out, groups, funnel = assemble_table(data, kept, scores, config)
     validate_table(out)
@@ -885,12 +874,12 @@ def prepare_dataset(source: Inputs, config: PreparationConfig, manual_flags_csv:
     return out, exclusions, metadata
 
 
-# Step 7: only writes into a new folder, an existing training set is never overwritten
-# Default location gs://<bucket>/training/<training-id>/ (built by main), writes 3 files: dataset.parquet, exclusions.parquet, meta.json
+# Writes dataset.parquet, exclusions.parquet and meta.json to a new folder, by default
+# gs://<bucket>/training/<training-id>/. An existing training set is never overwritten.
 def write_prepared(result, output_dir: str):
     out, exclusions, metadata = result #the three things returned by prepare_dataset
 
-    # Writing to the bucket: never into datasets/ (source data stays untouched); error if the folder exists; then write the files one by one
+    # Never write under datasets/, so the source data stays untouched.
     if output_dir.startswith("gs://"):
         if "datasets" in output_dir.removeprefix("gs://").split("/")[1:]:
             raise ValueError("Prepared output must be outside source datasets/.")
@@ -903,7 +892,6 @@ def write_prepared(result, output_dir: str):
         with fs.open(f"{output_dir}/meta.json", "w") as stream:
             json.dump(metadata, stream, indent=2, ensure_ascii=False)
 
-    # Writing locally (no bucket, or --output-dir is a local path): create a new folder (error if it exists), write 3 files
     else:
         folder = Path(output_dir)
         folder.mkdir(parents=True, exist_ok=False)
@@ -913,14 +901,12 @@ def write_prepared(result, output_dir: str):
     log_event("training_table_saved", "Prepared dataset, metadata and exclusions saved")
 
 
-# ==================== Command line ====================
-
-# Define the 9 command line args (shown by python cli.py --help)
+# Command line
 def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(description="GreenPath data processor: detect candidates, or --prepare the training dataset")
     # What to do
     cli.add_argument("--prepare", action="store_true", help="做完整的训练数据准备；不加 = 只检测")
-    # Which data to read (bucket name defaults to GREENPATH_BUCKET from .env, passed into the container by docker-shell.sh with --env-file)
+    # What to read. GREENPATH_BUCKET reaches the container from .env via --env-file.
     cli.add_argument("--bucket", default=os.environ.get("GREENPATH_BUCKET"))
     cli.add_argument("--dataset-id", default="1026_Full_data")
     cli.add_argument("--street-id", default="street_v7_gemini-2.5-flash", help="街景标签文件夹名（换 prompt / 模型时改）")
@@ -933,27 +919,25 @@ def parser() -> argparse.ArgumentParser:
     return cli
 
 
-# Entry point: read args, decide where to read and write, then run usage 1 (--prepare) or usage 2 (detection only)
 def main() -> None:
     started = time.perf_counter()
-    # Logging: print INFO level; skip the per-file read/write details, keep only summaries
+    # Keep fsspec and gcsfs quiet, so the log shows summaries rather than every file.
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("fsspec").setLevel(logging.WARNING)
     logging.getLogger("gcsfs").setLevel(logging.WARNING)
 
-    # Read args; need at least a bucket or a local snapshot
     cli = parser()
     args = cli.parse_args()
     if not args.input_root and not args.bucket:
         cli.error("Set --bucket / GREENPATH_BUCKET, or supply --input-root.")
 
-    # Where to read: local snapshot, or gs://<bucket>/datasets/<dataset-id>; this run's ID = UTC time + 8 random characters
+    # The run id is the UTC time plus 8 random hex characters.
     root = args.input_root or f"gs://{args.bucket}/datasets/{args.dataset_id}"
     run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid.uuid4().hex[:8]
-    # Where to write: results go to the bucket by default; only with no bucket (testing with a local --input-root) do they go to local outputs/dev/
+    # Results go to the bucket; only a local test run without a bucket writes to outputs/dev/.
     out_root = f"gs://{args.bucket}" if args.bucket else f"outputs/dev/{run}"
 
-    # Usage 1: full training data prep, writes to gs://<bucket>/training/<training-id>/
+    # --prepare writes gs://<bucket>/training/<training-id>/.
     if args.prepare:
         training_id = args.training_id or f"{args.dataset_id}_{run}"
         config = PreparationConfig(dataset_id=args.dataset_id, street_id=args.street_id,
@@ -966,12 +950,12 @@ def main() -> None:
                   target_count=len(TARGETS), elapsed_seconds=round(time.perf_counter() - started, 2))
         return
 
-    # Usage 2: detection only (rule 3 thresholds use the SpatialConfig defaults), writes to gs://<bucket>/candidates/<time>/candidates.parquet
+    # Detection only, with the default rule 3 thresholds; writes gs://<bucket>/candidates/<run>/candidates.parquet.
     output = f"{args.output_dir or f'{out_root}/candidates/{run}'}/candidates.parquet"
     config = SpatialConfig()
     loaded = load_inputs(root, args.street_id, args.aerial_id, config)
     candidates = detect(*loaded, config)
-    # Write the candidate list; the run settings are saved in the same file (in the Parquet metadata)
+    # The run settings travel in the same file's Parquet metadata.
     write_candidates(candidates, output, {
         "run_id": run, "input_root": root, "street_id": args.street_id, "aerial_id": args.aerial_id,
         "spatial": asdict(config), "rule_version": "1.2.0", "purpose": "exclusion candidates only",

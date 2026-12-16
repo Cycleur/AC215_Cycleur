@@ -1,12 +1,11 @@
-"""How well a route fits its preference, measured with one fixed yardstick, so two runs can be compared fairly.
+"""Re-measure how well each route fits its preference with one fixed yardstick, so two runs compare fairly.
 
-A snapshot's own `match` values were measured with whatever baseline and code that run used; if a change touches the
-baseline (stage 1) or the matching, its numbers move even for the same street. Here every route of both runs is
-re-measured the same way: points every 20 m along the route's geometry, the H3 cell (resolution 10) under each point,
-the region's precomputed scores of those cells, mismatch against the model's yardstick (api/yardstick.py, as in the app),
-match = 1 - the mean over the points. Cells without a score count as neutral, as in the search.
+A snapshot's own `match` depends on the baseline and code of its run, so a change there moves the numbers even for the
+same street. Here every route is scored the same way: a point every 20 m, the H3 cell (resolution 10) under each, the
+region's precomputed scores, and mismatch against the model's yardstick (api/yardstick.py) as in the app. Match is 1
+minus the mean over the points, and unscored cells count as neutral, as in the search.
 
-Needs REGIONS_ROOT (or the bucket) for the region's scores; the preference comes from cases.json by the row's name.
+Needs REGIONS_ROOT or the bucket for the scores; the preference comes from cases.json by the row's name.
 """
 import h3
 import numpy as np

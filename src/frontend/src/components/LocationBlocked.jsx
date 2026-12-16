@@ -1,9 +1,7 @@
 'use client';
-// The phone's window for a position refused by the browser (asked from a press: the map's button, or "My location" in the
-// ride's points). A page cannot bring back the browser's own "Allow location?" once it was refused, nor open the phone's
-// Settings, so it says where the switch is for this browser (blockedSteps), and "Try again" asks once more from the tap:
-// a browser set back to Ask then asks as it did the first time. Over everything, so nothing hides it (the hint line over
-// the map is hidden while the points are open).
+// Phone sheet for when the browser refused location. A page cannot re-open the browser's permission prompt or the
+// phone's Settings, so it lists where the switch is for this browser (blockedSteps). Try again asks from the tap, which
+// prompts again once the browser is set back to Ask. It sits over everything so nothing hides it.
 import PhoneSheet from './PhoneSheet';
 import { blockedSteps } from '@/lib/location.mjs';
 

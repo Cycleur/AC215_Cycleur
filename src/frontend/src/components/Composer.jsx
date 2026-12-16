@@ -1,19 +1,16 @@
 'use client';
-// The message box at the bottom, sized like the input of a chat app: grows with the text up to a few lines, Enter sends,
-// Shift+Enter starts a new line; a photo can go with the words. While the app is working, light runs around its edge: only the lit side glows, as if a
-// light were passing by, with a soft halo behind it.
+// The message box at the bottom. It grows with the text up to a few lines, Enter sends, Shift+Enter adds a line, and a
+// photo can be attached. While the app works, a light runs around its edge with a soft halo behind it.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, Spinner } from './icons';
 import { firstImage } from '@/lib/photo.mjs';
 
-// glow: off | on (calculating: the glow springs in and turns) | settle (done: one last swell, then it fades)
-// inputRef: optional, lets the page focus the box (for example after quoting into it).
-// pulse: a number; each time it changes the box ripples once, like a drop falling into water (a quick swell, a ring
-// spreading out and a brief light), to say "this box now does something new".
-// secret: {placeholder, error, busy, attempt} asks for a password instead of a message: the light runs round it, the
-// typing is hidden, Enter gives it to onSecret(password), Esc to onSecretCancel(). A new `attempt` empties the field.
-// onAttach(file): a "+" on the left adds a photo (also a pasted or dropped one); attachment {thumb} or {busy} shows it
-// above the text with a button to take it off (onDetach). canAttach false greys the "+" out, attachHint says why.
+// glow is 'on' while calculating and 'settle' for one last swell when done. inputRef lets the page focus the box.
+// pulse is a counter; each change ripples the box once, to show it now does something new.
+// secret {placeholder, error, busy, attempt} turns the box into a password field. Enter calls onSecret(password), Esc
+// calls onSecretCancel(), and a new attempt clears the field.
+// onAttach(file) adds a "+" for a photo, also pasted or dropped. attachment {thumb} or {busy} previews it with a remove
+// button (onDetach); canAttach false greys the "+" out and attachHint says why.
 export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmit, placeholder, disabled, canSend, running, glow, failed,
     secret, onSecret, onSecretCancel, onAttach, onDetach, attachment, canAttach = true, attachHint, simplified = false, tools = null }) {
     const own = useRef(null);
@@ -33,8 +30,6 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
         return () => clearTimeout(t);
     }, [pulse, simplified]);
 
-    // Grow with the text; an empty box is one line (Chrome counts a long placeholder in scrollHeight, which would
-    // otherwise make the empty box taller)
     // On a phone an empty box is at least as tall as its placeholder (a hidden copy is measured), so a long hint is
     // never cut off
     const hint = useRef(null);
@@ -46,6 +41,7 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
         watch.observe(copy);
         return () => watch.disconnect();
     }, [simplified]);
+    // Grow with the text. An empty box stays one line, because Chrome counts a long placeholder in scrollHeight.
     useLayoutEffect(() => {
         const el = input.current;
         if (!el) return;
@@ -123,8 +119,8 @@ export default function Composer({ inputRef, pulse = 0, value, onChange, onSubmi
                         />
                     </div>
                     {tools && <div className="composer-tools">{tools}</div>}
-                    {/* while the app works: a computer's turns its wheel; a phone's is a square in the round button (as the
-                        assistants' apps show it), the wheel turning in the news line above instead */}
+                    {/* While working, desktop shows a spinner; a phone shows a stop square like chat apps, with the
+                        spinner in the status line above */}
                     <button type="submit" className="send" aria-label={running ? 'Working' : 'Send'} disabled={!canSend}
                         data-running={(simplified && running) || undefined}>
                         {running ? (simplified ? <i className="send-stop" aria-hidden="true" /> : <Spinner />)

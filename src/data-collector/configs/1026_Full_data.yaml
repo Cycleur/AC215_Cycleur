@@ -1,19 +1,20 @@
-# Dataset definition: changing the params below means a different dataset (needs a new dataset_id); areas can only be added at the end, existing bboxes can't change
-dataset_id: 1026_Full_data   # only used when --dataset is not given on the command line (the workflow passes DATASET)
+# Dataset definition. Changing any parameter below makes a different dataset with a new dataset_id.
+# Areas may only be appended; existing bboxes must not change.
+dataset_id: 1026_Full_data   # used only when --dataset is not given; the workflow passes DATASET
 
 h3_res: 10                  # cell size: about 130 m
 min_year: 2019              # only street photos from this year on
 exclude_months: [12, 1, 2, 3]   # no leaves in winter, skip
 min_images_per_cell: 2      # min street photos per cell
 max_images_per_cell: 4      # max photos kept (different headings)
-tile_px: 256                # aerial tile side length (pixels)
-ground_m: 154               # ground width covered by the aerial tile and map features (m)
+tile_px: 256                # aerial tile side, in pixels
+ground_m: 154               # ground width of a tile and its map features, in meters
 naip_min_year: 2018
 worldcover_year: 2021
-selection: mmr_v2           # version of the street photo selection rules (record only)
-osm_snapshot: nearest_to_naip   # which OSM year to use (record only)
+selection: mmr_v2           # street photo selection rules, recorded only
+osm_snapshot: nearest_to_naip   # which OSM year to use, recorded only
 
-# bbox = [min lon, min lat, max lon, max lat]; order matters: when two bboxes overlap, a cell goes to the earlier one (cities first)
+# bbox = [min lon, min lat, max lon, max lat]. Order matters: where boxes overlap, a cell goes to the earlier area, so cities come first.
 areas:
   - {area_id: city_ca_sanfrancisco_big,  area_type: city,   area_subtype: big_city,   bbox: [-122.439365, 37.751163, -122.386150, 37.809514]}
   - {area_id: city_ca_sfrichmond_big,    area_type: city,   area_subtype: big_city,   bbox: [-122.476616, 37.764606, -122.440481, 37.803651]}
@@ -44,7 +45,7 @@ areas:
   - {area_id: city_fl_gainesvillesw_mid, area_type: city,   area_subtype: small_city, bbox: [-82.389307, 29.608238, -82.355232, 29.637115]}
   - {area_id: city_fl_staugustine_mid,   area_type: city,   area_subtype: small_city, bbox: [-81.337452, 29.856127, -81.311016, 29.921019]}
   - {area_id: city_fl_keywest_mid,       area_type: city,   area_subtype: small_city, bbox: [-81.799564, 24.545016, -81.767464, 24.566176]}
-  # added 2026-12-06: more street view (picked in tools/area-explorer); suburbs need --street-view-suburbs
+  # added 2026-12-06 for more street view, picked in tools/area-explorer. Suburbs need --street-view-suburbs.
   - {area_id: city_ca_sanjose_big,       area_type: city,   area_subtype: big_city,   bbox: [-121.978890, 37.315143, -121.853613, 37.355533]}
   - {area_id: city_ca_sandiego_big,      area_type: city,   area_subtype: big_city,   bbox: [-117.164587, 32.711043, -117.107027, 32.780680]}
   - {area_id: city_tx_houston_big,       area_type: city,   area_subtype: big_city,   bbox: [-95.411519, 29.741660, -95.350964, 29.779263]}
@@ -62,8 +63,8 @@ areas:
   - {area_id: sub_fl_islamorada_water,   area_type: suburb, area_subtype: water,      bbox: [-80.619501, 24.931814, -80.605771, 24.944348]}
   - {area_id: sub_ma_brewster_water,     area_type: suburb, area_subtype: water,      bbox: [-70.054316, 41.770421, -70.000529, 41.782956]}
   - {area_id: sub_ma_cheshire_water,     area_type: suburb, area_subtype: water,      bbox: [-73.190286, 42.555923, -73.130175, 42.567065]}
-  # backup rural areas found 2026-12-06 (national Mapillary scan). street_cells_only: only the cells that will get street photos are kept
-  # (no aerial tiles for the rest of the box); each box is the rectangle in the scanned area with the most rural minus built-up street cells
+  # Rural backups found 2026-12-06 in a national Mapillary scan. street_cells_only keeps just the cells that will get street photos,
+  # with no aerial tiles for the rest. Each box is the rectangle with the most rural minus built-up street cells.
   - {area_id: sub_ca_madera_farm,          area_type: suburb, area_subtype: farm,     bbox: [-120.245000, 37.030000, -120.155000, 37.120000], street_cells_only: true}
   - {area_id: sub_oh_marion_farm,          area_type: suburb, area_subtype: farm,     bbox: [-83.020000, 40.505000, -82.930000, 40.595000], street_cells_only: true}
   - {area_id: sub_nd_cavalier_farm,        area_type: suburb, area_subtype: farm,     bbox: [-98.120000, 48.880000, -98.030000, 48.970000], street_cells_only: true}
@@ -85,8 +86,8 @@ areas:
   - {area_id: sub_nh_newlondon_water,      area_type: suburb, area_subtype: water,    bbox: [-72.070000, 43.355000, -71.980000, 43.427500], street_cells_only: true}
   - {area_id: sub_wi_door_water,           area_type: suburb, area_subtype: water,    bbox: [-86.970000, 45.330000, -86.880000, 45.420000], street_cells_only: true}
   - {area_id: sub_ut_davis_water,          area_type: suburb, area_subtype: water,    bbox: [-112.295000, 41.005000, -112.205000, 41.095000], street_cells_only: true}
-  # small cities found 2026-12-06 (national Mapillary scan): standalone towns with a historic or main-street downtown, in regions with no
-  # small city yet, >= 50 km from the Test areas. street_cells_only; each box sits on downtown and holds about 330 street cells (no town dominates)
+  # Small cities from the same 2026-12-06 scan: standalone towns with a historic or main-street downtown, in regions with no small city yet,
+  # at least 50 km from the Test areas. Each box sits on downtown and holds about 330 street cells, so no town dominates.
   - {area_id: city_me_portland_mid,        area_type: city,   area_subtype: small_city, bbox: [-70.330500, 43.649000, -70.258000, 43.701500], street_cells_only: true}
   - {area_id: city_md_frederick_mid,       area_type: city,   area_subtype: small_city, bbox: [-77.447500, 39.376500, -77.412500, 39.421500], street_cells_only: true}
   - {area_id: city_wv_huntington_mid,      area_type: city,   area_subtype: small_city, bbox: [-82.472500, 38.400000, -82.427500, 38.420000], street_cells_only: true}

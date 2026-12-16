@@ -1,9 +1,7 @@
 'use client';
-// The left sidebar, full height and solid white like a chat app's: start a new ride, open an earlier ride (each ride
-// is one conversation), and at the bottom, under a thin line, the account and Settings. Collapsed, it narrows to a
-// rail of icons. Each ride has a "⋯" button (on hover, on the open ride, and while its menu is open) whose menu can
-// fork the ride or delete it. On a phone the "⋯" shows on the open ride only, and a finger held on any ride opens its
-// menu, as on iOS.
+// The left sidebar, styled like a chat app's: new ride, earlier rides (one conversation each), and the account and
+// Settings at the bottom. Collapsed, it narrows to a rail of icons. Each ride's "⋯" menu can fork or delete it; on a
+// phone a long press on a ride opens that menu too.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
@@ -148,8 +146,8 @@ export default function Sidebar({
         if (!mobile || !open) return undefined;
         const previous = document.activeElement;
         const items = () => [...drawer.current.querySelectorAll('button:not(:disabled)')];
-        // the focus goes into the drawer itself, not onto its first button: a tap that opened it shows no focus ring
-        // (iOS draws the keyboard's ring on a button focused this way); Tab still steps through its buttons
+        // Focus the drawer itself rather than its first button, or iOS draws a focus ring after a tap. Tab still steps
+        // through the buttons.
         drawer.current?.focus({ preventScroll: true });
         const key = e => {
             if (document.querySelector('.dialog-backdrop, .account-card, .ride-menu')) return;

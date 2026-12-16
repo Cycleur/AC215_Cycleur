@@ -1,33 +1,29 @@
 #!/bin/bash
-# For local use: build the image, start the Model Service like on Cloud Run, try it on your own computer before deploying
-#   sh docker-shell.sh          start the service, open http://localhost:8080/docs in the browser to try it; Ctrl+C to stop
-#   sh docker-shell.sh bash     don't start the service, open a terminal in the container
-#
-# First run python cli.py --prepare in src/deployment to put the model into artifacts/
-# Code is not mounted into the container: what runs is the same image that gets deployed, so if it works locally it works in the cloud too
-# The only difference from Cloud Run is identity: locally it reads the bucket with your gcloud login (mounted read-only), in the cloud with the service account
+# Build the image and run the model service locally, as on Cloud Run, to try it before deploying.
+#   sh docker-shell.sh          start the service, then open http://localhost:8080/docs; Ctrl+C to stop
+#   sh docker-shell.sh bash     open a shell in the container instead
+# Run python cli.py --prepare in src/deployment first. The code is not mounted, so this is exactly the image that gets
+# deployed. The only difference is identity: the bucket is read with your gcloud login, mounted read-only.
 
-# Stop if any step fails
 set -e
 
 export IMAGE_NAME="greenpath-model-service"
-export ENV_FILE=$(pwd)/../../.env          # .env in the repo root (not in git), it has GREENPATH_BUCKET
+export ENV_FILE=$(pwd)/../../.env          # repo-root .env, not in git; has GREENPATH_BUCKET
 
-# Areas that can be scored (datasets the collector collected, comma separated); for the cloud it is set by DATASETS in src/deployment/cli.py
+# Datasets whose cells can be scored, comma separated. In the cloud, DATASETS in src/deployment/cli.py sets this.
 export DATASETS="${DATASETS:-1026_Full_data}"
-# Which copy of the region tiles to download: webp (as in the cloud, set by IMAGE_FORMAT in src/deployment/cli.py) or png
+# Region tiles to download: webp as in the cloud, or png
 export IMAGE_FORMAT="${IMAGE_FORMAT:-webp}"
 
-# Stop if the model isn't prepared
 if [ ! -f artifacts/best_model.pt ]; then
     echo "artifacts/ is empty: run 'python cli.py --prepare' in src/deployment first"
     exit 1
 fi
 
-# Build the image (this machine's architecture)
+# Builds for this machine's architecture
 docker build -t $IMAGE_NAME -f Dockerfile .
 
-# Start the container: port 8080 maps to 8080 on your computer; gcloud credentials are mounted read-only into the container user's home folder, Google's libraries find them automatically
+# The gcloud login is mounted read-only into the app user's home, where Google's libraries find it
 docker run --rm --name $IMAGE_NAME -ti \
 -p 8080:8080 \
 -v "$HOME/.config/gcloud":/home/app/.config/gcloud:ro \

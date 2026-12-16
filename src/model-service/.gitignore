@@ -1,2 +1,2 @@
-# Model files are made by `python cli.py --prepare` in src/deployment, not in git (weights are 14 MB, the original is in results/ in the bucket)
+# Made by `python cli.py --prepare` in src/deployment. The 14 MB weights live in the bucket under results/.
 /artifacts

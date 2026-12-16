@@ -1,8 +1,6 @@
-# One public entrance: a Google global external load balancer, made from these objects by GKE's
-# Gateway controller. It answers on the static IP from deploy_base, over HTTPS (https://<the IP with dashes>.sslip.io,
-# with the certificate deploy_base keeps; browsers give a page the rider's location only over https); plain http is sent
-# there. Route requests (/api/route...) go straight to the API, so that one rider's requests reach the same API pod
-# (session affinity below); everything else goes to the frontend, which forwards the other /api/* calls to the API itself.
+# The one public entrance. GKE's Gateway controller turns these objects into a global external load balancer on the
+# static IP from deploy_base, serving https://<the IP with dashes>.sslip.io. Route requests go straight to the API so a
+# rider stays on one pod; everything else goes to the frontend, which forwards the other /api/* calls itself.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -22,8 +20,8 @@ spec:
       protocol: HTTPS
       port: 443
 ---
-# http://... answers with a permanent redirect to the same path over https, on the app's name: the certificate is for that
-# name, so an http://<IP> link lands on the app too. deploy-k8s.sh adds the name (requestRedirect.hostname) from deploy_base.
+# Redirect plain http to the same path over https on the app's host name, which the certificate covers, so an
+# http://<IP> link lands on the app too. deploy-k8s.sh fills in requestRedirect.hostname from deploy_base.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -46,8 +44,8 @@ spec:
     - name: greenpath
       sectionName: https
   rules:
-    # /api/route, /api/route/plan, /prescore and /stream: the API's /route... (the frontend's own proxy for them,
-    # src/frontend/src/app/api/route/, is what Cloud Run uses). A path prefix matches whole segments only.
+    # /api/route and its /plan, /prescore and /stream go to the API's /route. On Cloud Run the frontend's own proxy
+    # (src/frontend/src/app/api/route/) handles them instead. A path prefix matches whole segments only.
     - matches: [{ path: { type: PathPrefix, value: /api/route } }]
       filters:
         - type: URLRewrite
@@ -95,11 +93,10 @@ spec:
       httpHealthCheck: { requestPath: / }
   targetRef: { group: "", kind: Service, name: api-service }
 ---
-# One rider, one API pod. A ride is three requests (/plan when the points are placed, then /prescore and /stream), and
-# the pod that planned it keeps the prepared ride (routing.py, 15 minutes): another pod would prepare it again (up to
-# about 5 s). The load balancer sets a GCLB cookie on the first answer and sends the requests that carry it to the same
-# pod (this also switches its balancing to MAGLEV, a consistent hash: riders are spread by their cookie, not by how
-# busy a pod is). Also the API's 15-minute timeout, and finishing answers while a pod shuts down.
+# One rider, one API pod. A ride is three requests (/plan, then /prescore and /stream), and the pod that planned it
+# keeps the prepared ride for 15 minutes; another pod would spend up to 5 s preparing it again. The GCLB cookie pins
+# the rider and switches balancing to MAGLEV, so riders are spread by cookie, not by load. Also the API's 15-minute
+# timeout and connection draining, as for the frontend.
 apiVersion: networking.gke.io/v1
 kind: GCPBackendPolicy
 metadata:
