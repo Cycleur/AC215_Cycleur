@@ -1,398 +1,203 @@
 # Cycleur
 
-**Bike routes shaped by your preferences.**
+**Bike routes shaped by what you want to see.**
 
-Cycleur helps riders find a route that feels right: shady streets, river views, quiet neighborhoods, or places that look like a favorite photo. Set your ride's points, describe what you want, and compare routes that balance distance with scenery. Choose a route, then ask the ride advisor about weather, hills, sunset, or conditions along the way.
+Harvard AC215 (MLOps & LLMOps), Fall 2026. Team Cycleur: Hongyu Yue, Xiaozao Wang, Liufei Zhu and Hailang Jiang.
+
+**Video:** [presentation](https://youtu.be/yMy5aB163iE)
+
+Tell Cycleur "quiet shady streets along the river" and it plans a ride that actually goes past trees and water, next to the shortest route so you can see what the detour costs. Once you pick a route, a ride advisor answers questions about it: weather at the time you ride, the climbs, sunset, traffic, or general cycling advice.
+
+The scenery comes from a vision model we trained. It looks only at satellite tiles and predicts 15 scenery scores for every H3 cell (152 m across), such as tree canopy, water and historic character. Street-view photos were used only as training labels, so the model needs no street imagery when it runs, and Live mode can score a new area anywhere in the US on demand. On 620 cells our team rated by hand, its error is 16% lower than Gemini's when both see the same satellite image.
+
+![Planning a ride through three stops: Shortest, Efficient and Best match side by side over the scenery map](docs/figures/app.jpg)
 
 ## Contents
 
-- [Demo](#demo)
-- [Features](#features)
-- [How it works](#how-it-works)
-- [Repository structure](#repository-structure)
-- [Architecture](#architecture)
-- [Vertex AI pipeline](#vertex-ai-pipeline)
-- [Routing and ride advisor](#routing-and-ride-advisor)
-- [Run locally](#run-locally)
-- [Deployment and monitoring](#deployment-and-monitoring)
-- [Testing and CI](#testing-and-ci)
-- [Limitations](#limitations)
-- [Next steps](#next-steps)
-
-## Demo
-
-### Route planning
-
-https://github.com/user-attachments/assets/ac976e33-7149-4a62-8abd-53dfe4bad22e
-
-### Ride advisor
-
-https://github.com/user-attachments/assets/4f315b55-c4b4-4790-bc1a-176a918e8a17
-
-### Home screen
-
-https://github.com/user-attachments/assets/7b7409ea-1357-40cf-9f1f-0f9861737458
-
-<details>
-<summary>Application screenshots</summary>
-
-**Route comparison**
-
-![Cycleur route comparison in the dark theme](docs/frontend/routes-dark.webp)
-
-**Ride advisor**
-
-![Cycleur ride advisor in the light theme](docs/frontend/advisor-light.webp)
-
-</details>
-
-## Features
-
-- **Describe the ride.** Enter a preference in your own words or supply a reference photo. Gemini translates the request into scenery preferences.
-- **Compare routes.** View the shortest route alongside Efficient, Balanced, and Best match options, with distance and preference match shown together.
-- **Plan stops and round trips.** Search for places, tap the map, or use your location. Reorder stops, return to the start, or request a loop of a chosen length.
-- **Refine a route.** Follow up with changes such as more shade or more water views, and compare the resulting route versions.
-- **Ask the ride advisor.** Check weather, sunset, elevation, live motor traffic, and cycling knowledge for the selected route.
-- **Explore the surroundings.** Inspect scenery heatmaps, route highlights, street photos, and 360-degree panoramas where imagery is available.
-- **Keep rides and preferences.** Sign in with Google, email/password, or a guest account. Save rides and conversations; explicitly choose whether to remember riding habits.
-- **Use desktop or mobile.** Touch controls, mobile sheets, light and dark themes, and an interactive first-ride tutorial support both interfaces.
+[How it works](#how-it-works) · [Repository structure](#repository-structure) · [Prerequisites and setup](#prerequisites-and-setup) · [Run locally](#run-locally) · [Usage and examples](#usage-and-examples) · [Deployment](#deployment) · [ML workflow and model gate](#ml-workflow-and-model-gate) · [Testing and CI/CD](#testing-and-cicd) · [Known issues and limitations](#known-issues-and-limitations) · [Milestones](#milestones) · [Team](#team)
 
 ## How it works
 
-1. **Set the ride.** Cycleur loads the relevant OpenStreetMap road network and finds the shortest route before a scenery preference is needed.
-2. **Read the request.** Gemini converts text and an optional reference photo into weights across 15 scenery dimensions, such as tree canopy, water access, and architectural character.
-3. **Score the surroundings.** A fine-tuned vision model predicts scenery from aerial tiles. Scores are read from a precomputed dataset or requested live from Model Service.
-4. **Search for alternatives.** The API converts scenery match into road costs, searches within detour limits, and selects distinct routes with useful distance/match tradeoffs. Progress streams to the map.
-5. **Discuss the chosen route.** The advisor combines route context with tool results and retrieved cycling documents. Follow-up requests can refine the route or ask for advice.
+A ride starts with the shortest route over the OpenStreetMap road graph, so the rider sees something right away. Gemini then reads the request, and an optional reference photo, into a weight from −1 (less) to +1 (more) for each of the 15 scenery dimensions. The cells around the route get their scores, either from a precomputed file or live from the GPU model service. Each cell's 15 scores are multiplied by the weights and added up into one value: how well that cell fits this ride.
 
-The vision model supplies scenery estimates. Gemini interprets requests and writes advisor responses. Route geometry comes from graph search over roads.
+![From a sentence and a satellite image to one value per cell, then to routes](docs/figures/pipeline.jpg)
+
+The API turns that value into road costs: a modified Dijkstra search treats a road as longer the worse it fits, and tries 25 sensitivity values, from the plain shortest route to large detours. To reach a great stretch a few ordinary blocks away, it also plans through "attractors", waypoints on the best-fitting 10% of nearby roads. From all candidates it keeps up to four routes that are genuinely different (Shortest, Efficient, Balanced, Best match) and streams progress to the map as it goes.
+
+![Candidate routes, attractor waypoints and the routes picked](docs/figures/routing.jpg)
+
+After a route is chosen, the advisor (Gemini with tools for weather, sunset, elevation, TomTom traffic, our cycling RAG and the rider's saved habits) answers questions about that specific ride, citing its sources. The rider can also ask for changes such as "more shade" and get a small and a bigger change beside the original.
+
+More detail: [route search](src/api-service/ROUTING.md), [ride advisor](docs/agent.md), [data flow](docs/architecture/3-data-flow.png).
 
 ## Repository structure
 
 ```text
-.
-├── .env.example                 # Environment variable template
-├── .gitattributes               # Git file handling and shell-script line endings
-├── .github/
-│   └── workflows/               # Component CI and system-test workflows
-├── .gitignore                   # Credentials, caches, and generated-file exclusions
-├── .pre-commit-config.yaml      # Lint, YAML, large-file, and private-key checks
-├── README.md
-├── docker-compose.yml           # Cloud-connected local development
-├── docker-compose.ci.yml         # Credential-free system-test stack
-├── ruff.toml                    # Shared Python lint rules
-├── docs/                        # Architecture, routing, advisor, and testing guides
-├── tests/
-│   └── system/                  # HTTP tests through the frontend and API
-├── tools/                       # Area exploration and visual-asset utilities
-└── src/
-    ├── frontend/                # Next.js interface and API proxies
-    ├── api-service/             # Route planning, advisor, accounts, and saved rides
-    ├── model-service/           # Aerial-image inference and score fusion
-    ├── rag-service/             # Cycling knowledge retrieval and Chroma integration
-    ├── data-collector/          # Aerial tiles, street photos, and map features
-    ├── data-labeler/            # Image labeling with Gemini
-    ├── data-processor/          # Quality checks, splits, and training tables
-    ├── data-versioning/         # DVC snapshots of training data
-    ├── model-training/          # DINOv2 training and fusion experiments
-    ├── region-builder/          # Serving regions, imagery, and precomputed scores
-    ├── routing-graph/           # Road graphs and tiled state networks
-    ├── workflow/                # Vertex AI pipeline orchestration
-    └── deployment/              # Cloud Run, Pulumi, GKE, and monitoring
+src/
+  frontend/         Next.js app (desktop and phone), proxies /api/* to the API
+  api-service/      FastAPI: preference parsing, route search, advisor, accounts and saved rides
+  model-service/    Satellite-tile inference (DINOv2 multitask model) and score fusion
+  rag-service/      Cycling knowledge base: retrieval over ChromaDB
+  data-collector/   NAIP aerial tiles, Mapillary street photos, OSM features per H3 cell
+  data-labeler/     Gemini labels for aerial and street images
+  data-processor/   Quality checks, spatial splits, training tables
+  data-versioning/  DVC snapshots of the training data
+  model-training/   Training on Vertex AI, fusion calibration and the launch gate
+  workflow/         Vertex AI pipeline that chains the stages above
+  region-builder/   Serving regions, imagery and precomputed scores
+  routing-graph/    Road graphs and tiled state networks
+  deployment/       Cloud Run CLI, Pulumi + Kubernetes for GKE, monitoring, ops console
+tests/system/       End-to-end tests through the real frontend and API containers
+docs/               Architecture, routing, advisor and testing write-ups, figures
 ```
 
-| Component | Main tools | Starting point |
-|---|---|---|
-| Web interface | Next.js, React, Leaflet, MapLibre, Firebase | [`src/frontend`](src/frontend) |
-| Application API | FastAPI, NumPy, SciPy, H3, Gemini | [Route planning guide](src/api-service/ROUTING.md) |
-| Vision inference | PyTorch, timm, DINOv2 | [Model Service](src/model-service/README.md) |
-| Knowledge retrieval | ChromaDB, Gemini embeddings | [RAG service](src/rag-service/README.md) |
-| Data preparation | pandas, Parquet, H3, Cloud Storage | [Data processor](src/data-processor/README.md) |
-| Training and versioning | PyTorch, Vertex AI, W&B, DVC | [Training](src/model-training/README.md) · [Data versioning](src/data-versioning/README.md) |
-| Serving data | OpenStreetMap, NAIP, H3 | [Region builder](src/region-builder/README.md) · [Road networks](src/routing-graph/README.md) |
-| Infrastructure | Docker, Cloud Run, GKE, Pulumi | [Deployment guide](src/deployment/README.md) |
+Each component has its own README with its commands.
 
-## Architecture
+## Prerequisites and setup
 
-### Solution architecture
-
-The main workflows cover collection and labeling, training, deployment, ride planning, and route advice. Cloud Storage holds datasets and model artifacts; Firestore holds rider data and saved rides.
-
-![Cycleur solution architecture](docs/architecture/2-solution-architecture.png)
-
-### Technical architecture
-
-The frontend calls the application API, which coordinates routing, inference, and advisor tools. The knowledge service retrieves evidence from ChromaDB. The application components have Cloud Run and GKE deployment configurations.
-
-![Cycleur technical architecture](docs/architecture/1-technical-architecture.png)
-
-### Data flow
-
-Street photos, aerial imagery, and map data become training labels, model artifacts, serving regions, and route scores. Precomputed and live scoring paths share a model-version contract.
-
-![Cycleur data flow](docs/architecture/3-data-flow.png)
-
-<details>
-<summary>Sequence: plan a ride</summary>
-
-The shortest route is prepared first. Preference parsing and score retrieval feed route search, and the response streams progress and results to the interface.
-
-![Ride planning sequence](docs/architecture/4-sequence-plan-ride.png)
-
-</details>
-
-<details>
-<summary>Sequence: ask the advisor</summary>
-
-The API records the turn, runs requested tools, checks generated recommendations against tool facts where applicable, and saves the answer.
-
-![Ride advisor sequence](docs/architecture/5-sequence-ask-advisor.png)
-
-</details>
-
-## Vertex AI pipeline
-
-The Vertex AI workflow runs collection, labeling, data preparation, and model training. Container components handle the data stages; a Vertex AI CustomJob runs the PyTorch trainer.
-
-### Pipeline stages
-
-| Stage | Work performed | Component |
-|---|---|---|
-| Collect | Associate H3 cells with NAIP aerial tiles, Mapillary street photos, and OpenStreetMap features | `data-collector` |
-| Label | Use Gemini to rate aerial and street imagery across scenery dimensions | `data-labeler` |
-| Prepare | Flag unusable examples, apply manual review, assign spatial splits, and assemble labeled tables | `data-processor` |
-| Train | Fine-tune DINOv2 and task heads; save checkpoints, configuration, predictions, and validation metrics | `model-training` |
-
-Validation cells are split by H3 blocks, and designated test areas are held out as groups to reduce leakage from nearby images. Training excludes test rows and masks missing labels rather than treating them as zero.
-
-### Run the pipeline
-
-Configure cloud access using [`.env.example`](.env.example), then select the collection areas and datasets in [`src/workflow/cli.py`](src/workflow/cli.py). Point training at the dataset produced by preparation. The workflow uses published component images, an uploaded trainer package, and a service account with access to Vertex AI, Cloud Storage, and the required secrets.
-
-Open the workflow container from the repository root:
-
-```bash
-(cd src/workflow && bash docker-shell.sh)
-```
-
-| Task | Command inside the workflow container |
-|---|---|
-| Collect, label, and prepare data | `python cli.py --data_pipeline` |
-| CPU smoke training: 96 train cells, 48 validation cells, two epochs | `DRY_RUN=true python cli.py --model_training` |
-| Full GPU training | `DRY_RUN=false python cli.py --model_training --accelerator l4` (or `t4`) |
-| All four stages, with matching dataset settings and prepared WebP tiles | `python cli.py --pipeline` |
-| Rerun one data stage | `python cli.py --data_collector`, `--data_labeler`, or `--data_processor` |
-
-Training expects WebP tiles prepared by region-builder's `webp-training` command. The full workflow does not create that cache: for a new dataset, run the data pipeline, prepare WebP tiles, then train. GPU runs require quota for the selected accelerator. Pipeline caching is disabled; training artifacts and validation metrics are written to Cloud Storage, with optional W&B logging.
-
-| Supporting task | Entry point |
-|---|---|
-| Publish data-stage images | `bash docker-build-push.sh` in each of `src/data-collector`, `src/data-labeler`, and `src/data-processor` |
-| Upload updated trainer code | `sh package-trainer.sh` in `src/model-training` |
-| Prepare training WebP tiles | `bash cloud-run.sh webp-training <training-id>` in `src/region-builder` ([setup](src/region-builder/README.md#on-cloud-run-large-regions)) |
-| Snapshot or restore training data | [DVC versioning guide](src/data-versioning/README.md) |
-| Build serving regions and precompute scores | [Region builder](src/region-builder/README.md) and [road networks](src/routing-graph/README.md) |
-
-### Vision model
-
-The selected architecture is **DINOv2-S with two MLP heads**, fine-tuning the last two encoder blocks and normalization layers. A 256 × 256 aerial tile is resized to 224 × 224 for the model, which predicts:
-
-- **15 street-view targets**, representing the street-level view.
-- **14 aerial targets**, representing the overhead view; `visual_clutter` has no aerial target.
-
-Both heads see the same aerial image at inference. Their outputs are combined into 15 scenery scores using per-dimension weights and calibration offsets:
-
-```text
-score = clip(w × street + (1 − w) × aerial + c, 0, 1)
-```
-
-For `visual_clutter`, fusion uses only the street head plus its offset. Inference does not require a street photo. Training and serving share the network definition and preprocessing.
-
-The [model manifest](src/api-service/data/baselines/manifest.json) pins the training dataset and model run used by the API. Deployment checks model identity, score compatibility, and reference predictions before accepting a rollout.
-
-Training records validation MAE and tolerance accuracy for each head, with missing labels masked. Human-rating calibration and fusion experiments are in [`src/model-training/fusion`](src/model-training/fusion).
-
-## Routing and ride advisor
-
-### Route search
-
-The API snaps ride points to the road graph, prepares a bounded search area, and assigns road costs from distance and scenery mismatch. It searches multiple sensitivities and routes through promising scenery, then compares candidate length, match, and overlap.
-
-The interface shows **Shortest**, **Efficient**, **Balanced**, and **Best match** when enough distinct routes exist. A longer option must offer a useful tradeoff; a constrained network can return fewer alternatives. Loops and rides through stops use the same preference scores with additional search logic.
-
-Scenery scores use a fixed reference distribution from the model's predictions, so later batches do not change the scale used for earlier cells. Refinement reuses the ride's cached scores where available and records a new route version.
-
-| Score source | How it works | Where it is offered |
-|---|---|---|
-| Precomputed | Read region/network score files produced ahead of time for a particular model | Cloud Run and GKE |
-| Live | Request scores for the ride's cells from Model Service and stream batches to the map | Cloud Run with live scoring enabled |
-
-Details: [Route planning](src/api-service/ROUTING.md) · [Search interface](docs/routing/search-interface.md) · [Network storage](docs/routing/network.md) · [Regression checks](docs/routing/regression.md).
-
-### Ride advisor
-
-Once a route is selected, Gemini can request tools using its geometry, street attributes, scenery, and conversation context.
-
-| Tool | Information supplied |
-|---|---|
-| Weather | Temperature, wind, rain, and conditions during the ride, from Open-Meteo |
-| Sunset | Sunrise, sunset, dusk, and golden-hour times; optional sunset-quality forecasts from Sunsethue |
-| Elevation | Climb, descent, and steep stretches, using USGS terrain tiles |
-| Traffic | Current motor-traffic conditions, incidents, and closures from TomTom |
-| Cycling knowledge | Retrieved passages and source links from the RAG service and ChromaDB |
-| Memory | Rider-approved habits, such as usual speed or preferences about hills |
-
-The interface shows tool progress. Missing sources are reported, and ride recommendations include checks on numerical claims against tool results. Habits are saved only after the rider accepts the memory card.
-
-Implementation: [`api/advisor`](src/api-service/api/advisor). Background and configuration: [Ride advisor guide](docs/agent.md) and [RAG service guide](src/rag-service/README.md).
+To run it locally you need Docker with Compose v2. Nothing else is required for the test stack below. To work against the cloud you also need the `gcloud` CLI, logged in to our GCP project, and a service-account key in a `secrets/` folder next to the repository (not inside it). Containers mount that folder read-only and find the key through `GOOGLE_APPLICATION_CREDENTIALS`. Keys never go into an image or into git. Copy [`.env.example`](.env.example) to `.env` and fill in the project, bucket, Firebase and service URLs. Frontend work outside Docker needs Node 22, and Python components use [uv](https://docs.astral.sh/uv/).
 
 ## Run locally
 
-Use Docker with Compose v2. Commands below run from the repository root; on Windows, use Git Bash for shell examples. Cloud-connected operation also needs access to the configured Google Cloud project, data bucket, and Firebase project.
-
-### Credential-free test stack
+The quickest way to see the app needs no keys at all:
 
 ```bash
 docker compose -f docker-compose.ci.yml up --build --detach --wait
 ```
 
-Frontend: **http://localhost:3000**. API documentation: **http://localhost:9000/docs**.
+Open http://localhost:3000 for the app and http://localhost:9000/docs for the API. This is the real frontend and API with a bundled Boston road network, precomputed scores and a keyword parser standing in for Gemini. It is the same stack CI uses for system tests. For the full app (Gemini, sign-in, saved rides, the advisor's live tools), fill in `.env` and run `docker compose up --build api-service frontend`. The model service and RAG setup are in their own READMEs.
 
-This starts the real frontend and API with a bundled Boston road network, precomputed test scores, a keyword preference parser, and emulator-mode token verification. Automated system tests supply their own synthetic sign-in token. Full interactive sign-in, saved rides, and live advisor tools need the cloud-connected setup.
+## Usage and examples
 
-### Cloud-connected development
+Pick a start and an end on the map (search, tap, or use your location), add stops on the way, or skip the destination and ask for a loop of a given length. Then type what you are in the mood for:
 
-Copy [`.env.example`](.env.example) to `.env` and set the project, bucket, Firebase configuration, and service URLs for your environment:
-
-```bash
-cp .env.example .env
-docker compose up --build api-service frontend
-```
-
-Compose mounts credentials read-only from `../secrets`. Configure access to the data bucket, Firebase, and the model and knowledge services using [`.env.example`](.env.example). Model Service runs separately; see its [setup guide](src/model-service/README.md) for local inference or private endpoint access.
-
-For local knowledge retrieval, also start the RAG API and Chroma:
-
-```bash
-docker compose up --build rag-api chromadb
-```
-
-Load or restore the knowledge index before retrieval is ready. The [RAG guide](src/rag-service/README.md) covers index preparation and cloud access. The [Model Service guide](src/model-service/README.md) covers model artifacts, local inference, and private endpoint access.
-
-## Deployment and monitoring
-
-Deploy the application to Cloud Run for GPU-backed live scoring or to GKE for a shared HTTPS entry point and precomputed scores.
-
-| | Cloud Run | GKE |
-|---|---|---|
-| Application services | Separate services, with IAM for private service calls | Kubernetes workloads behind a shared HTTPS Gateway |
-| Model inference | L4 GPU configuration, up to six instances | One CPU model pod |
-| Scores in the interface | Precomputed and live | Precomputed; `LIVE_SCORES=off` |
-| Infrastructure | Deployment CLI; RAG managed separately | Pulumi stacks, Kubernetes manifests, and deployment scripts |
-| Capacity | Request-driven scaling; Model Service can scale to zero | Provisioned node pools and configured replicas |
-
-### Deployment workflow
-
-Set the project, bucket, and Firebase settings in `.env`, and authenticate with gcloud. The deployment container includes gcloud, Pulumi, kubectl, and Docker; it uses the host's Google Cloud login. On Windows, set `GCLOUD_CONFIG_DIR` to the native host gcloud configuration path.
-
-Open it from the repository root:
-
-```bash
-(cd src/deployment && bash docker-shell.sh)
-```
-
-| Step | Command | Run from |
-|---|---|---|
-| Prepare the selected checkpoint and network code | `python cli.py --prepare` | Deployment container, `/app/src/deployment` |
-| Publish the model image | `bash docker-build-push.sh` | Host, `src/model-service` |
-| Publish API or frontend images for Cloud Run | `bash docker-build-push.sh` | Host, `src/api-service` or `src/frontend` |
-
-Select the desired `TRAINING_ID` and `RUN_ID` in [`src/deployment/cli.py`](src/deployment/cli.py) before preparing the model. The same model image supports GPU inference on Cloud Run and CPU inference on GKE. First-time IAM, registry, API, and quota setup is covered in the [deployment guide](src/deployment/README.md).
-
-### Deploy to Cloud Run
-
-The frontend is public; private services use IAM-authenticated calls. Model Service uses an L4 GPU for live scoring. The API and frontend run on CPUs; Gemini inference runs through Vertex AI.
-
-| Service | Image source | Compute and memory | Access |
-|---|---|---|---|
-| Frontend | `src/frontend/Dockerfile` | **CPU:** 1 vCPU, 512 MiB | Public |
-| Application API | `src/api-service/Dockerfile` | **CPU:** 2 vCPU, 8 GiB | Frontend service account |
-| Model Service | `src/model-service/Dockerfile` | **GPU:** 1 NVIDIA L4, 8 vCPU, 32 GiB per instance | API service account |
-| RAG API | `src/rag-service/Dockerfile`, target `rag` | **CPU:** resources configured in the separate RAG deployment | Private |
-| Chroma database | `src/rag-service/Dockerfile`, target `chroma` | **CPU:** resources configured in the separate RAG deployment | Internal to the RAG runtime |
-
-Model Service runs in `us-east4` with up to six GPU instances. The API and frontend use `GOOGLE_CLOUD_LOCATION` (default `us-central1`), with maximums of one and three instances respectively. Application resource settings are defined in the deployment CLI's `SERVICES` table.
-
-After publishing images, deploy in dependency order inside the deployment container:
-
-| Order | Deploy | Validate |
-|---|---|---|
-| 1. Model | `python cli.py --deploy --service model` | `python cli.py --test --service model` |
-| 2. API | `python cli.py --deploy --service api` | `python cli.py --test --service api --full` |
-| 3. Frontend | `python cli.py --deploy --service frontend` | `python cli.py --test --service frontend` |
-
-The CLI resolves upstream service URLs and checks model identity, reference data, and inference capacity. The API's `--full` validation plans a real ride. Deploy the RAG runtime separately using its [build and restoration instructions](src/rag-service/README.md#buildupload-and-chroma-restoration); API deployment expects `greenpath-rag-service` in the configured project and region.
-
-### Deploy to GKE
-
-GKE runs the same application images behind one HTTPS Gateway. Private nodes use Cloud NAT, and Kubernetes service accounts use Workload Identity. Precomputed scores are served by default; live scoring is hidden because the model pod runs on CPU.
-
-Apply the Pulumi stacks in order inside the deployment container, using a stack configured for the project in `.env`:
-
-| Order | Purpose | Directory | Command |
-|---|---|---|---|
-| 1 | Static IP and HTTPS certificate | `/app/src/deployment/deploy_base` | `pulumi up --stack dev` |
-| 2 | Build images and pin their digests | `/app/src/deployment/deploy_images` | `pulumi up --stack dev` |
-| 3 | Network, cluster, node pools, and identities | `/app/src/deployment/deploy_k8s` | `pulumi up --stack dev` |
-| 4 | Apply workloads and print the HTTPS address | `/app/src/deployment` | `bash scripts/deploy-k8s.sh` |
-| 5 | Inspect running pods | `/app/src/deployment` | `kubectl -n greenpath get pods -o wide` |
-
-Publish the prepared model image before applying `deploy_images`. For application updates, rerun the image stack and workload deploy script; apply the cluster stack when infrastructure changes. [GKE setup and operations](src/deployment/README.md#kubernetes-on-gke) covers stack initialization, warm-up, and shutdown.
-
-Firebase Authentication supports Google, email/password, and guest sign-in. The API verifies tokens and stores rides, route versions, conversations, and approved memories in Firestore. A guest can link an account and keep their rides; the API is the only application component that reads and writes Firestore.
-
-### Observability
-
-Services emit structured JSON logs with request IDs and latency measurements. A shared request ID connects API, model, and RAG events. Model logs separate tile download, decode, and inference time; training records model metrics with optional W&B logging.
-
-Cloud Run monitoring covers frontend uptime, request failures, Gemini fallbacks, missing imagery, advisor source failures, and recent warnings/errors. Dashboard and alert definitions are in [`src/deployment/monitoring`](src/deployment/monitoring).
-
-| Operation | Command | Run from |
-|---|---|---|
-| Apply Cloud Run dashboards, metrics, and alerts | `bash scripts/monitoring.sh` | Deployment container, `/app/src/deployment` |
-| Open the read-only operations console | `bash console/console.sh` | Host, `src/deployment` |
-
-The console at **http://localhost:8095** shows users, request timing, and GKE cluster status. It binds to localhost and uses the deployment image.
-
-<details>
-<summary>Monitoring architecture</summary>
-
-![Monitoring architecture](docs/architecture/6-monitoring-architecture.png)
-
-</details>
-
-## Testing and CI
-
-GitHub Actions runs component tests, coverage checks, linting, and image builds on relevant changes. Image builds validate packaging without pushing or deploying; release commands are shown above.
-
-| Area | Checks |
+| Try typing | What you get |
 |---|---|
-| Repository | Ruff, YAML checks, large-file checks, and private-key detection through pre-commit |
-| API, Model Service, RAG | Python tests and coverage, with a 70% coverage gate in service workflows; Docker image builds |
-| Frontend | ESLint, Node tests, and the production image build, including `next build` |
-| Data and infrastructure | Tests for preparation, deployment, region building, and routing graphs; component image builds |
-| System | HTTP tests through the real frontend and API containers, covering route streams, stops, loops, and authentication |
+| `quiet shady streets` | Tree-lined residential detours next to the shortest route |
+| `along the water, I don't mind going a bit longer` | Routes pulled toward the river, with a bigger detour allowed |
+| `old brick buildings and cafes` | Historic and commercial streets weighted up |
+| a photo of a place you like | Routes through streets that look like it |
 
-The [testing guide](docs/testing.md) describes suites, CI configuration, coverage reporting, and commands. See [`.github/workflows`](.github/workflows) for enforced checks and [`tests/system`](tests/system) for the credential-free application tests.
+Each route is colored from its weakest stretch to its best, and the match bar shows how much of it fits the request, so the trade-off against distance is easy to see. Any stretch can be previewed in 360° street view. Tap a route and ask the advisor "will it rain at 6?", "how steep is the climb?" or "how do I ride this safely with my kid?". Typing "more trees" afterwards refines the route instead.
 
-## Limitations
+![Six things to try: refine a route, plan from a photo, several stops, a loop with no destination, answers from cycling guides, and a ride briefing](docs/figures/features.jpg)
 
-- **No GPUs on GKE.** The Kubernetes deployment currently runs Model Service on a single CPU pod and offers precomputed scores only. GPU-backed live scoring is available through Cloud Run. Cloud Run GPU capacity does not provide GPU capacity to the GKE cluster.
-- **Incomplete geographic coverage.** Preference-based routing depends on prepared road networks, usable aerial imagery, and model scores. Nationwide coverage is not yet available. Where too few cells have scores, the API returns the shortest route without scenery-based alternatives.
-- **Scenery is estimated from aerial imagery.** Street-view labels help train the model, but inference sees only the overhead image. Street-level details can be obscured, imagery may be dated, and subjective qualities such as scenic appeal may differ from the rider's experience.
-- **Large searches are bounded.** Detour, graph-size, and memory limits constrain the search area. Very large rides can be rejected, and sparse or disconnected road networks may yield fewer distinct route options.
+The API can be called directly. Against the local test stack, which accepts an unsigned emulator token:
 
-## Next steps
+```bash
+TOKEN=$(python3 -c "import sys; sys.path.insert(0, 'tests/system'); from test_app import guest_token; print(guest_token())")
+curl -s http://localhost:9000/route -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"origin": {"lat": 42.3685, "lon": -71.0932}, "destination": {"lat": 42.3636, "lon": -71.1050},
+       "text": "quiet shady streets", "region_id": "city_ma_boston_big"}'
+```
 
-1. **Turn-by-turn navigation.** Add spoken directions and live progress along the selected route so riders can follow it while cycling.
-2. **Precomputed coverage across the United States.** Expand imagery preparation and score every supported cell ahead of time, making scenery-aware routes available across the country without waiting for GPU inference on each ride.
+The response lists each route (`kind`, `distance_m`, `detour`, `match`, GeoJSON geometry) and the weights it read from the text. The app itself uses `POST /route/stream`, which sends the same result as a stream of progress events.
+
+## Deployment
+
+![Technical architecture](docs/architecture/1-technical-architecture.png)
+
+The app runs in two places, built from the same images.
+
+**GKE** is the main deployment. Pulumi creates the network, cluster, node pools and Workload Identity. Plain Kubernetes manifests in [`src/deployment/k8s`](src/deployment/k8s) run the frontend, API, model service, RAG and Chroma behind one HTTPS Gateway. From the deployment container (`cd src/deployment && bash docker-shell.sh`):
+
+```bash
+(cd deploy_base && pulumi up --stack dev)     # static IP and certificate
+(cd deploy_images && pulumi up --stack dev)   # build images, pin digests
+(cd deploy_k8s && pulumi up --stack dev)      # network, cluster, node pools
+bash scripts/deploy-k8s.sh                    # apply workloads, print the HTTPS address
+```
+
+After the first setup, a merge to `main` deploys by itself: [`deploy-gke.yml`](.github/workflows/deploy-gke.yml) reruns the API, RAG and system tests on the merged code, builds only the images that changed, rolls them out and smoke-tests the Gateway. GitHub signs in to GCP through Workload Identity Federation, so there is no key file.
+
+**Scaling.** The API runs 7 to 56 copies under a HorizontalPodAutoscaler (60% CPU target), and its node pool grows from 1 to 8 nodes with it. Each copy plans one route at a time, so the count follows the number of riders and drops back after five quiet minutes. The frontend and RAG scale between 2 and 4 copies. To watch it, or to move it by hand for a demo (a plain `kubectl scale` is undone by the HPA within seconds):
+
+```bash
+kubectl -n greenpath get hpa,pods -w                                         # replicas follow load
+kubectl -n greenpath patch hpa api-service -p '{"spec":{"minReplicas":28}}'  # scale up to 4 nodes
+kubectl -n greenpath patch hpa api-service -p '{"spec":{"minReplicas":7}}'   # and back down
+```
+
+A load loop for the demo is in the [deployment guide](src/deployment/README.md).
+
+**Cloud Run** runs the same app with the model service on L4 GPUs (up to six, scaling to zero), and is where Live mode scores new areas on demand. It is deployed service by service with `python cli.py --deploy --service model|api|frontend`, and every deploy is followed by a check that the live model matches training (below).
+
+**Precomputed vs Live.** Precomputed mode reads scores computed ahead of time. Live mode scores the cells around each ride on the spot, so a newly trained model is in use the same day, with no rescoring of the whole country. Loop rides, end to end:
+
+| Loop | Precomputed | Live |
+|---|---|---|
+| 23 km | 6 s | 17 s |
+| 41 km | 7 s | 24 s |
+| 84 km | 23 s | 68 s |
+
+Monitoring is a Cloud Monitoring dashboard with alerts for the frontend going down and for route or advisor failures. There is also a small read-only console (`bash src/deployment/console/console.sh`, http://localhost:8095) showing users, request timing and the GKE cluster. Full setup, IAM and teardown are in the [deployment guide](src/deployment/README.md).
+
+## ML workflow and model gate
+
+The Vertex AI pipeline in [`src/workflow`](src/workflow) chains collect → label → prepare → train. One command runs it all: `python cli.py --pipeline`. Training data is versioned with DVC, and runs are logged to W&B.
+
+**Data.** The dataset covers 79 areas in 26 states: 54,062 cells and 1,154,608 labels. Each cell pairs a NAIP tile with OSM features and two to four nearby Mapillary photos, picked by Maximal Marginal Relevance to face different directions. Gemini labels the aerial tile and the photos separately, and the data is split by H3 blocks so nearby cells never leak across splits.
+
+![Dataset: 79 study areas, street photos picked per cell, and Gemini labels for both views](docs/figures/dataset.jpg)
+
+**Model.** A DINOv2-S backbone, frozen except its last two blocks, feeds two small heads: one learns the 15 street labels, the other the 14 aerial labels. It is fine-tuned on a Vertex CustomJob. At serving time only the satellite tile goes in, and the two heads are mixed per dimension, `F = w·S + (1−w)·A + c`, leaning on the head that reads that dimension better. Water access comes from the aerial head alone (w = 0), architecture mostly from the street head (w = 0.7).
+
+![Two heads on one backbone. Faded: training, where each head learns its own labels. In between: at serving time the two heads' scores are mixed per dimension into one score](docs/figures/model.jpg)
+
+**Results.** On 620 cells our team rated by hand, given the same satellite image:
+
+| | MAE (lower is better) | Spearman (higher is better) |
+|---|---|---|
+| Gemini, satellite image only | 0.137 | 0.50 |
+| Ours, trained without street labels | 0.126 | 0.52 |
+| **Ours** | **0.115** | **0.55** |
+
+The street labels carry what a satellite image alone can't show, and they account for most of the gain.
+
+Retraining is started by hand with the same `python cli.py --pipeline` command, usually after new areas are collected; there is no automatic trigger.
+
+A new model has to pass two checks before riders see it:
+
+| Check | Metric | Threshold | Last result |
+|---|---|---|---|
+| Launch gate, against human ratings | overall MAE vs the model in production | not worse by more than 0.005 | −0.0037, i.e. better (CV estimate) |
+| | tree_canopy accuracy, or architectural / historic / commercial ranking (Spearman) | at least one of them better | overall Spearman +0.012 (CV estimate) |
+| Deploy check, after every model rollout | 50 validation cells scored by the live service vs training-time predictions | max difference ≤ 0.01 | passes |
+
+The launch gate is evaluated with 5-fold spatial cross-validation on 620 human-rated cells, and once on a held-out set of 140 cells ([details](src/model-training/fusion/README.md)). The deploy check is in [`src/deployment/cli.py`](src/deployment/cli.py). A model that fails it is not switched in.
+
+## Testing and CI/CD
+
+Every push and pull request runs lint (ruff, YAML, large files, private keys) and the tests of whatever changed, each component in its own workflow under [`.github/workflows`](.github/workflows). Every pull request also starts the whole app in Docker and runs the system tests against it: route streams, stops, loops and sign-in. Merging to `main` builds the changed images and rolls them out to GKE.
+
+| Service | Line coverage | Gate |
+|---|---|---|
+| api-service | 96% | 70% |
+| model-service | 99% | 70% |
+| rag-service | 87% | 70% |
+
+The data pipeline, deployment, region-builder and routing-graph components have their own tests without a coverage gate. The frontend has Node tests but no coverage measurement. What CI does not cover (live Gemini, GPU inference, browser sign-in) and how each of those is checked instead is listed in [docs/testing.md](docs/testing.md#6-not-covered-by-ci).
+
+## Known issues and limitations
+
+GKE has no GPU quota, so its model pod runs on CPU and the GKE app serves precomputed scores only. Live scoring of new areas runs on Cloud Run. Scenery is read from overhead imagery, so things only visible from the street, or changes since the NAIP photo was taken, can be missed. "Scenic" is subjective, and the scores reflect our raters. Very long rides are bounded by detour and memory limits, and sparse road networks may give fewer than four distinct routes. Where too few cells have scores, the app falls back to the shortest route. Elevation comes from AWS Terrain Tiles (with USGS as a fallback), and traffic only covers what TomTom reports.
+
+Next we would like turn-by-turn navigation and precomputed scores for the whole US, so no ride waits on GPU inference.
+
+## Milestones
+
+| Milestone | Where |
+|---|---|
+| MS5 Deployment and final delivery | this README |
+| MS4 Design and development | [`milestone4` branch](../../tree/milestone4) |
+| MS3 Integration and deployment | [`milestone3` branch](../../tree/milestone3) |
+| MS2 MLOps infrastructure | [`milestone2` branch](../../tree/milestone2) |
+
+## Team
+
+| Member | Responsibilities |
+|---|---|
+| Hongyu Yue | System architecture, ML infra & MLOps, CI/CD, model training, data engineering, frontend |
+| Xiaozao Wang | Model training, agent building, routing algorithms |
+| Liufei Zhu | Model training, backend services, service monitoring, frontend |
+| Hailang Jiang | RAG tool, assistant's language style |
