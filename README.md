@@ -10,7 +10,9 @@ Tell Cycleur "quiet shady streets along the river" and it plans a ride that actu
 
 The scenery comes from a vision model we trained. It looks only at satellite tiles and predicts 15 scenery scores for every H3 cell (152 m across), such as tree canopy, water and historic character. Street-view photos were used only as training labels, so the model needs no street imagery when it runs, and Live mode can score a new area anywhere in the US on demand. On 620 cells our team rated by hand, its error is 16% lower than Gemini's when both see the same satellite image.
 
-![Planning a ride through three stops: Shortest, Efficient and Best match side by side over the scenery map](docs/figures/app.jpg)
+![Cycleur in a browser and on a phone: Shortest, Efficient and Best match routes over the scenery map, and the phone showing what Cycleur read from the request while it scores the places around the route](docs/figures/app.jpg)
+
+Describe the ride you want, and Cycleur finds the route, on the web or on your phone.
 
 ## Contents
 
