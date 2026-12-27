@@ -219,6 +219,12 @@ jsonPayload.log_class="operational" jsonPayload.event="llm_request"
   stays. Rides are deleted next, then the API deletes the Firebase login, which signs out every device. That needs
   `firebaseauth.users.delete`; without it the browser deletes the login instead (`login_deleted: false`). A token issued before then stays
   valid for up to an hour, but the marker refuses it wherever data is read or saved. If a step fails, the app stays paused and the rider can retry.
+- **Known warning: `login_delete_failed`**. The API's service account does not have that permission on Cloud Run (checked 2026-12-27), so
+  every account deletion logs this warning with `InsufficientPermissionError`, also under Recent Warnings & Errors on the dashboard. The
+  browser then deletes the login, so the deletion still completes: none of the 108 accounts deleted by then had a login left. One would
+  stay only if the page closed between the two steps. Before real riders join, either give the service account a custom role with only
+  `firebaseauth.users.delete`, or regularly look for logins whose `users/{uid}` is `{"deleted": true}`. The permission covers every login
+  in the project and a deleted login cannot be restored, so a bug or a break-in could lock riders out.
 - **Corrections**: riders change their name and picture in Settings › Account; for anything else the policy gives the contact address.
 - **Not covered**: operational logs, which expire by Cloud Logging's retention, and Firestore backups, which expire (see below).
 

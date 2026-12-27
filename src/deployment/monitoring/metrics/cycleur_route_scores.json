@@ -1,0 +1,19 @@
+{
+  "name": "cycleur_route_scores",
+  "description": "Scenic plans, by where their scores came from",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-api-service\"\njsonPayload.service=\"api-service\"\njsonPayload.event=\"route_completed\"\njsonPayload.http_path=\"/route/stream\"\njsonPayload.route_count>0",
+  "labelExtractors": {
+    "score_source": "EXTRACT(jsonPayload.score_source)"
+  },
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "score_source",
+        "description": "precomputed or live"
+      }
+    ]
+  }
+}

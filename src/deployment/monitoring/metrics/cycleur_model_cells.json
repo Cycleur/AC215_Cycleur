@@ -1,0 +1,18 @@
+{
+  "name": "cycleur_model_cells",
+  "description": "Places the model was asked to score in one batch",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-model-service\"\njsonPayload.service=\"model-service\"\njsonPayload.event=\"prediction_completed\"",
+  "valueExtractor": "EXTRACT(jsonPayload.input_count)",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "DISTRIBUTION",
+    "unit": "1"
+  },
+  "bucketOptions": {
+    "exponentialBuckets": {
+      "numFiniteBuckets": 24,
+      "growthFactor": 2,
+      "scale": 1
+    }
+  }
+}

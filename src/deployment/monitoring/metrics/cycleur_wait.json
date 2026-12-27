@@ -1,0 +1,27 @@
+{
+  "name": "cycleur_wait",
+  "description": "How long riders wait for a route or an advisor answer that succeeds",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-api-service\"\njsonPayload.service=\"api-service\"\njsonPayload.event=(\"route_completed\" OR \"request_completed\")\njsonPayload.http_path=(\"/route/plan\" OR \"/route/stream\" OR \"/route/refine\" OR \"/advisor/chat\")\njsonPayload.outcome=\"success\"",
+  "valueExtractor": "EXTRACT(jsonPayload.latency_ms)",
+  "labelExtractors": {
+    "step": "EXTRACT(jsonPayload.http_path)"
+  },
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "DISTRIBUTION",
+    "unit": "ms",
+    "labels": [
+      {
+        "key": "step",
+        "description": "The request: /route/plan, /route/stream, /route/refine or /advisor/chat"
+      }
+    ]
+  },
+  "bucketOptions": {
+    "exponentialBuckets": {
+      "numFiniteBuckets": 150,
+      "growthFactor": 1.1,
+      "scale": 10
+    }
+  }
+}

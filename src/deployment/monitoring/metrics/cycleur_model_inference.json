@@ -1,0 +1,18 @@
+{
+  "name": "cycleur_model_inference",
+  "description": "GPU time of the model for one batch",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-model-service\"\njsonPayload.service=\"model-service\"\njsonPayload.event=\"prediction_completed\"\njsonPayload.inference_ms>0",
+  "valueExtractor": "EXTRACT(jsonPayload.inference_ms)",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "DISTRIBUTION",
+    "unit": "ms"
+  },
+  "bucketOptions": {
+    "exponentialBuckets": {
+      "numFiniteBuckets": 150,
+      "growthFactor": 1.1,
+      "scale": 10
+    }
+  }
+}

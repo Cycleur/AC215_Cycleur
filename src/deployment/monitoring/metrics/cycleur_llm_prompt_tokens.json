@@ -1,0 +1,27 @@
+{
+  "name": "cycleur_llm_prompt_tokens",
+  "description": "Tokens sent to Gemini in one call",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-api-service\"\njsonPayload.service=\"api-service\"\njsonPayload.event=\"llm_request\"\njsonPayload.prompt_tokens>0",
+  "valueExtractor": "EXTRACT(jsonPayload.prompt_tokens)",
+  "labelExtractors": {
+    "operation": "EXTRACT(jsonPayload.operation)"
+  },
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "DISTRIBUTION",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "operation",
+        "description": "What Gemini was asked to do"
+      }
+    ]
+  },
+  "bucketOptions": {
+    "exponentialBuckets": {
+      "numFiniteBuckets": 24,
+      "growthFactor": 2,
+      "scale": 10
+    }
+  }
+}

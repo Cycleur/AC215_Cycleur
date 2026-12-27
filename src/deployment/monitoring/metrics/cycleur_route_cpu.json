@@ -1,0 +1,27 @@
+{
+  "name": "cycleur_route_cpu",
+  "description": "CPU time of the API for one route request",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-api-service\"\njsonPayload.service=\"api-service\"\njsonPayload.event=\"route_completed\"\njsonPayload.cpu_ms>0",
+  "valueExtractor": "EXTRACT(jsonPayload.cpu_ms)",
+  "labelExtractors": {
+    "step": "EXTRACT(jsonPayload.http_path)"
+  },
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "DISTRIBUTION",
+    "unit": "ms",
+    "labels": [
+      {
+        "key": "step",
+        "description": "The request: /route/plan, /route/stream, /route/refine or /route/prescore"
+      }
+    ]
+  },
+  "bucketOptions": {
+    "exponentialBuckets": {
+      "numFiniteBuckets": 150,
+      "growthFactor": 1.1,
+      "scale": 10
+    }
+  }
+}

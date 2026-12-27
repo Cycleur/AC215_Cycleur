@@ -1,0 +1,24 @@
+{
+  "name": "cycleur_llm_requests",
+  "description": "Gemini calls",
+  "filter": "resource.type=\"cloud_run_revision\"\nresource.labels.service_name=\"greenpath-api-service\"\njsonPayload.service=\"api-service\"\njsonPayload.event=\"llm_request\"",
+  "labelExtractors": {
+    "operation": "EXTRACT(jsonPayload.operation)",
+    "outcome": "EXTRACT(jsonPayload.outcome)"
+  },
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "operation",
+        "description": "What Gemini was asked to do"
+      },
+      {
+        "key": "outcome",
+        "description": "success, timeout, rate_limited or error"
+      }
+    ]
+  }
+}

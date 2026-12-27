@@ -69,7 +69,7 @@ hand to anything above 0 is set back to 0 by the next check.
 
 Every service prints one JSON line per request or event (`api/logging.py`: path, status, latency, `request_id`, and for
 routes the cells, batches and timings). Cloud Run sends these lines to Cloud Logging, and the monitoring only counts them:
-each log-based metric in `monitoring/metrics/` counts the lines that match its filter, and the dashboard
+each log-based metric in `monitoring/metrics/` counts the lines that match its filter or collects one number from them, and the dashboard
 **Cycleur System Health** (`monitoring/dashboard.json`) draws them per hour. Create or update all of it in the container:
 
 ```sh
@@ -84,6 +84,13 @@ each log-based metric in `monitoring/metrics/` counts the lines that match its f
 | Model Batches With Missing Images | Is the model asked for cells it cannot score? | Model Service `prediction_completed` lines with `unscored_count > 0` |
 | Advisor Data Sources That Failed | Which outside source is down or slow? | `advisor_tool_failed` lines, by tool (weather, sunset, elevation, knowledge, traffic) |
 | Recent Warnings & Errors | What went wrong? | every WARNING or ERROR line of the API, Model and RAG services |
+| Requests by Feature | How busy is it? | API lines, by the first part of the path |
+| Typical Wait, Slowest 5% of Waits | How long do riders wait? | `latency_ms` of plans, changes and advisor answers that succeed |
+| Gemini Calls by Task, Calls That Failed, Tokens | How much is Gemini used, and does it fail? | `llm_request` lines |
+| Routing Compute Time | How heavy is a route? | `cpu_ms` of route lines |
+| Scenic Plans: Precomputed or Live Scores | How often is the GPU asked? | `/route/stream` lines that found routes, by `score_source` |
+| Places Scored by the Model, Model GPU Time per Batch | How heavy is the model? | Model Service `prediction_completed` lines |
+| CPU, Memory, Instances | Are the servers short of capacity? | Cloud Run's own metrics |
 
 Two alerts (`monitoring/alerts/`) email `ALERT_EMAIL` from `.env`: the home page fails from two or more regions for 10
 minutes, or more than 20% of route or advisor requests fail within 15 minutes (with little traffic, one failure can be
@@ -91,11 +98,12 @@ enough). Without `ALERT_EMAIL` the script skips them.
 
 To follow one failure: open it in Recent Warnings & Errors, copy its `request_id`, and search Logs Explorer for
 `jsonPayload.request_id="…"`: the API, Model Service and RAG lines of that request appear together. A metric counts from
-the moment it is created, not backwards; with little traffic, look at the last 7 days.
+the moment it is created, not backwards; with little traffic, look at the last 7 days. Waits and compute times
+cover the 24 hours before each point, so a few requests still draw a line.
 
 Usage and cost are in the same logs: `llm_request` lines hold the tokens and latency of each Gemini call, and
 `model_inference` lines the cells and compute time of each scoring. Fields and outcomes:
-[docs/privacy-analytics.md](../../docs/privacy-analytics.md#operational-logs). No metric or chart counts them yet.
+[docs/privacy-analytics.md](../../docs/privacy-analytics.md#operational-logs). The charts cover all traffic, without identities.
 
 ### Firestore rules and analytics
 
