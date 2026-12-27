@@ -2804,9 +2804,10 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-vis
     .rp-fold .icon { width: var(--m-icon); height: var(--m-icon); transform: rotate(180deg); }
     .rp-list-foot button:disabled { opacity: 0.4; }
     .rp-list-foot button:active:not(:disabled) { background: var(--fill); transform: scale(0.96); }
-    /* the hint under the row goes; the map's buttons step down under the list, by as much as it grew (--rp-grow, RoutePicker),
-       one after another (Motion, below), and come back up the same way when it folds */
-    .app[data-mobile]:has(.route-picker[data-list]) .status { opacity: 0; pointer-events: none; }
+    /* the hint under the row goes, but what went wrong stays and steps down under the list. So do the map's buttons, by as much as
+       it grew (--rp-grow, RoutePicker), one after another (Motion, below); they come back up the same way when it folds */
+    .app[data-mobile]:has(.route-picker[data-list]) .status:not(.warn) { opacity: 0; pointer-events: none; }
+    .app[data-mobile]:has(.route-picker[data-list]) .status.warn { translate: 0 var(--rp-grow, 0px); }
     .app[data-mobile]:has(.route-picker[data-list]) .map-corner .ctl-square { translate: 0 var(--rp-grow, 0px); }
     .app[data-mobile] .rp-list {
         top: calc(100% + 8px); left: 0; right: 0; bottom: auto; padding: 6px; border-radius: var(--m-r-card); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.16);

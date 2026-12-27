@@ -132,3 +132,13 @@ test('dragged past the ends the sheet follows less and less', () => {
     const under = 130 - rubberBand(30, 130, 732, 796);
     assert(under > 0 && under < 60);
 });
+
+test('on a phone, an open list of points hides hints but not errors', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const css = await readFile(new URL('../src/app/global.css', import.meta.url), 'utf8');
+    const rules = [...css.matchAll(/^[^\S\n]*(\.app[^{}\n]*:has\(\.route-picker\[data-list\]\) \.status[^{\n]*)\{([^}]*)\}/gm)];
+    const hiding = rules.filter(([, , body]) => /opacity: 0/.test(body));
+    assert.equal(hiding.length, 1);
+    assert.match(hiding[0][1], /\.status:not\(\.warn\)/);
+    assert.ok(rules.some(([, selector, body]) => /\.status\.warn/.test(selector) && /--rp-grow/.test(body)));
+});

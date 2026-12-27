@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { distanceBand, EVENTS, FEATURES, rideShape, sanitize } from '../src/lib/analytics-events.mjs';
+import { distanceBand, endedAs, EVENTS, FEATURES, rideShape, sanitize } from '../src/lib/analytics-events.mjs';
 import { createTracker } from '../src/lib/tracker.mjs';
 
 const ID = 'a'.repeat(32), OTHER = 'b'.repeat(32);
@@ -158,4 +158,18 @@ test('a deployed build has the measurement ID unless it is passed empty', async 
     assert.match(await read('../Dockerfile'), /^ARG NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=G-[A-Z0-9]+\r?$/m);
     // An empty line, once copied to .env, would turn analytics off without a word
     assert.doesNotMatch(await read('../../../.env.example'), /^NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=/m);
+});
+
+test('a description that fails counts, also before the API has read it; a question or a stopped message does not', () => {
+    // [started, read, stopped] -> what is recorded
+    for (const [started, read, stopped, outcome] of [
+        [false, false, false, 'error'],         // the API is down: the first request fails
+        [false, false, true, null],             // stopped while it was read
+        [false, true, false, null],             // read, and not a route request
+        [false, true, true, null],
+        [true, true, false, 'error'],
+        [true, true, true, 'cancelled'],
+        [true, false, false, 'error'],          // sent without being read first
+        [true, false, true, 'cancelled'],
+    ]) assert.equal(endedAs({ started, read, stopped }), outcome, JSON.stringify({ started, read, stopped }));
 });

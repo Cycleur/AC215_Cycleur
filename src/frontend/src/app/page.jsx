@@ -35,7 +35,7 @@ import { Icon, Spinner } from '@/components/icons';
 import { DEFAULT_CUSTOM, ROUTE_LABELS, ROUTE_LINES, isRouteColours, makeScale, routePalette, stopColour } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
 import { timed, track } from '@/lib/analytics';
-import { distanceBand, rideShape } from '@/lib/analytics-events.mjs';
+import { distanceBand, endedAs, rideShape } from '@/lib/analytics-events.mjs';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
 import { readPhoto } from '@/lib/photo.mjs';
 import { areaOf, areasOf, holds, searchArea } from '@/lib/areas.mjs';
@@ -1338,8 +1338,8 @@ export default function Home() {
                 setText(description); setPhoto(picture);
             }
         } catch (error) {
-            // a message that never became a plan (a question, or stopped while it was read) is not a route request
-            if (started) finish(current.id !== job.current.id || error.name === 'AbortError' ? 'cancelled' : 'error');
+            const ended = endedAs({ started, read: !!decided, stopped: current.id !== job.current.id || error.name === 'AbortError' });
+            if (ended) finish(ended);
             if (current.id !== job.current.id) return;
             if (!started) {
                 // the message was not planned: it goes back into the box, with what went wrong

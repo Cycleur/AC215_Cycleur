@@ -61,3 +61,11 @@ export function distanceBand(metres) {
     const km = metres / 1000;
     return km < 5 ? 'under_5_km' : km < 10 ? '5_to_10_km' : km < 20 ? '10_to_20_km' : km < 40 ? '20_to_40_km' : 'over_40_km';
 }
+
+// How a description that threw ended, for route_generate: null when it was not a route request. `read` is whether the API had said
+// what the message is for. A question, or a message stopped before it was a plan, does not count. One that failed before it was read
+// does: it may have been a question, but leaving it out would hide an API that is down.
+export function endedAs({ started, read, stopped }) {
+    if (!started && (read || stopped)) return null;
+    return stopped ? 'cancelled' : 'error';
+}

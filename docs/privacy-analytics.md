@@ -77,7 +77,7 @@ text: a parameter is one of a fixed list, a yes/no, or a whole number with a lim
 | `feature_use` | `feature` | A feature from the list below is used |
 | `map_layer_change` | `layer`, `shown` | The rider picks a map style or switches a map layer (`shown` is not set for a style) |
 | `preference_update` | `preference` | A preference is changed. Once per visit for each, not once per click in a colour picker |
-| `route_generate` | `mode`, `outcome`, `ride_type`, `stops`, `used_photo`, `route_count`, `seconds`, `distance`, `again`, `in_tutorial` | A route request ends |
+| `route_generate` | `mode`, `outcome`, `ride_type`, `stops`, `used_photo`, `route_count`, `seconds`, `distance`, `again`, `in_tutorial` | A route request ends. A description that fails before the API has read it counts as a scenic `error`, though it may have been a question |
 | `route_choose` | `route_kind` | The rider ticks a route |
 | `route_save` | `stage`, `ride_type`, `stops` | The API has saved a new version of a ride (saving is automatic) |
 | `assistant_request` | `outcome`, `seconds` | A question to the ride advisor ends |
