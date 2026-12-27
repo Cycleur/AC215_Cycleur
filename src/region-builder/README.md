@@ -142,6 +142,22 @@ python cli.py network-sync --network us_ma --regions city_ma_greater_boston stat
   1,363 points, 28 KB, without the islands (no bridge to their roads). `prepare --network` writes it;
   `python cli.py outline --region state_ma` writes it again. The API passes it on in `GET /regions` (read once per process).
 
+## Bulk building (`bulk.py`)
+
+For whole states. The same tiles and scores as `cli.py`, stored for far less:
+
+| | `cli.py` | `bulk.py` |
+|---|---|---|
+| Cells from | the state's road network | OpenStreetMap directly (large states need no graph to be cropped) |
+| Roads scored | every road of the network | less parking aisles, driveways and dirt tracks |
+| Storage | one PNG per tile, WebP copies added later | one pack of WebP tiles per chunk |
+| Crop task | 2 vCPU, 8 threads | 1 vCPU, 16 threads |
+| Scoring | the online Model Service | a GPU job in half precision (`model-service/batch_score.py`) |
+
+`sh bulk-run.sh` runs the steps on Cloud Run jobs in `us-east4`, against `GREENPATH_BULK_BUCKET`. The online Model
+Service does not read that bucket, so these regions have precomputed scores only, no Live scores, and add nothing to its
+memory. `cells.parquet` has two more columns, `tile_offset` and `tile_length`, and `tile_path` names the pack.
+
 ## When something fails
 
 - A tile that cannot be read is retried 3 times. If it still fails, only its chunk is marked failed; the other chunks go on,

@@ -267,21 +267,32 @@ def sign_fresh(href):
     return planetary_computer.sign(href.split("?")[0])
 
 
+def inside_image(col, row, win, width, height):
+    # True when the whole window lies on the image. Only a window that crosses an edge needs a boundless read: a
+    # boundless read goes through a virtual dataset that fetches the same blocks again for every tile and skips overviews.
+    return col - win / 2 >= 0 and row - win / 2 >= 0 and col + win / 2 <= width and row + win / 2 <= height
+
+def cached_tiles(item_id):
+    # Tiles of this NAIP image already in the shared cache, as full paths
+    return set(fs.find(f"{BUCKET}/{TILE_DIR}/{item_id}"))
+
 def crop_from(item, jobs):
     # Opens a NAIP image once and crops a GROUND_M square around each cell centre, resized to TILE_PX. Occasional read
     # failures are retried up to 3 times. Each job is (id, lon, lat, path): with a path the tile is saved and its black
     # fraction returned; with None the image itself is returned, for seam patching.
     out = {}
-    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif"), \
+    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif",
+                      GDAL_HTTP_TIMEOUT="60", GDAL_HTTP_MAX_RETRY="3"), \
          rasterio.open(sign_fresh(item.assets["image"].href)) as src:
         to_src = Transformer.from_crs("EPSG:4326", src.crs, always_xy=True)
         win = GROUND_M / abs(src.res[0])                  # how many source pixels the tile width covers
         for key, lon, lat, rel in jobs:
             row, col = src.index(*to_src.transform(lon, lat))
+            edge = {} if inside_image(col, row, win, src.width, src.height) else {"boundless": True, "fill_value": 0}
             for k in range(3):
                 try:
                     arr = src.read([1, 2, 3], window=Window(col - win / 2, row - win / 2, win, win), out_shape=(3, TILE_PX, TILE_PX),
-                                   resampling=Resampling.bilinear, boundless=True, fill_value=0)
+                                   resampling=Resampling.bilinear, **edge)
                     break
                 except rasterio.errors.RasterioIOError:
                     if k == 2:
@@ -338,7 +349,7 @@ def crop_tiles(cells, items, near):
             area = cells[(cells.area_id == aid) & cells.naip_item.notna()]
             n_new = 0
             for item_id, group in area.groupby("naip_item"):
-                have = set(fs.find(f"{BUCKET}/{TILE_DIR}/{item_id}"))    # already cropped by any dataset
+                have = cached_tiles(item_id)                              # already cropped by any dataset
                 jobs = [(i, r.lon, r.lat, f"{TILE_DIR}/{item_id}/{r.h3_index}.png") for i, r in group.iterrows()]
                 cached = [j for j in jobs if f"{BUCKET}/{j[3]}" in have]
                 todo = [j for j in jobs if f"{BUCKET}/{j[3]}" not in have]

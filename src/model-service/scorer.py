@@ -107,7 +107,8 @@ def load_index():
     return best(read_cells(list(SEEN) + files))                  # regions first: they win when a cell is in both
 
 
-INDEX = load_index()
+# batch_score.py imports this module for the model alone: it reads its own cells and needs no index in memory
+INDEX = None if os.environ.get("NO_CELL_INDEX") else load_index()
 _look = {"lock": Lock(), "at": time.monotonic()}
 
 
@@ -125,8 +126,9 @@ def add_new_regions():
             SEEN.update(files)
 print(json.dumps({"severity": "INFO", "message": "Model ready", "service": "model-service", "event": "model_ready",
                   "request_id": None, "trace_id": None, "model_run_id": RUN_ID, "training_id": TRAINING_ID,
-                  "target_count": len(TARGETS), "fused": FUSION is not None, "cell_count": len(INDEX), "image_format": IMAGE_FORMAT,
-                  "webp_cell_count": int(INDEX.tile_path.str.endswith(".webp").sum()), "device": DEVICE}), flush=True)
+                  "target_count": len(TARGETS), "fused": FUSION is not None, "cell_count": 0 if INDEX is None else len(INDEX),
+                  "image_format": IMAGE_FORMAT, "device": DEVICE,
+                  "webp_cell_count": 0 if INDEX is None else int(INDEX.tile_path.str.endswith(".webp").sum())}), flush=True)
 
 
 def decode(data):
