@@ -25,7 +25,9 @@ services:
       retries: 12
 
   frontend:
-    build: ./src/frontend               # production image: next build, then next start
+    build:                              # production image: next build, then next start
+      context: ./src/frontend
+      args: { NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID: "" }     # tests never send analytics
     environment:
       API_SERVICE_URL: http://api-service:9000
     ports:

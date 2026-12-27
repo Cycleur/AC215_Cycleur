@@ -128,8 +128,9 @@ For a rider who allows analytics, the API stores one `analytics_usage` document 
 
 ### Before turning analytics on
 
-`NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID` is empty by default. Consent is then still asked for and stored, but nothing is sent. In the
-Google Analytics property, before setting it:
+`NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID` turns sending on. Deployed builds have it by default (`src/frontend/Dockerfile`); `docker compose` on
+a computer and the CI system test do not. Without it, consent is still asked for and stored, but nothing is sent. To build a site with
+analytics off, pass it empty. For a new Google Analytics property, before setting it:
 
 1. Link the Firebase web app to a GA4 property and copy the `G-…` measurement ID.
 2. Turn **Enhanced measurement** off. It would record page addresses, clicks and form use outside this schema.

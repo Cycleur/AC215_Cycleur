@@ -151,3 +151,11 @@ test('the ID and the privacy settings are in the queue before Google\'s tag load
     forgetId(win);
     assert.equal(win.dataLayer[1][1].user_id, null);
 });
+
+test('a deployed build has the measurement ID unless it is passed empty', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+    assert.match(await read('../Dockerfile'), /^ARG NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=G-[A-Z0-9]+\r?$/m);
+    // An empty line, once copied to .env, would turn analytics off without a word
+    assert.doesNotMatch(await read('../../../.env.example'), /^NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=/m);
+});
