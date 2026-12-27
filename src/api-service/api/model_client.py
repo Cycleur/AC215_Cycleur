@@ -12,6 +12,7 @@ from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 
 from api.schemas import Tile, TileScore
+from api import usage
 from api.logging import downstream_headers, log_event, record_fields, request_context
 
 MAX_BATCHES = 30          # one request is split into at most 30 batches
@@ -82,6 +83,11 @@ def predict(tiles: list[Tile], on_batch=None) -> list[TileScore]:
     parts = split_batches(tiles)
     if not parts:
         return []
+    with usage.model_inference(len(tiles), len(parts)) as seen:
+        return _predict(tiles, parts, on_batch, seen)
+
+
+def _predict(tiles, parts, on_batch, seen):
     context = request_context.get() or {}
     record_fields(model_batch_count=context.get("model_batch_count", 0) + len(parts))
     url = os.getenv("MODEL_SERVICE_URL", "").strip().rstrip("/")
@@ -102,6 +108,7 @@ def predict(tiles: list[Tile], on_batch=None) -> list[TileScore]:
                         for row in answer["results"]]
                 global last_run_id
                 last_run_id = answer.get("run_id")
+                seen(answer.get("usage"))
                 if [row.h3_index for row in rows] != [tile.h3_index for tile in part]:
                     raise ModelServiceError("Model results must match requested H3 cells in count and order")
                 return rows

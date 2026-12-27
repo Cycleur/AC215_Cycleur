@@ -20,7 +20,7 @@ import numpy as np
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api import (loops, model_client, network, preference_parser, regions, ride_scores, road_graph, route_search, sampling,
-                 scenery, score_cache, sights, yardstick)
+                 scenery, score_cache, sights, usage, yardstick)
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore, Wish
 from api.logging import record_fields
 
@@ -258,6 +258,12 @@ def prepare_key(request: RoutePlanRequest) -> tuple:
 
 
 def prepare(request: RoutePlanRequest):
+    """_prepare, with its CPU time counted for the request."""
+    with usage.cpu():
+        return _prepare(request)
+
+
+def _prepare(request: RoutePlanRequest):
     """Load the graph and compute the shortest route and the detour ellipse; raises UnknownGraphError / NoRouteError.
     A ride's later calls with the same points and limits reuse the result, kept PREPARED_KEEP_S after its last use."""
     started = time.perf_counter()
@@ -421,6 +427,10 @@ def _run(request: RouteRequest, graph, prep, emit) -> RouteResponse | None:
             scores[row.h3_index] = vector
 
     def predict_all(cell_ids):
+        with usage.cpu():                       # its own thread: a sampled ride is searched here too
+            _predict_all(cell_ids)
+
+    def _predict_all(cell_ids):
         """Predict the ride's cells: all of them, or for a sampled live ride one cell per block first, then the blocks the
         routes cross. The cells left are estimated from their neighbours."""
         if not (request.sampling != "off" and request.score_source == "live" and sampling.sampled(prep)):
@@ -550,7 +560,8 @@ def route_option(graph, prep, X, cared, edge_mis, kind, candidate, base_length, 
 def plan_route(request: RouteRequest) -> RouteResponse:
     """POST /route: a single answer, so there is no triage and the text, or a wish sent along, is always planned."""
     graph, prep = prepare(request)
-    return _run(request.model_copy(update={"triage": False}), graph, prep, lambda event: None)
+    with usage.cpu():
+        return _run(request.model_copy(update={"triage": False}), graph, prep, lambda event: None)
 
 
 def error_status(exc: Exception) -> int:
@@ -567,7 +578,8 @@ def ndjson(work, status_of=None):
 
     def run():
         try:
-            work(events.put)
+            with usage.cpu():
+                work(events.put)
         except Exception as exc:  # reported to the client as an event because the HTTP status is already sent
             status, extra = status_of(exc) if status_of else (error_status(exc), {})
             record_fields(error_type=type(exc).__name__, stream_status_code=status)

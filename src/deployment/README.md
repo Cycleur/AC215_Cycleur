@@ -93,6 +93,15 @@ To follow one failure: open it in Recent Warnings & Errors, copy its `request_id
 `jsonPayload.request_id="…"`: the API, Model Service and RAG lines of that request appear together. A metric counts from
 the moment it is created, not backwards; with little traffic, look at the last 7 days.
 
+Usage and cost are in the same logs: `llm_request` lines hold the tokens and latency of each Gemini call, and
+`model_inference` lines the cells and compute time of each scoring. Fields and outcomes:
+[docs/privacy-analytics.md](../../docs/privacy-analytics.md#operational-logs). No metric or chart counts them yet.
+
+### Firestore rules and analytics
+
+`firestore/firestore.rules` closes Firestore to every client; no script here deploys it. The rules, the Google Analytics setup and the
+daily job that erases withdrawn analytics (`python -m api.erasure`, not scheduled yet) are described in [docs/privacy-analytics.md](../../docs/privacy-analytics.md#firestore-rules).
+
 ### Console: who uses it
 
 `console/` is a small read-only page for the team, on your own computer only (`http://localhost:8095`):
@@ -113,7 +122,8 @@ It runs in the deployment image with your gcloud login (read-only mount) and `.l
 on 127.0.0.1 only. It never calls the API or the pods that serve riders and makes only reads, so it does not slow a ride.
 Each refresh reads every user, ride and question document once (about 530 today, a few cents a day); the page refreshes
 every 2 minutes while it is in front. Riders' text is shown as text, never as HTML. It shows email addresses and
-everything riders asked: keep it on your computer and do not deploy it.
+everything riders asked: keep it on your computer and do not deploy it. The app's Privacy text (`LegalDialog.jsx`, "What our
+team can see") tells riders this; update it when the console shows something new.
 
 ## Kubernetes on GKE
 

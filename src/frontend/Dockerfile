@@ -17,6 +17,8 @@ ARG NEXT_PUBLIC_FIREBASE_PROJECT_ID=organic-victory-508017-v9
 ARG NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=organic-victory-508017-v9.firebasestorage.app
 ARG NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=962868787976
 ARG NEXT_PUBLIC_FIREBASE_APP_ID=1:962868787976:web:41a367acc1539cceba4abd
+# Empty: analytics never send anything, whatever a rider answers
+ARG NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=
 
 # Build the Next.js app
 # The repository has no public assets yet; COPY below still needs the directory.

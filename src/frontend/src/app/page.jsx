@@ -12,6 +12,7 @@ import useRideHistory from '@/hooks/useRideHistory';
 import useMemories from '@/hooks/useMemories';
 import useGpuWarm from '@/hooks/useGpuWarm';
 import useLocation from '@/hooks/useLocation';
+import usePageEngagement from '@/hooks/usePageEngagement';
 import TrafficLegend from '@/components/TrafficLegend';
 import Composer from '@/components/Composer';
 import MobileRideSheet from '@/components/MobileRideSheet';
@@ -33,6 +34,8 @@ import SearchMenu, { DEFAULT_LIMITS, tierOf } from '@/components/SearchMenu';
 import { Icon, Spinner } from '@/components/icons';
 import { DEFAULT_CUSTOM, ROUTE_LABELS, ROUTE_LINES, isRouteColours, makeScale, routePalette, stopColour } from '@/components/palette';
 import { DEFAULT_MAP_COLOURS } from '@/components/mapStyle';
+import { timed, track } from '@/lib/analytics';
+import { distanceBand, rideShape } from '@/lib/analytics-events.mjs';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
 import { readPhoto } from '@/lib/photo.mjs';
 import { areaOf, areasOf, holds, searchArea } from '@/lib/areas.mjs';
@@ -218,6 +221,7 @@ export default function Home() {
     // The home screen (view 'home') or the map (view 'map'). A ride described on the home screen waits in pendingAsk
     // until its start and destination are tapped, then it is planned.
     const [view, setView] = useState(entry?.view || 'home');
+    usePageEngagement(view);
     const [homeText, setHomeText] = useState(entry?.view === 'home' ? entry.text : '');
     const [pendingAsk, setPendingAsk] = useState(entryWords ? entryWords.ask : '');
     const [pendingPhoto, setPendingPhoto] = useState(null);  // a photo sent with it, waiting the same way
@@ -247,8 +251,22 @@ export default function Home() {
     const [scanKey, setScanKey] = useState(null);
     const [scoring, setScoring] = useState(null);            // {done, total} while the places are scored ahead of planning
     const [basemap, setBasemap] = useState('satellite');        // a computer and a phone both open on the satellite view
+    const pickBasemap = style => { track('map_layer_change', { layer: 'basemap' }); setBasemap(style); };
     const [labels, setLabels] = useState(true);
     const [layers, setLayers] = useState(DEFAULT_LAYERS);   // which of the map's layers are drawn (Layers menu)
+    // Every switch of a layer by the rider goes through here
+    const showLayer = (key, on) => {
+        track('map_layer_change', { layer: key, shown: on });
+        if (key === 'labels') setLabels(on);
+        else if (key === 'traffic') setTrafficColours(on);
+        else setLayers(current => ({ ...current, [key]: on }));
+    };
+    // Reported once per visit for each preference: a colour picker changes many times a second
+    const reported = useRef(new Set());
+    const prefer = (preference, set) => value => {
+        if (!reported.current.has(preference)) { reported.current.add(preference); track('preference_update', { preference }); }
+        set(value);
+    };
     const [heatWanted, setHeatWanted] = useState(true);      // phone: the Heatmap setting, on unless turned off (see mapHeat)
     const [regions, setRegions] = useState([]);              // the areas we cover (lib/areas.mjs), each outlined on the map
     const mapCentre = useRef(null);                          // the middle of the map, for searching typed places
@@ -263,6 +281,7 @@ export default function Home() {
     const greeted = useRef(false);                           // the map has opened on the rider (autoStart), once per page load
     const [locBlocked, setLocBlocked] = useState(null);      // a phone, the position refused from a press: {here, browser} (LocationBlocked)
     const pressLocate = () => {
+        track('feature_use', { feature: 'locate_me' });
         quietAsk.current = false;
         if (location.status === 'on' && location.me) {
             // nothing but the compass prompt, if iOS has not asked yet (the map opened without a tap): then this press is
@@ -674,12 +693,13 @@ export default function Home() {
     // Choosing a route turns the message box from "describe a ride" into "ask about this route" (or change it): ripple once,
     // when the rider ticks it (not when a ride opens with a route ticked already)
     const talking = !!chosen;
-    const wasTalking = useRef({ talking: false, rideId: null });
+    const wasTalking = useRef({ talking: false, rideId: null, chosen: null });
     useEffect(() => {
         const was = wasTalking.current;
         if (talking && !was.talking && was.rideId === rideId) { setPulse(n => n + 1); detachPhoto(); }
-        wasTalking.current = { talking, rideId };
-    }, [talking, rideId]);  // eslint-disable-line react-hooks/exhaustive-deps
+        if (chosen && chosen !== was.chosen && was.rideId === rideId) track('route_choose', { route_kind: chosen });
+        wasTalking.current = { talking, rideId, chosen };
+    }, [talking, rideId, chosen]);  // eslint-disable-line react-hooks/exhaustive-deps
 
     // Esc gives up point changes that were not confirmed
     useEffect(() => {
@@ -807,6 +827,7 @@ export default function Home() {
             const copy = { ...ride, id: newId(), at: Date.now(), messages: [], history: [], summary: ride.result ? resultSummary(ride.result) : '' };
             await persistRide(copy);
             await restore({ ...summary, id: copy.id, points: copy.points });
+            track('feature_use', { feature: 'ride_fork' });
         } catch (error) {
             if (error.name !== 'AbortError') setMessage(error.message || 'Could not fork that ride. Please try again.');
         }
@@ -1163,11 +1184,13 @@ export default function Home() {
         setPoints(next); setDraft(next); setPhase('planning');
         setResult(null); valueUpdates.flush({}); setUnderstood(null); setExpand(null); setAsked(''); setAskedPhoto(null); setThinking(null); setFailure('');
         setSelected(null); setPin(null); setChosen(null); setHeat('off'); setScanKey(null); setScoring(null);
+        const finish = timed('route_generate', { mode: 'shortest', ...rideShape(next), in_tutorial: !!tour });
         try {
             const planned = await DataService.RoutePlan({
                 ...rideFields(next),
                 region_id: region.region_id, ...limitFields,
             }, current.abort.signal);
+            finish('success', { route_count: 1, distance: distanceBand(planned.shortest.distance_m) });
             if (current.id !== job.current.id) return;
             setVersionId(uid());
             setPlan(planned);
@@ -1178,6 +1201,7 @@ export default function Home() {
             // scored twice)
             if (!goAfterPlan.current && scoreSource !== 'live') scoreAhead(next, planned, current);
         } catch (error) {
+            finish(current.id !== job.current.id || error.name === 'AbortError' ? 'cancelled' : 'error');
             if (current.id !== job.current.id) return;
             goAfterPlan.current = false;
             setPoints(before);                      // the fields keep what was typed, so it can be corrected
@@ -1244,6 +1268,7 @@ export default function Home() {
             setMessages(list => [...list, mine]);
         } else begin();
         let decided = null;
+        const finish = timed('route_generate', { mode: 'scenic', ...rideShape(from), used_photo: !!picture, again: !!(asked || askedPhoto), in_tutorial: !!tour });
         try {
             await DataService.RouteStream({
                 ...rideFields(from),
@@ -1275,6 +1300,7 @@ export default function Home() {
                 } else if (e.type === 'result') {
                     valueUpdates.flush(collected.current);
                     const recommended = e.routes.find(r => r.kind === e.recommended) || e.routes[0];
+                    finish('success', { route_count: e.routes.length, distance: distanceBand(recommended?.distance_m) });
                     setVersionId(uid());
                     // the scores and limits it was planned with (a shorter or longer set: the API's), so a change to it later
                     // asks for the same ones; a loop planned shorter or longer shows its new length
@@ -1312,6 +1338,8 @@ export default function Home() {
                 setText(description); setPhoto(picture);
             }
         } catch (error) {
+            // a message that never became a plan (a question, or stopped while it was read) is not a route request
+            if (started) finish(current.id !== job.current.id || error.name === 'AbortError' ? 'cancelled' : 'error');
             if (current.id !== job.current.id) return;
             if (!started) {
                 // the message was not planned: it goes back into the box, with what went wrong
@@ -1392,6 +1420,7 @@ export default function Home() {
         // The API writes this turn into the ride: a copy read now would miss it. Released once the API has answered;
         // if the page stops waiting, the API may still write, so nothing is kept for a while.
         holdRide(id, ADVISOR_HOLD_MS);
+        const finish = timed('assistant_request');
         try {
             await persistRide(rideSnapshot());
             abort.signal.throwIfAborted();
@@ -1403,6 +1432,7 @@ export default function Home() {
                 steps = applyStep(steps, event);
                 setAdvisorSteps(steps);
             }, abort.signal);
+            finish('success');
             releaseRide(id);
             if (!current()) return;
             if (reply.traffic) setTraffic({ ...reply.traffic, version_id: versionId });
@@ -1413,12 +1443,14 @@ export default function Home() {
                 recommendations: reply.recommendations, memory: reply.memory, steps: reply.steps || [], seconds: reply.seconds,
             }]);
         } catch (error) {
+            finish(error.name === 'AbortError' ? 'cancelled' : 'error');
             // The API sent an error, so the turn is over; a stopped or broken connection may leave it running
             if (error.name !== 'AbortError' && !(error instanceof TypeError)) releaseRide(id);
             if (!current()) return;
             setMessages(list => [...list, { id: `advisor-${turnId}-error`, turn_id: turnId, route_version_id: versionId,
                 role: 'assistant', error: true, text: error.message || 'Could not connect. Please try again.', question }]);
         } finally {
+            finish('cancelled');                    // left for another ride before it was asked
             if (current()) {
                 advisorJob.current = null;
                 setAdvisorSteps([]);
@@ -1448,6 +1480,7 @@ export default function Home() {
         setPending(true);
         setAdvisorSteps(step('Reading your message…'));
         setMessages(list => [...list, mine]);
+        const finish = timed('route_generate', { mode: 'refine', ...rideShape(withDefaults(from.points)), used_photo: !!picture, in_tutorial: !!tour });
         try {
             const out = await DataService.RouteRefine({
                 ...rideFields(withDefaults(from.points)), region_id: from.plan.region_id, ...settings, ride_id: id,
@@ -1468,6 +1501,8 @@ export default function Home() {
                 return;
             }
             const changed = out.result;
+            finish(changed.refine.reason === 'changed' ? 'success' : 'no_change', { route_count: changed.routes?.length,
+                distance: distanceBand(changed.routes?.find(r => r.kind === changed.recommended)?.distance_m) });
             if (changed.refine.reason !== 'changed') {
                 setMessages(list => [...list, { ...mine, noted: true }, { id: `refine-${turnId}-note`, turn_id: turnId, route_version_id: versionId,
                     role: 'assistant', note: true, text: refineNote(changed.refine) }]);
@@ -1488,6 +1523,7 @@ export default function Home() {
             setPhase('done'); setHeat('hidden'); setScanKey(`refine-${current.id}`);
             setFocus({ key: `refine-${current.id}`, points: toLatLng(changed.routes) });
         } catch (error) {
+            finish(!live() || error.name === 'AbortError' ? 'cancelled' : 'error');
             if (!live()) return;
             setMessages(list => [...list.filter(m => m.id !== mine.id), { id: `refine-${turnId}-error`, turn_id: turnId, route_version_id: versionId,
                 role: 'assistant', error: true, text: error.code === 'scores_expired'
@@ -1506,6 +1542,7 @@ export default function Home() {
         viewJob.current = null;
         const version = versions.find(v => v.id === id);
         if (!version || version.current) { backToLatest(); return; }
+        track('feature_use', { feature: 'version_view' });
         const kept = versionCache.current.get(id);
         const show = ride => setFocus({ key: `view-${id}-${Date.now()}`, points: toLatLng(ride.result.routes) });
         setViewing({ id, n: version.n, name: version.name, ride: kept || null, error: '' });
@@ -1563,6 +1600,7 @@ export default function Home() {
         setPhoto({ busy: true });
         try {
             const read = await readPhoto(file);
+            if (!tour) track('feature_use', { feature: 'ride_photo' });             // the tour brings its own
             if (id === photoJob.current) setPhoto(read);
         } catch (error) {
             if (id !== photoJob.current) return;
@@ -2028,6 +2066,7 @@ export default function Home() {
         if (blank && shouldOffer({ seen, loaded: ridesLoaded, rides: rides.length })) setTour({ i: 0 });
     }, [ridesLoaded, settingsLoaded]);  // eslint-disable-line react-hooks/exhaustive-deps
     function beginTour() {
+        track('feature_use', { feature: 'tutorial' });
         tourKept.current = { scoreSource, limits };
         newRide();
         setScoreSource(DEMO.settings.score_source);
@@ -2207,7 +2246,7 @@ export default function Home() {
     const heatTip = narrow && heatWanted && mapHeat === 'scan' && !shown && !message && !persistenceError;
     const routesIn = hasValues && phase === 'done';
     const phoneHeatOn = routesIn ? heatOnMap : heatWanted;
-    const setPhoneHeat = on => { setHeatWanted(on); if (routesIn) setHeat(on ? 'shown' : 'hidden'); };
+    const setPhoneHeat = on => { track('map_layer_change', { layer: 'heatmap', shown: on }); setHeatWanted(on); if (routesIn) setHeat(on ? 'shown' : 'hidden'); };
     const legendOn = shown ? routeHeat : hasValues && (heatOnMap || routeHeat);
     const legendEnds = heatOnMap || !routeHeat ? ['Poor match', 'Good match'] : ['Weakest stretch', 'Best stretch'];
     // Colours only for the route the traffic was checked on, while that route is still the one on screen
@@ -2291,13 +2330,13 @@ export default function Home() {
                 expand={expand} result={result} selected={selected} chosen={chosen} thinking={thinking} failure={failure}
                 messages={messages} pending={pending} advisorSteps={advisorSteps} onSelect={kind => { if (narrow && viewing) backToLatest(); selectRoute(kind); }} onRetry={m => ask(m.question, m.id)}
                 onRetryRoutes={phase === 'done' && plan ? retryRoutes : null} onQuote={quote} onClose={() => setConvoHidden(true)}
-                memories={memories} onRemember={turnId => remember(turnId, rideRef.current)} glow={glow} pulse={pulse}
+                memories={memories} onRemember={turnId => { track('feature_use', { feature: 'memory' }); return remember(turnId, rideRef.current); }} glow={glow} pulse={pulse}
                 versions={versions} viewing={viewing} onView={viewVersion}
                 loop={loopCards} guide={guide} next={next} nextAction={next && goWish.go ? { label: 'Plan my ride', onClick: planMyRide } : null}
                 mobileVersion={narrow && viewing?.ride?.result ? { result: viewing.ride.result, selected: shownKind, onSelect: kind => pickViewed(kind, middleOf(viewing.ride.result.routes.find(r => r.kind === kind))), onChoose: reuseVersion } : null}
                 choice={liveChoice && { id: liveChoice.id, ticking: ticking === liveChoice.id }} onPlanChange={planChange} onTickChange={tickChange} />
     );
-    const mapDisplay = narrow ? { layers, onLayer: (key, on) => setLayers(current => ({ ...current, [key]: on })),
+    const mapDisplay = narrow ? { layers, onLayer: showLayer,
         heat: { on: phoneHeatOn, available: true, onChange: setPhoneHeat } } : null;
 
     return (
@@ -2313,7 +2352,7 @@ export default function Home() {
                 <HexMap simplified={narrow} paused={narrow && (view !== 'map' || sideOpen || sheetLayout.expanded)} traffic={shown ? null : trafficShown} scan={shown ? null : scan} values={shown ? shown.values || {} : values} heat={shown ? 'hidden' : mapHeat}
                     colors={scale.color} onHeatSettled={() => setHeat(h => (h === 'settle' ? 'hidden' : h))}
                     points={shownPoints || mapPoints} reach={shown ? null : reach} me={location.me} onMeCentred={c => { meCentred.current = c; }} onPick={pickPoint}
-                    shots={shown ? [] : shownShots} onShot={shot => setViewerShot(shot)} viewer={viewerShot && viewerAt} routeHeat={routeHeat}
+                    shots={shown ? [] : shownShots} onShot={shot => { track('feature_use', { feature: 'street_view' }); setViewerShot(shot); }} viewer={viewerShot && viewerAt} routeHeat={routeHeat}
                     routes={shown ? withoutPlainLoop(shown.result) : routes} changed={changed} selected={shown ? shownKind : unlit ? '' : selected ?? 'shortest'}
                     chosen={shown ? (viewing.pick ? null : chosenOf(shown)) : chosen}
                     onRouteSelect={shown ? pickViewed : tapRoute}
@@ -2338,16 +2377,12 @@ export default function Home() {
                 )}
 
                 <div className="map-controls">
-                    <MapBar mobile={narrow} basemap={basemap} setBasemap={setBasemap} scheme={scheme} setScheme={setScheme} routeColours={routeLook}
+                    <MapBar mobile={narrow} basemap={basemap} setBasemap={pickBasemap} scheme={scheme} setScheme={prefer('heatmap_colours', setScheme)} routeColours={routeLook}
                         areas={regions} onArea={showArea} whereNow={areaHere}
                         layers={{ ...layers, labels, traffic: trafficColours }}
-                        onLayer={(key, on) => {
-                            if (key === 'labels') setLabels(on);
-                            else if (key === 'traffic') setTrafficColours(on);
-                            else setLayers(current => ({ ...current, [key]: on }));
-                        }}
+                        onLayer={showLayer}
                         heat={{ on: heat === 'shown' || heat === 'scan' || heat === 'settle', available: heatToggle,
-                            onChange: on => setHeat(on ? 'shown' : 'hidden') }} />
+                            onChange: on => { track('map_layer_change', { layer: 'heatmap', shown: on }); setHeat(on ? 'shown' : 'hidden'); } }} />
                     <div className="legend" data-visible={legendOn} aria-hidden={!legendOn}>
                         <i style={{ background: scale.gradient }} />
                         <span>{legendEnds[0]}</span><span>{legendEnds[1]}</span>
@@ -2360,14 +2395,14 @@ export default function Home() {
                 <MapCorner basemap={basemap} labels={labels} mapColours={mapColours} routeColours={routeLook} gradient={scale.gradient}
                     onZoomIn={() => zoom.current?.zoomIn()} onZoomOut={() => zoom.current?.zoomOut()}
                     locate={{ status: location.status, onPress: pressLocate }}
-                    photos={shots.length || narrow ? { on: layers.photos, onToggle: () => setLayers(current => ({ ...current, photos: !current.photos })) } : null}
+                    photos={shots.length || narrow ? { on: layers.photos, onToggle: () => showLayer('photos', !layers.photos) } : null}
                     onTour={() => { if (!tour) setTour({ i: 0 }); }} showcase={liveScores ? showcaseArea : undefined} about={about}
                     gpu={liveScores && gpu.configured ? { ...gpu, onToggle: toggleGpus } : null}
                     mobile={narrow} onLayers={e => { layersButton.current = e.currentTarget; setMapSheet(true); }}
                     heatKey={narrow ? { on: !!legendOn, colours: heatKeyColours, ends: legendEnds } : null} />
                 {narrow && locBlocked && <LocationBlocked browser={locBlocked.browser} onRetry={retryLocation} onClose={() => setLocBlocked(null)} />}
-                {narrow && mapSheet && <MapOptions basemap={basemap} onBasemap={setBasemap} heat={phoneHeatOn} onHeat={setPhoneHeat}
-                    traffic={trafficColours} onTraffic={setTrafficColours}
+                {narrow && mapSheet && <MapOptions basemap={basemap} onBasemap={pickBasemap} heat={phoneHeatOn} onHeat={setPhoneHeat}
+                    traffic={trafficColours} onTraffic={on => showLayer('traffic', on)}
                     onClose={() => setMapSheet(false)} trigger={layersButton} />}
 
                 {hasConvo && convoHidden && (
@@ -2425,14 +2460,15 @@ export default function Home() {
                 onPointerDown={startResize} onKeyDown={resizeByKey} onDoubleClick={() => { setSidebarOpen(true); setSideWidth(SIDE_DEFAULT); }}
                 title="Drag to resize · double-click to reset" />
             <Sidebar open={sideOpen} onToggle={() => setSidebarOpen(!sideOpen)} rides={rides} currentId={rideId}
-                onRestore={restore} onPrefetch={prefetchRide} onNewRide={newRide}
+                onRestore={ride => { track('feature_use', { feature: 'ride_open' }); restore(ride); }} onPrefetch={prefetchRide} onNewRide={newRide}
                 onDeleteRide={async id => { if (id === rideId) { clearRide(); setRideId(newId()); } await deleteRide(id); }}
-                basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels}
-                theme={theme} setTheme={setTheme} scheme={scheme} setScheme={setScheme} gradient={scale.gradient} mapColours={mapColours} setMapColours={setMapColours}
-                routeColours={routeColours} setRouteColours={setRouteColours} onForkRide={forkRide}
+                basemap={basemap} setBasemap={pickBasemap} labels={labels} setLabels={on => showLayer('labels', on)}
+                theme={theme} setTheme={prefer('theme', setTheme)} scheme={scheme} setScheme={prefer('heatmap_colours', setScheme)} gradient={scale.gradient}
+                mapColours={mapColours} setMapColours={prefer('map_colours', setMapColours)}
+                routeColours={routeColours} setRouteColours={prefer('route_colours', setRouteColours)} onForkRide={forkRide}
                 onClearRides={async () => { clearRide(); setRideId(newId()); await clearSavedRides(); }} onHome={goHome}
                 memories={memories} memoryError={memoryError} onForget={forget} onForgetAll={forgetAll}
-                trafficColours={trafficColours} setTrafficColours={setTrafficColours} mobile={narrow} mapDisplay={mapDisplay}
+                trafficColours={trafficColours} setTrafficColours={on => showLayer('traffic', on)} mobile={narrow} mapDisplay={mapDisplay}
                 onTour={narrow ? () => { setSidebarOpen(false); if (!tour) setTour({ i: 0 }); } : null} />
             {narrow && <div className="drawer-dim" ref={drawerDim} aria-hidden="true" />}
 

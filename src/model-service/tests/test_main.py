@@ -26,7 +26,9 @@ def test_predict_answers_every_cell_and_logs_one_line(capsys):
     assert response.status_code == 200
     assert response.json()["run_id"] == "test-run"
     assert [r["status"] for r in response.json()["results"]] == ["ok", "no_naip_coverage", "not_downloaded"]
+    assert response.json()["usage"]["device"] == scorer.DEVICE and response.json()["usage"]["inference_ms"] >= 0
     [line] = logged(capsys, "prediction_completed")
+    assert (line["outcome"], line["device"], line["log_class"]) == ("success", scorer.DEVICE, "operational")
     assert (line["request_id"], line["input_count"], line["success_count"], line["unscored_count"]) == ("req-1", 3, 1, 2)
     assert {"download_ms", "decode_ms", "inference_ms", "latency_ms"} <= set(line)
     assert line["download_mb"] == round(len(png(255)) / 1e6, 2)                 # one tile, cell a's

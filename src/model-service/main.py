@@ -45,18 +45,19 @@ def health():
             "targets": scorer.TARGETS, "cells": len(scorer.INDEX), "image_format": scorer.IMAGE_FORMAT, "device": scorer.DEVICE}
 
 
-# Cells in, scores out: {"run_id", "results": [{"h3_index", "status", "scores"}, ...]} in request order
+# Cells in, scores out: {"run_id", "results": [{"h3_index", "status", "scores"}, ...], "usage"}, results in request order
 @app.post("/predict")
 def predict(req: PredictRequest, request: Request):
     t0 = time.perf_counter()
     timings = {}
-    fields = {"service": "model-service", "request_id": request.headers.get("x-request-id"), "trace_id": None,
-              "model_run_id": scorer.RUN_ID, "training_id": scorer.TRAINING_ID, "input_count": len(req.h3_indices)}
+    fields = {"service": "model-service", "log_class": "operational", "request_id": request.headers.get("x-request-id"), "trace_id": None,
+              "model_run_id": scorer.RUN_ID, "training_id": scorer.TRAINING_ID, "device": scorer.DEVICE,
+              "input_count": len(req.h3_indices)}
     try:
         results = scorer.score_cells(req.h3_indices, timings)
     except Exception as error:
         _log_event({**fields, "severity": "ERROR", "message": "Prediction failed", "event": "prediction_failed",
-                          "error_type": type(error).__name__, "status_code": 500,
+                          "outcome": "error", "error_type": type(error).__name__, "status_code": 500,
                           "latency_ms": round((time.perf_counter() - t0) * 1000, 2)})
         raise
     # One JSON log line per request. Cloud Logging indexes the fields, e.g. to find requests with many unusable tiles.
@@ -66,11 +67,13 @@ def predict(req: PredictRequest, request: Request):
                    for key, name in (("download", "download"), ("decode", "decode"), ("model", "inference")) if key in timings})
     if "download_bytes" in timings:
         fields["download_mb"] = round(timings["download_bytes"] / 1e6, 2)
-    _log_event({**fields, "severity": "INFO", "message": "Prediction completed", "event": "prediction_completed",
+    _log_event({**fields, "severity": "INFO", "message": "Prediction completed", "event": "prediction_completed", "outcome": "success",
                       "success_count": counts["ok"], "unavailable_count": unscored_count,
                       "unscored_count": unscored_count, "unscored_share": unscored_count / fields["input_count"],
                       "latency_ms": round((time.perf_counter() - t0) * 1000, 2)})
-    return {"run_id": scorer.RUN_ID, "results": results}
+    # usage: what this batch cost, for the API's own model_inference log line
+    return {"run_id": scorer.RUN_ID, "results": results,
+            "usage": {"device": scorer.DEVICE, "inference_ms": round(timings.get("model", 0) * 1000, 2)}}
 
 
 # For testing: score one uploaded image, bypassing the cell index

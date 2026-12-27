@@ -13,6 +13,7 @@ PROJECT = "organic-victory-508017-v9"
 MAX_RAW = 8_000_000
 MAX_DOCUMENT_PAYLOAD = 800_000  # Leave room below Firestore's 1 MiB document limit.
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+RIDE_PARTS = ("messages", "route_versions", "advisor_turns")       # the collections under each ride
 META_FIELDS = {"text", "at", "points", "asked", "selected", "chosen", "locked", "current_version_id"}
 # asked_image: a small JPEG data URL of the photo the routes were planned for, if the rider sent one
 # origin: how the version came about, such as {kind: plan | points | refine | restore, from: parent version}, if known
@@ -252,7 +253,7 @@ def delete_ride(uid, ride_id):
             transaction.set(ref, {"deleted": True, "deleted_at": firestore.SERVER_TIMESTAMP,
                                   "revision": old.get("revision", 0) + 1})
     _transaction(mark)
-    for name in ("messages", "route_versions", "advisor_turns"):
+    for name in RIDE_PARTS:
         while documents := list(ref.collection(name).limit(200).stream()):
             batch = client().batch()
             for document in documents:
@@ -271,8 +272,14 @@ def delete_all(uid):
 def delete_user(uid):
     ref = _user(uid)
     # Keep only a deletion marker: old tokens and delayed saves cannot recreate personal data.
+    from api.privacy_store import queue_erasure     # privacy_store imports this module
+
     def mark(transaction):
+        snapshot = ref.get(transaction=transaction)
+        analytics_id = (snapshot.to_dict() or {}).get("analytics_id") if snapshot.exists else None
         transaction.set(ref, {"deleted": True})
+        if analytics_id:
+            queue_erasure(transaction, analytics_id, "account_deleted")
     _transaction(mark)
     for snapshot in ref.collection("rides").stream():
         delete_ride(uid, snapshot.id)

@@ -81,7 +81,8 @@ export function createRideWriter({ save, onSubmitted = () => {}, onSaved = () =>
                     if (operation.version) s.versions.set(operation.version.id, fingerprint(operation.version.data));
                     for (const message of operation.messages) s.messages.set(message.id, fingerprint(message));
                     s.operation = null;
-                    onSaved({ id: s.id, ...operation.metadata, revision: result.revision });
+                    // the second argument: the route version this save added, if it added one
+                    onSaved({ id: s.id, ...operation.metadata, revision: result.revision }, operation.version?.data);
                 } catch (error) {
                     if (cancelled || s.discarded || error.name === 'AbortError') return;
                     onError(error);

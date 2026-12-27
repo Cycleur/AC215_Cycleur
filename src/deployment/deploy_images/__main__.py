@@ -27,6 +27,7 @@ FIREBASE_BUILD_ARGS = (
     "NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET",
     "NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID",
     "NEXT_PUBLIC_FIREBASE_APP_ID",
+    "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID",
 )
 # Never part of an image (and the same as the services' .dockerignore files)
 SKIP = {

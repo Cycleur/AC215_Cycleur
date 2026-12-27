@@ -46,6 +46,7 @@ async function post(path, body, signal) {
 }
 
 const DataService = {
+    // {login_deleted}: false when the browser still has to delete the Firebase login
     DeleteAccountData: expectedUid => historyRequest('/users/me', 'DELETE', undefined, undefined, expectedUid),
     SyncUser: expectedUid => historyRequest('/users/me', 'PUT', {}, undefined, expectedUid),
     // Remembered riding habits. Remember names a question: the server keeps what its answer proposed.
@@ -53,6 +54,17 @@ const DataService = {
     Remember: (turnId, rideId, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(turnId), 'PUT', { ride_id: rideId }, undefined, expectedUid),
     Forget: (id, expectedUid) => historyRequest('/users/me/memories/' + encodeURIComponent(id), 'DELETE', undefined, undefined, expectedUid),
     ForgetAll: expectedUid => historyRequest('/users/me/memories', 'DELETE', undefined, undefined, expectedUid),
+    // Privacy & Data: {policy_version, analytics: {status, decided_at, analytics_id}, research}
+    Privacy: (signal, expectedUid) => historyRequest('/users/me/privacy', 'GET', undefined, signal, expectedUid),
+    SetConsent: (analytics, policyVersion, expectedUid) => historyRequest('/users/me/privacy', 'PUT',
+        { analytics, policy_version: policyVersion }, undefined, expectedUid),
+    // Everything stored about the rider, as a JSON file. A download cut short rejects instead of giving half a file.
+    ExportData: async expectedUid => {
+        const response = await authFetch(BASE_API_URL + '/users/me/export', {}, expectedUid);
+        if (response.ok) return response.blob();
+        const result = await response.json().catch(() => ({}));
+        throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not prepare your data. Please try again.');
+    },
     // The profile picture chosen in the app: {avatar: data URL or null}
     Avatar: (signal, expectedUid) => historyRequest('/users/me/avatar', 'GET', undefined, signal, expectedUid),
     SetAvatar: (image, expectedUid) => historyRequest('/users/me/avatar', 'PUT', { image }, undefined, expectedUid),

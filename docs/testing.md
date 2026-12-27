@@ -96,7 +96,24 @@ External services are replaced so that the suites run offline, without credentia
 | | GPU | CPU |
 | frontend | API and Firebase | stubbed `fetch` and modules |
 
-### 4.3 System test environment
+### 4.3 Privacy, analytics and usage logs
+
+| Rule | Tested in |
+|---|---|
+| Consent, its time and policy version, withdrawal, a new policy, no way to join research | `api-service/tests/test_privacy.py` |
+| A rider reaches only their own data; the download is complete; deleting an account leaves only its marker | `api-service/tests/test_privacy.py`, `test_auth.py` |
+| Usage lines hold tokens, latency, compute and outcome, and no text or identity | `test_usage.py` in api-service and rag-service, `model-service/tests/test_main.py` |
+| Usage records exist only with consent, under the random ID, and hold no text, place or request ID | `api-service/tests/test_usage_analytics.py` |
+| Withdrawn analytics are erased from every copy, twice; failures are shown and tried again | `api-service/tests/test_erasure.py` |
+| Nothing is loaded or sent before consent; free text and coordinates cannot enter an event | `frontend/tests/analytics.test.mjs` |
+| The browser stays off when consent is unknown or a withdrawal could not be saved, and stops when another tab withdraws; the policy text names every provider and has no blanks | `frontend/tests/privacy.test.mjs` |
+| The documented event schema and the policy version match the code | the same two frontend files |
+| Firestore is closed to clients (the rules' text only, not run in the emulator) | `deployment/tests/test_firestore_rules.py` |
+
+Not covered: a real Google Analytics property or BigQuery export, and erasing data there (the tests use stand-ins). Consent,
+all ten events, withdrawal and account deletion were checked by hand on Cloud Run against the real property on 2026-12-27. See [privacy-analytics.md](privacy-analytics.md).
+
+### 4.4 System test environment
 
 `docker-compose.ci.yml` runs the production images of the frontend and the API with no external dependencies:
 

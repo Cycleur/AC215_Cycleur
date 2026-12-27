@@ -11,7 +11,8 @@ import { useAuth } from './AuthProvider';
 import Avatar, { displayName } from './Avatar';
 import { Icon } from './icons';
 
-// start='switch' opens on adding another account (Add account in the account card).
+// start='switch' opens on adding another account (Add account in the account card), start='delete' on deleting this one
+// (Settings > Privacy & Data), the only account action a guest has besides signing in.
 // failure is the error from a redirect sign-in, which phones use; it is shown when the dialog opens.
 export default function AuthModal({ onClose, start, failure: returned = '' }) {
     const { user, logout, refreshUser, removeAccount, deleting, flushHistory } = useAuth();
@@ -25,7 +26,7 @@ export default function AuthModal({ onClose, start, failure: returned = '' }) {
     const [connecting, setConnecting] = useState(false);
     const [switchAccount, setSwitchAccount] = useState(false);
     const [adding, setAdding] = useState(start === 'switch');
-    const [confirmDelete, setConfirmDelete] = useState(false);
+    const [confirmDelete, setConfirmDelete] = useState(start === 'delete');
     const [retryAt, setRetryAt] = useState(verificationRetryAt(user));
     const [now, setNow] = useState(Date.now());
     const verificationWait = Math.max(0, Math.ceil((retryAt - now) / 1000));
@@ -45,7 +46,7 @@ export default function AuthModal({ onClose, start, failure: returned = '' }) {
         const key = e => {
             if (e.key === 'Escape' && !busy && !deleting) onClose?.();
             if (e.key !== 'Tab') return;
-            const items = [...box.current.querySelectorAll('button:not(:disabled), input:not(:disabled)')];
+            const items = [...box.current.querySelectorAll('button:not(:disabled), input:not(:disabled), a[href]')];
             if (!items.length) { e.preventDefault(); return; }
             const first = items[0], last = items[items.length - 1];
             if (e.shiftKey && (document.activeElement === first || document.activeElement === box.current)) { e.preventDefault(); last?.focus(); }
@@ -60,6 +61,8 @@ export default function AuthModal({ onClose, start, failure: returned = '' }) {
         finally { setBusy(false); }
     }
     const guest = user?.isAnonymous;
+    const guestDelete = guest && (start === 'delete' || deleting);
+    const manage = user && !adding && (!guest || guestDelete);
     async function google() {
         setConnecting(true); setFailure(''); setNotice('');
         // If the sign-in finishes after waitForSignIn gives up, it still signs in and closes the dialog
@@ -88,27 +91,27 @@ export default function AuthModal({ onClose, start, failure: returned = '' }) {
     return <div className="auth-backdrop">
         <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" tabIndex={-1} ref={box}>
             {onClose && <button className="auth-close side-icon" aria-label="Close account" disabled={busy || deleting} onClick={onClose}><Icon name="close" /></button>}
-            <h2 id="auth-title">{user && !guest && !adding ? 'Manage account' : adding && mode !== 'reset' ? 'Add another account' : mode === 'reset' ? 'Reset password' : guest && !switchAccount ? 'Upgrade your guest account' : mode === 'register' ? 'Create an account' : 'Welcome to Cycleur'}</h2>
-            {user && !guest && !adding ? <>
+            <h2 id="auth-title">{manage ? guestDelete ? 'Delete guest account' : 'Manage account' : adding && mode !== 'reset' ? 'Add another account' : mode === 'reset' ? 'Reset password' : guest && !switchAccount ? 'Upgrade your guest account' : mode === 'register' ? 'Create an account' : 'Welcome to Cycleur'}</h2>
+            {manage ? <>
                 <div className="auth-who">
                     <Avatar user={user} size={56} />
                     <b>{displayName(user)}</b>
-                    <span>{user.email}</span>
-                    <small className={user.emailVerified ? 'ok' : 'warn'}>{user.emailVerified ? 'Email verified' : 'Email not verified'}</small>
+                    <span>{guest ? 'Guest account in this browser' : user.email}</span>
+                    {!guest && <small className={user.emailVerified ? 'ok' : 'warn'}>{user.emailVerified ? 'Email verified' : 'Email not verified'}</small>}
                 </div>
-                {!user.emailVerified && <>
+                {!guest && !user.emailVerified && <>
                     <button disabled={busy || verificationWait > 0} onClick={() => run(() => verifyEmail(firebaseAuth().currentUser))}>{verificationWait > 0 ? `Resend email in ${verificationWait}s` : 'Send verification email'}</button>
                     <button disabled={busy} onClick={() => run(async () => { const current = firebaseAuth().currentUser; await reload(current); await current.getIdToken(true); await refreshUser(); setNotice(current.emailVerified ? 'Email verified.' : 'Email is not verified yet. Check your inbox.'); })}>I verified my email</button>
                 </>}
-                <button disabled={busy} onClick={() => run(async () => { if (user.email) { await sendPasswordResetEmail(firebaseAuth(), user.email); setNotice('Password reset email sent.'); } })}>Reset password</button>
-                <button disabled={busy} onClick={() => run(logout)}>Sign out</button>
+                {!guest && <button disabled={busy} onClick={() => run(async () => { if (user.email) { await sendPasswordResetEmail(firebaseAuth(), user.email); setNotice('Password reset email sent.'); } })}>Reset password</button>}
+                {(!guest || deleting) && <button disabled={busy} onClick={() => run(logout)}>Sign out</button>}
                 {confirmDelete || deleting ? <form onSubmit={e => { e.preventDefault(); run(() => removeAccount(password)); }}>
-                    <p>Delete your account, all saved rides and conversations permanently? This cannot be undone.</p>
+                    <p>Delete your account, all saved rides and conversations permanently? This cannot be undone. You can download a copy first in Settings › Privacy &amp; Data.</p>
                     {deleting && <p>Deletion is incomplete. The app is paused to protect your data. Retry below or sign out.</p>}
                     {user.providerData?.some(p => p.providerId === 'password') && !user.providerData?.some(p => p.providerId === 'google.com') &&
                         <label>Confirm password<input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} disabled={busy} /></label>}
                     <button className="settings-danger" disabled={busy}>Permanently delete account</button>
-                    {!deleting && <button type="button" disabled={busy} onClick={() => { setConfirmDelete(false); setPassword(''); }}>Cancel</button>}
+                    {!deleting && <button type="button" disabled={busy} onClick={() => { if (guest) { onClose?.(); return; } setConfirmDelete(false); setPassword(''); }}>Cancel</button>}
                 </form> : <button className="settings-danger" disabled={busy} onClick={() => { setConfirmDelete(true); setPassword(''); setFailure(''); setNotice(''); }}>Delete account</button>}
             </> : <>
                 {adding && <p>You will switch to the account you sign in with. Your current account and its rides stay as they are.</p>}
@@ -126,6 +129,7 @@ export default function AuthModal({ onClose, start, failure: returned = '' }) {
                     <button disabled={busy} onClick={() => run(logout)}>Sign out of guest</button>
                 </> : adding ? <button disabled={busy} onClick={() => { setAdding(false); setMode('login'); setFailure(''); setNotice(''); }}>Back to your account</button>
                     : <button disabled={busy} onClick={() => run(async () => { await signInAnonymously(firebaseAuth()); onClose?.(); })}>Continue as guest</button>}
+                <p className="auth-policy">How we use your data: <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a></p>
             </>}
             {notice && <p role="status">{notice}</p>}
             {failure && <p className="auth-error" role="alert">{failure}</p>}

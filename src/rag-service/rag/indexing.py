@@ -19,7 +19,7 @@ import yaml
 from google import genai
 from google.auth.transport.requests import AuthorizedSession
 from google.genai import types, errors
-from rag.logging import log_event
+from rag.logging import embedding_tokens, llm_request, log_event
 from langchain_text_splitters import CharacterTextSplitter, RecursiveCharacterTextSplitter, MarkdownHeaderTextSplitter
 
 from rag.settings import (
@@ -272,12 +272,15 @@ def generate_embeddings(texts, task_type, max_retries=5, retry_delay=2, *, clien
     for text in texts:
         for attempt in range(max_retries + 1):
             try:
-                response = (client if client is not None else llm_client()).models.embed_content(
-                    model=EMBEDDING_MODEL, contents=text,
-                    config=types.EmbedContentConfig(
-                        output_dimensionality=EMBEDDING_DIMENSION,
-                        task_type=task_type, auto_truncate=False),
-                )
+                embedder = client if client is not None else llm_client()
+                with llm_request("rag_embedding", EMBEDDING_MODEL) as used:
+                    response = embedder.models.embed_content(
+                        model=EMBEDDING_MODEL, contents=text,
+                        config=types.EmbedContentConfig(
+                            output_dimensionality=EMBEDDING_DIMENSION,
+                            task_type=task_type, auto_truncate=False),
+                    )
+                    used(embedding_tokens(response))
                 if not response.embeddings or len(response.embeddings) != 1:
                     raise ValueError("Embedding API returned an unexpected number of vectors")
                 vector = response.embeddings[0].values

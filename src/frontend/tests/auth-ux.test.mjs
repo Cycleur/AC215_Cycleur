@@ -56,17 +56,18 @@ function providerHarness(options = {}) {
     async function change(user) { await before(user); auth.currentUser = user; token(user); }
     const { default: Provider } = loadComponent('../src/components/AuthProvider.jsx', {
         react: hooks,
+        'next/navigation': { usePathname: () => options.path || '/' },
         'firebase/auth': {
             beforeAuthStateChanged: (_, callback) => { before = callback; return () => {}; },
             onIdTokenChanged: (_, callback) => { token = callback; return () => {}; },
             getRedirectResult: async () => { if (options.redirectError) throw options.redirectError; return null; },
             signInAnonymously: async () => { calls.guest++; await change({ uid: 'guest', isAnonymous: true }); },
-            signOut: async () => change(null),
+            signOut: async () => { options.events?.push('sign-out'); await change(null); },
             reload: async user => { calls.reload++; await options.reload?.(user); },
-            deleteUser: async user => { options.events?.push('delete-auth:' + user.uid); await change(null); },
+            deleteUser: async user => { options.events?.push('delete-auth:' + user.uid); if (options.deleteAuthError) throw options.deleteAuthError; await change(null); },
         },
         '@/lib/firebase': { firebaseAuth: () => auth, reauthenticateUser: async () => { options.events?.push('reauthenticate'); if (options.reauthError) throw options.reauthError; } },
-        '@/services/DataService': { SyncUser: async () => ({}), DeleteAccountData: async uid => { options.events?.push('delete-data:' + uid); if (options.deleteError) throw options.deleteError; } },
+        '@/services/DataService': { SyncUser: async () => ({}), DeleteAccountData: async uid => { options.events?.push('delete-data:' + uid); if (options.deleteError) throw options.deleteError; return { login_deleted: !!options.loginDeleted }; } },
         '@/lib/auth-session.mjs': { resetAuthSession: () => calls.reset++ },
         '@/lib/auth-errors.mjs': { messageFor: () => 'Sign-in failed' },
         './AuthModal': 'AuthModal',
@@ -275,6 +276,34 @@ test('account deletion reauthenticates, removes data, then deletes the Firebase 
     assert.equal(app.render().context.user, null);
 });
 
+test('a guest can delete everything without signing in again, even when Firebase calls the sign-in too old', async () => {
+    for (const deleteAuthError of [undefined, Object.assign(new Error('old'), { code: 'auth/requires-recent-login' })]) {
+        const events = [];
+        const app = providerHarness({ events, deleteAuthError });
+        app.render();
+        await app.change({ uid: 'guest', isAnonymous: true, getIdToken: async () => {} });
+        await app.render().context.removeAccount();
+        assert.deepEqual(events, ['delete-data:guest', 'delete-auth:guest', ...(deleteAuthError ? ['sign-out'] : [])]);
+        assert.equal(app.render().context.user, null);
+    }
+});
+
+test('when the server has deleted the login, the browser only signs out', async () => {
+    const events = [];
+    const app = providerHarness({ events, loginDeleted: true });
+    app.render();
+    await app.change({ uid: 'registered', isAnonymous: false, getIdToken: async () => {} });
+    await app.render().context.removeAccount('password');
+    assert.deepEqual(events, ['reauthenticate', 'delete-data:registered', 'sign-out']);
+    assert.equal(app.render().context.user, null);
+});
+
+test('the privacy policy opens without signing in, and no other page does', async () => {
+    const scope = async path => { const app = providerHarness({ path }); app.render(); await app.change(null); return app.render().scope; };
+    assert.equal((await scope('/privacy')).props.children, 'private application');
+    for (const path of ['/', '/contact', '/assistant', '/privacy/x']) assert.equal((await scope(path)).props.children.type, 'HomeScreen');
+});
+
 test('failed data deletion preserves Firebase login and pauses the app for retry', async () => {
     const events = [];
     const app = providerHarness({ events, deleteError: new Error('Firestore unavailable') });
@@ -429,4 +458,30 @@ test('open-map guest entry carries the typed preference into the map', async () 
     app.render().hero.props.onChange('Quiet roads');
     await app.render().hero.props.onExplore();
     assert.deepEqual(app.render().context.entry, { view: 'map', text: 'Quiet roads' });
+});
+
+test('the name in Settings is trimmed, saved to the account and shown at once; an empty one is refused', async () => {
+    const calls = [], state = [];
+    let cursor = 0, failing = false;
+    const { default: NameEditor } = loadComponent('../src/components/NameEditor.jsx', {
+        react: { ...React, useState: initial => { const i = cursor++; if (!(i in state)) state[i] = initial; return [state[i], value => { state[i] = value; }]; } },
+        '@/lib/firebase': { saveName: async name => { if (failing) throw { code: 'auth/network-request-failed' }; calls.push(name); } },
+        '@/lib/auth-errors.mjs': { messageFor: error => error.code },
+        './AuthProvider': { useAuth: () => ({ refreshUser: async () => calls.push('refresh') }) },
+        './Avatar': { displayName: () => 'Old Name' },
+    });
+    const render = () => { cursor = 0; return NameEditor({ user: {} }); };
+    const submit = () => render().props.onSubmit({ preventDefault() {} });
+    render().props.children[1].props.onClick();
+    const input = () => render().props.children[0];
+    assert.equal(input().props.value, 'Old Name');
+    input().props.onChange({ target: { value: '   ' } });
+    await submit();
+    assert.deepEqual(calls, []);
+    input().props.onChange({ target: { value: '  New Name ' } });
+    failing = true; await submit();
+    assert.equal(render().props.children[2].props.children, 'auth/network-request-failed');      // still editing, nothing lost
+    failing = false; await submit();
+    assert.deepEqual(calls, ['New Name', 'refresh']);
+    assert.equal(render().type, 'div');
 });

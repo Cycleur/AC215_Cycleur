@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 import { GoogleAuth } from 'google-auth-library';
-import { apiHeaders, proxyApi, proxyApiStream } from '../src/lib/api-proxy.mjs';
+import { apiHeaders, proxyApi, proxyApiDownload, proxyApiStream } from '../src/lib/api-proxy.mjs';
 import { readNdjson } from '../src/lib/ndjson.mjs';
 
 afterEach(() => { mock.restoreAll(); delete process.env.API_SERVICE_URL; delete process.env.API_SERVICE_AUDIENCE; });
@@ -163,4 +163,23 @@ test('merged GPU handlers forward Firebase status identity and accept a bodyless
     assert.equal(calls[1].method, 'POST');
     assert.equal(calls[1].url, 'http://localhost:9000/gpu/tick');
     assert.equal(calls[1].headers.authorization, undefined);
+});
+
+test('a download passes through with its file name, and an error stays an error', async () => {
+    const request = new Request('http://frontend/api/users/me/export', { headers: { authorization: 'Bearer user-token' } });
+    const fetcher = mock.method(globalThis, 'fetch', async (url, options) => {
+        assert.equal(url, 'http://localhost:9000/users/me/export');
+        assert.equal(options.headers.authorization, 'Bearer user-token');
+        return new Response('{"rides": []}', { headers: { 'content-disposition': 'attachment; filename="cycleur-my-data.json"' } });
+    });
+    const response = await proxyApiDownload('/users/me/export', request);
+    assert.deepEqual(await response.json(), { rides: [] });
+    assert.match(response.headers.get('content-disposition'), /cycleur-my-data\.json/);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    fetcher.mock.mockImplementation(async () => Response.json({ detail: 'Account deletion has started.' }, { status: 410 }));
+    assert.equal((await proxyApiDownload('/users/me/export', request)).status, 410);
+    fetcher.mock.mockImplementation(async () => { throw new Error('private detail'); });
+    const failed = await proxyApiDownload('/users/me/export', request);
+    assert.equal(failed.status, 502);
+    assert.ok(!(await failed.text()).includes('private detail'));
 });

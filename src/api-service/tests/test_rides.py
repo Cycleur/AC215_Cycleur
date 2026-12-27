@@ -39,7 +39,17 @@ class Ref:
         return Query(self, key=key)
 
     def where(self, *, filter):
+        if filter.op_string == "==":
+            return Query(self, equal=(filter.field_path, filter.value))
         return Query(self, before=filter.value)
+
+    def set(self, data, merge=False):
+        tx = Transaction(self.db)
+        tx.set(self, data, merge)
+        tx.commit()
+
+    def delete(self):
+        self.db.data.pop(self.path, None)
 
     def limit(self, count):
         return Query(self, count=count)
@@ -49,11 +59,11 @@ class Ref:
 
 
 class Query:
-    def __init__(self, ref, key=None, count=10000, after=None, before=None):
-        self.ref, self.key, self.count, self.after, self.before = ref, key, count, after, before
+    def __init__(self, ref, key=None, count=10000, after=None, before=None, equal=None):
+        self.ref, self.key, self.count, self.after, self.before, self.equal = ref, key, count, after, before, equal
 
     def limit(self, count):
-        return Query(self.ref, self.key, count, self.after, self.before)
+        return Query(self.ref, self.key, count, self.after, self.before, self.equal)
 
     def start_after(self, snapshot):
         return Query(self.ref, self.key, self.count, snapshot.id, self.before)
@@ -67,6 +77,7 @@ class Query:
         rows = [Snapshot(Ref(self.ref.db, path), data) for path, data in self.ref.db.data.items()
                 if path.startswith(self.ref.path + '/') and path.count('/') == self.ref.path.count('/') + 1
                 and (self.key is None or self.key in data)
+                and (self.equal is None or data.get(self.equal[0]) == self.equal[1])
                 and (self.before is None or data.get("order", 0) < self.before)]
         if self.key:
             rows.sort(key=lambda s: s.value[self.key], reverse=True)

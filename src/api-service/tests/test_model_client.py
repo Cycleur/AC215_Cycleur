@@ -147,7 +147,8 @@ def test_cold_start_errors_are_retried_until_the_instance_is_up(transport, monke
     finally:
         request_context.reset(token)
     assert waits == [2.0, 4.0, 8.0]
-    logs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    logs = [entry for entry in lines if entry["event"] != "model_inference"]
     assert [entry["attempt"] for entry in logs] == [2, 3, 4]
     assert [entry["wait_seconds"] for entry in logs] == waits
     assert all(entry["event"] == "model_service_retry" and entry["severity"] == "WARNING"
@@ -175,4 +176,4 @@ def test_client_errors_are_not_retried(transport, monkeypatch, capsys):
     transport(lambda request: httpx.Response(422))
     with pytest.raises(model_client.ModelServiceError):
         model_client.predict([Tile(h3_index="a")])
-    assert capsys.readouterr().out == ""
+    assert "model_service_retry" not in capsys.readouterr().out

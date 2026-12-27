@@ -1,5 +1,6 @@
 import { Figtree } from 'next/font/google';
 import AuthProvider from '@/components/AuthProvider';
+import PrivacyProvider from '@/components/PrivacyProvider';
 import './global.css';
 
 // Figtree is self-hosted: Next fetches it at build time, so the page never calls Google Fonts.
@@ -36,7 +37,7 @@ export default function RootLayout({ children }) {
     return (
         <html lang="en" className={figtree.variable} suppressHydrationWarning>
             <head><script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} /></head>
-            <body><AuthProvider>{children}</AuthProvider></body>
+            <body><AuthProvider><PrivacyProvider>{children}</PrivacyProvider></AuthProvider></body>
         </html>
     );
 }

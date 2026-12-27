@@ -70,3 +70,24 @@ export async function proxyApiStream(path, request) {
             { status: signal.aborted ? 504 : 502 });
     }
 }
+
+// A GET whose answer is a file: passed through as it arrives, with the API's file name. Errors stay ordinary JSON responses.
+export async function proxyApiDownload(path, request) {
+    const base = (process.env.API_SERVICE_URL || 'http://localhost:9000').replace(/\/+$/, '');
+    const timeout = AbortSignal.timeout(300000);
+    const signal = request?.signal ? AbortSignal.any([timeout, request.signal]) : timeout;
+    try {
+        const upstream = await fetch(`${base}${path}`, { headers: await apiHeaders(base, request), cache: 'no-store', signal });
+        if (!upstream.ok || !upstream.body) {
+            const detail = await upstream.json().catch(() => ({ detail: 'The API request failed.' }));
+            return Response.json(detail, { status: upstream.ok ? 502 : upstream.status, headers: { 'Cache-Control': 'no-store' } });
+        }
+        return new Response(upstream.body, { status: 200, headers: {
+            'Content-Type': 'application/json', 'Cache-Control': 'no-store',
+            'Content-Disposition': upstream.headers.get('content-disposition') || 'attachment',
+        } });
+    } catch {
+        return Response.json({ detail: signal.aborted ? 'The API request timed out.' : 'The API service is unavailable.' },
+            { status: signal.aborted ? 504 : 502 });
+    }
+}

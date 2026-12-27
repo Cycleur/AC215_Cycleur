@@ -35,6 +35,13 @@ def fresh_prepare():
 
 
 @pytest.fixture(autouse=True)
+def no_real_logins(monkeypatch):
+    """Deleting an account must never reach a real Firebase project, whatever credentials this computer has."""
+    from api.routers import rides
+    monkeypatch.setattr(rides, "delete_login", lambda uid: True)
+
+
+@pytest.fixture(autouse=True)
 def authenticated_route_tests(request):
     """Existing route tests exercise routing; auth tests use the real dependency."""
     if request.node.path.name == "test_auth.py":

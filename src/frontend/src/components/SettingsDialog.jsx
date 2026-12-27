@@ -6,6 +6,11 @@ import { createPortal } from 'react-dom';
 import Avatar, { displayName, useAvatarPicker } from './Avatar';
 import { Icon } from './icons';
 import { DEFAULT_MAP_COLOURS, MAP_COLOURS } from './mapStyle';
+import DataService from '@/services/DataService';
+import { track } from '@/lib/analytics';
+import { choiceWords, erasureWords } from '@/lib/privacy.mjs';
+import { usePrivacy } from './PrivacyProvider';
+import NameEditor from './NameEditor';
 import { ROUTE_KINDS, ROUTE_LABELS, ROUTE_LINES } from './palette';
 
 const SECTIONS = [
@@ -13,7 +18,7 @@ const SECTIONS = [
     { id: 'appearance', name: 'Appearance', icon: 'palette' },
     { id: 'map', name: 'Map', icon: 'map' },
     { id: 'memory', name: 'Memory', icon: 'sparkle' },
-    { id: 'data', name: 'Data & privacy', icon: 'shield' },
+    { id: 'data', name: 'Privacy & Data', icon: 'shield' },
 ];
 const SCHEME_NAMES = [['aurora', 'Aurora'], ['viridis', 'Viridis'], ['custom', 'Custom']];
 const STOP_NAMES = [['poor', 'Poor'], ['middle', 'Middle'], ['good', 'Good']];
@@ -89,8 +94,29 @@ function Memory({ memories, loadError, onForget, onForgetAll }) {
     );
 }
 
+// Whether the last download or change worked, kept beside its own button
+function useAction() {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    async function run(action, fallback) {
+        setBusy(true); setError('');
+        try { await action(); }
+        catch (failure) { if (failure.name !== 'AbortError') setError(failure.message || fallback); }
+        finally { setBusy(false); }
+    }
+    return { busy, error, run };
+}
+
+async function downloadData(uid) {
+    const url = URL.createObjectURL(await DataService.ExportData(uid));
+    const link = Object.assign(document.createElement('a'), { href: url, download: 'cycleur-my-data.json' });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    track('feature_use', { feature: 'data_export' });
+}
+
 export default function SettingsDialog({
-    onClose, user, onManage, onSignOut, onLegal, theme, setTheme, basemap, setBasemap, labels, setLabels, trafficColours, setTrafficColours,
+    onClose, user, onManage, onDelete, onSignOut, onLegal, theme, setTheme, basemap, setBasemap, labels, setLabels, trafficColours, setTrafficColours,
     mapColours, setMapColours, scheme, setScheme, gradient, routeColours, setRouteColours, memory, rideCount, onClear, mapDisplay = null, initialSection = 'account',
 }) {
     const [section, setSection] = useState(initialSection);
@@ -102,6 +128,10 @@ export default function SettingsDialog({
     const sections = SECTIONS.map(s => s.id === 'map' && mapDisplay ? { ...s, name: 'Map display' } : s);
     const box = useRef(null);
     const picture = useAvatarPicker(user);
+    const { privacy, off, analyticsOn, choose } = usePrivacy();
+    const consent = useAction();
+    useEffect(() => { track('feature_use', { feature: 'settings' }); }, []);
+    const download = useAction();
 
     // Focus stays inside while it is open; Escape (or a click outside) closes it and focus goes back where it was
     useEffect(() => {
@@ -112,7 +142,7 @@ export default function SettingsDialog({
         const key = e => {
             if (e.key === 'Escape') { onClose(); return; }
             if (e.key !== 'Tab') return;
-            const items = [...box.current.querySelectorAll('button:not(:disabled), input:not(:disabled)')];
+            const items = [...box.current.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)')];
             if (!items.length) return;
             const first = items[0], last = items[items.length - 1];
             if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -135,14 +165,15 @@ export default function SettingsDialog({
             section: 'map', label: 'Heatmap', words: 'cells scores map display', hint: 'Colours the places along your ride by how well they fit it. Off: only the routes show',
             render: () => <Toggle checked={mapDisplay.heat.on} disabled={!mapDisplay.heat.available} onChange={mapDisplay.heat.onChange} label="Heatmap" />,
         }]) : []),
-        { section: 'account', label: 'Profile', words: 'name email picture photo avatar image', block: false,
+        { section: 'account', label: 'Profile', words: 'name rename email picture photo avatar image', block: false,
             render: () => (
                 <div className="set-profile">
                     <Avatar user={user} size={44} />
                     <div><b>{displayName(user)}</b><span>{guest ? 'Guest account in this browser' : user?.email}</span></div>
                 </div>
             ),
-            after: () => (
+            after: () => (<>
+                {!guest && <NameEditor user={user} />}
                 <div className="set-photo">
                     {picture.field}
                     <span>{picture.custom ? 'Your own picture, shown wherever you sign in.'
@@ -155,7 +186,7 @@ export default function SettingsDialog({
                     </div>
                     {picture.error && <p className="set-error" role="alert">{picture.error}</p>}
                 </div>
-            ) },
+            </>) },
         !guest && { section: 'account', label: 'Email', words: 'verify verified', hint: user?.emailVerified ? 'Verified' : 'Not verified yet' },
         { section: 'account', label: guest ? 'Keep your rides' : 'Manage account', words: 'password delete verify sign in',
             hint: guest ? 'Sign in or create an account to use your rides on other devices' : 'Verify your email, reset your password or delete your account',
@@ -208,6 +239,23 @@ export default function SettingsDialog({
         { section: 'memory', label: 'What the advisor remembers', words: 'memory forget habits remember', hint: 'Used to tailor its advice to how you ride',
             after: () => <Memory {...memory} /> },
 
+        { section: 'data', label: 'Usage analytics', words: 'consent google firebase tracking withdraw opt in opt out',
+            hint: 'Optional. Google Analytics records which features you use, and we record how much computing your requests use, under a random ID. Never your places, routes, photos or conversations.',
+            render: () => <Toggle label="Usage analytics" checked={analyticsOn} disabled={consent.busy || (!privacy && !off)}
+                onChange={on => consent.run(() => choose(on), 'Could not save your choice. Please try again.')} />,
+            after: () => (
+                <div className="set-choice">
+                    <p role="status">{choiceWords(privacy, off)} {!off && erasureWords(privacy)}</p>
+                    {consent.error && <p className="set-error" role="alert">{consent.error}</p>}
+                </div>
+            ) },
+        { section: 'data', label: 'Research participation', words: 'study irb institutional review consent',
+            hint: 'Not available. It stays off until an institutional review approves the study, and then only if you choose to join.',
+            render: () => <Toggle label="Research participation" checked={false} disabled onChange={() => {}} /> },
+        { section: 'data', label: 'Download my data', words: 'export copy access json', hint: 'Your account, rides, conversations, memories and privacy choices, as a JSON file',
+            render: () => <button type="button" className="set-button" disabled={download.busy}
+                onClick={() => download.run(() => downloadData(user.uid), 'Could not prepare your data. Please try again.')}>{download.busy ? 'Preparing…' : 'Download'}</button>,
+            after: () => download.error && <p className="set-error" role="alert">{download.error}</p> },
         { section: 'data', label: 'Clear rides and conversations', words: 'delete history clear', hint: 'Deletes every saved ride and its conversation. This cannot be undone.',
             render: () => (
                 <button type="button" className={confirmClear ? 'set-button danger armed' : 'set-button danger'} disabled={!rideCount}
@@ -215,7 +263,9 @@ export default function SettingsDialog({
                     {confirmClear ? 'Click again to delete' : 'Clear all'}
                 </button>
             ) },
-        { section: 'data', label: 'Privacy', words: 'data policy', render: () => <button type="button" className="set-button" onClick={() => onLegal('privacy')}>Open</button> },
+        { section: 'data', label: 'Delete account', words: 'remove erase close', hint: 'Deletes your account and everything saved with it. This cannot be undone.',
+            render: () => <button type="button" className="set-button danger" onClick={onDelete}>Delete</button> },
+        { section: 'data', label: 'Privacy policy', words: 'data policy', render: () => <button type="button" className="set-button" onClick={() => onLegal('privacy')}>Open</button> },
         { section: 'data', label: 'Terms of Service', words: 'terms legal', render: () => <button type="button" className="set-button" onClick={() => onLegal('terms')}>Open</button> },
     ].filter(Boolean);
 

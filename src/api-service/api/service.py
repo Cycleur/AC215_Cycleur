@@ -7,14 +7,16 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
 from api.auth import require_user
-from api.routers import advisor, geocode, gpu, memories, profile, rag, regions, rides, route, showcase, street_photos
+from api.routers import advisor, geocode, gpu, memories, privacy, profile, rag, regions, rides, route, showcase, street_photos
 from api.logging import RequestLoggingMiddleware, record_fields
+from api.usage_analytics import UsageAnalyticsMiddleware
 
 # Nothing is loaded at start-up. A ride's road tiles, cells and scores are read when its two points are set (api/network.py).
 app = FastAPI(title="SmartPath API", description="Scenery preference parsing + tile scoring", version="v1")
 # Firebase protects application routes; Cloud Run additionally enforces service IAM.
 app.add_middleware(CORSMiddleware, allow_credentials=False, allow_origins=["*"],
                    allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(UsageAnalyticsMiddleware)       # before the next line, so inside it
 app.add_middleware(RequestLoggingMiddleware)
 # Route answers carry every cell's colour, megabytes of JSON on a long ride, so gzip them when the client asks.
 # Streamed events are still flushed one by one. On a 15,000-cell Boston ride this cut 0.52 MB to 0.10 MB.
@@ -58,3 +60,4 @@ def get_identity(user=Depends(require_user)):
 app.include_router(rides.router)
 app.include_router(memories.router)
 app.include_router(profile.router)
+app.include_router(privacy.router)

@@ -18,6 +18,8 @@ import { rideTime, routeDetails, whyRoute } from '@/lib/route-words.mjs';
 import { useRouteColours } from './routeColours';
 import MemoryCard from '@/components/MemoryCard';
 import { plainText } from '@/lib/advisor.mjs';
+import { track } from '@/lib/analytics';
+import { usePrivacy } from './PrivacyProvider';
 
 const pretty = name => name.replace(/_/g, ' ');
 const pct = value => `${Math.round(value * 100)}%`;
@@ -90,7 +92,20 @@ export function resultSummary(result) {
 }
 
 // Copy / quote / retry under a message
-function Actions({ text, onQuote, onRetry, retryLabel = 'Retry', always }) {
+// Thumbs for an advisor's answer. Only the rating is sent, never the answer, so they show only while analytics are allowed.
+function Feedback() {
+    const [rating, setRating] = useState(null);
+    if (!usePrivacy()?.analyticsOn) return null;
+    const rate = value => { if (!rating) { setRating(value); track('assistant_feedback', { rating: value }); } };
+    return [['up', 'Good answer', 'thumbUp'], ['down', 'Bad answer', 'thumbDown']].map(([value, label, icon]) => (
+        <button key={value} type="button" className={rating === value ? 'on' : ''} aria-pressed={rating === value} disabled={!!rating && rating !== value}
+            onClick={() => rate(value)} aria-label={label} title={rating === value ? 'Thanks for telling us' : label}>
+            <Icon name={icon} size={15} />
+        </button>
+    ));
+}
+
+function Actions({ text, onQuote, onRetry, retryLabel = 'Retry', always, feedback }) {
     const [copied, setCopied] = useState(false);
     useEffect(() => {
         if (!copied) return undefined;
@@ -115,6 +130,7 @@ function Actions({ text, onQuote, onRetry, retryLabel = 'Retry', always }) {
                     <Icon name="retry" size={15} />
                 </button>
             )}
+            {feedback && <Feedback />}
         </div>
     );
 }
@@ -473,7 +489,8 @@ function Message({ message, onRetry, onQuote, pending, latest, memories = [], on
             {message.memory?.length > 0 && onRemember && <MemoryCard items={message.memory} onRemember={() => onRemember(message.turn_id)}
                 saved={memories.some(m => m.id.startsWith(`${message.turn_id}-`))} />}
             <Sources sources={message.sources} />
-            <Actions text={plainText(message.text)} onQuote={onQuote} onRetry={!pending && message.question ? () => onRetry(message) : null} always={latest} />
+            <Actions text={plainText(message.text)} onQuote={onQuote} onRetry={!pending && message.question ? () => onRetry(message) : null} always={latest}
+                feedback={!message.note} />
         </div>
     );
 }

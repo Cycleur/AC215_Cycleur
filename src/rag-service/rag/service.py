@@ -55,7 +55,8 @@ async def request_timeout(request, call_next):
         if "response" in locals():
             status = response.status_code
         failed = status >= 400
-        event = {"severity": "ERROR" if failed else "INFO", "service": "rag-service",
+        event = {"severity": "ERROR" if failed else "INFO", "service": "rag-service", "log_class": "operational",
+                 "outcome": "timeout" if status == 504 else "server_error" if status >= 500 else "client_error" if failed else "success",
                  "event": context.get("failure_event", "rag_failed") if failed else "rag_completed" if request.url.path in ("/chat", "/query") else "request_completed",
                  "message": "RAG request failed" if failed else "RAG request completed", "request_id": request_id,
                  "trace_id": None, "http_method": request.method, "http_path": request.url.path, "status_code": status,

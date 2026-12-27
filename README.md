@@ -30,7 +30,7 @@ The API turns that value into road costs: a modified Dijkstra search treats a ro
 
 After a route is chosen, the advisor (Gemini with tools for weather, sunset, elevation, TomTom traffic, our cycling RAG and the rider's saved habits) answers questions about that specific ride, citing its sources. The rider can also ask for changes such as "more shade" and get a small and a bigger change beside the original.
 
-More detail: [route search](src/api-service/ROUTING.md), [ride advisor](docs/agent.md), [data flow](docs/architecture/3-data-flow.png).
+More detail: [route search](src/api-service/ROUTING.md), [ride advisor](docs/agent.md), [data flow](docs/architecture/3-data-flow.png), [privacy, analytics and usage logs](docs/privacy-analytics.md).
 
 ## Repository structure
 

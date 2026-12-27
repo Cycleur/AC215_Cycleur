@@ -1,4 +1,5 @@
 ﻿'use client';
+import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { beforeAuthStateChanged, deleteUser, getRedirectResult, onIdTokenChanged, reload, signInAnonymously, signOut } from 'firebase/auth';
 import { firebaseAuth, reauthenticateUser } from '@/lib/firebase';
@@ -8,10 +9,13 @@ import { messageFor } from '@/lib/auth-errors.mjs';
 import AuthModal from './AuthModal';
 import HomeScreen from './Home';
 
+const PUBLIC_PAGES = ['/privacy'];     // shown without signing in; every other address shows the home screen first
+
 const AuthContext = createContext(null);
 export const useAuth = () => useContext(AuthContext);
 
 export default function AuthProvider({ children }) {
+    const publicPage = PUBLIC_PAGES.includes(usePathname());
     const [user, setUser] = useState(null);
     const [ready, setReady] = useState(false);
     const [error, setError] = useState('');
@@ -104,14 +108,22 @@ export default function AuthProvider({ children }) {
     }
     async function removeAccount(password) {
         const current = firebaseAuth().currentUser;
-        if (!current || current.isAnonymous) return;
-        await reauthenticateUser(password); // Firebase requires a recent login for permanent deletion.
+        if (!current) return;
+        const guest = current.isAnonymous;
+        // Firebase requires a recent login for permanent deletion. A guest has nothing to sign in with, and the API knows that.
+        if (!guest) await reauthenticateUser(password);
         await current.getIdToken(true);
         historyFlush.current = null;
         setDeleting(true); // Unmount the app and discard pending saves before removing server data.
         resetAuthSession();
-        await DataService.DeleteAccountData(current.uid);
-        await deleteUser(current);
+        const done = await DataService.DeleteAccountData(current.uid);
+        // With the login gone, every device is signed out; this one only has to forget it
+        try { await (done?.login_deleted ? signOut(firebaseAuth()) : deleteUser(current)); }
+        catch (error) {
+            // An old guest sign-in: everything saved is gone, and signing out drops the only key to the empty account.
+            if (!guest || error.code !== 'auth/requires-recent-login') throw error;
+            await signOut(firebaseAuth());
+        }
         try {
             for (let i = localStorage.length - 1; i >= 0; i--) {
                 const key = localStorage.key(i);
@@ -122,7 +134,8 @@ export default function AuthProvider({ children }) {
     }
     // Only authenticated application state mounts; the public hero needs no API requests.
     return <AuthContext.Provider value={{ user, ready, busy, error, entry: entry || (visitorText ? { view: 'home', text: visitorText } : null), deleting, removeAccount, registerHistoryFlush, consumeEntry: () => { setEntry(null); setVisitorText(''); },
-        // openAccount() opens sign-in or the account; pass 'manage' for account details or 'switch' to add an account
+        // openAccount() opens sign-in or the account; pass 'manage' for account details, 'switch' to add an account
+        // or 'delete' for the confirmation to delete it
         openAccount: mode => setModal(typeof mode === 'string' ? mode : true),
         // Writes pending ride saves before a phone leaves for Google's sign-in page
         flushHistory: () => historyFlush.current?.(),
@@ -133,6 +146,7 @@ export default function AuthProvider({ children }) {
         },
         logout: () => signOut(firebaseAuth()), revision }}>
         {user && !deleting ? <AccountScope key={`account:${user.uid}:${session}`} blocked={!!modal}>{children}</AccountScope>
+            : !user && publicPage ? <div key={`public:${session}`} inert={modal || undefined}>{children}</div>
             : <main key={`visitor:${session}`} className="app" data-view="home" inert={modal || undefined}>
                 <HomeScreen open value={visitorText} onChange={setVisitorText} onStart={enterGuest} onExplore={() => enterGuest(visitorText.trim())} />
             </main>}

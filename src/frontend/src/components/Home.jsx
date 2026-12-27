@@ -130,6 +130,7 @@ export default function Home({ open, value, onChange, onStart, onExplore, about 
                     <a href={ABOUT_HREF} onPointerEnter={warmAbout} onFocus={warmAbout}>About</a>
                 )}
                 <Link href="/contact">Contact</Link>
+                <Link href="/privacy">Privacy</Link>
                 {user ? (
                     <button type="button" ref={accountButton} className="home-avatar" aria-haspopup="dialog" aria-expanded={account}
                         onClick={() => setAccount(a => !a)} aria-label="Account" title={user.isAnonymous ? 'Guest account' : user.email || 'Account'}>

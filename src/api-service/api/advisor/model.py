@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from google import genai
 from google.genai import types
 
+from api import usage
 from api.llm import GENERATIVE_MODEL
 from api.logging import log_event
 
@@ -85,15 +86,17 @@ class GeminiModel:
             response_mime_type="application/json" if schema else None,
             response_schema=schema,
         )
-        response = client.models.generate_content(model=model, contents=contents, config=config)
+        with usage.llm_request("advisor_advice" if schema else "advisor_turn", model) as seen:
+            response = client.models.generate_content(model=model, contents=contents, config=config)
+            seen(response)
         calls = [Call(c.name, dict(c.args or {}), c.id) for c in (response.function_calls or [])]
-        usage = response.usage_metadata
+        counts = response.usage_metadata
         candidate = response.candidates[0] if response.candidates else None
         parts = (candidate.content.parts if candidate and candidate.content else None) or []
         return Reply(calls=calls,
                      text="".join(p.text for p in parts if p.text and not getattr(p, "thought", False)).strip(),
                      content=candidate.content if candidate else None,
-                     tokens=((usage.prompt_token_count or 0), (usage.candidates_token_count or 0)) if usage else (0, 0))
+                     tokens=((counts.prompt_token_count or 0), (counts.candidates_token_count or 0)) if counts else (0, 0))
 
 
 class MockModel:

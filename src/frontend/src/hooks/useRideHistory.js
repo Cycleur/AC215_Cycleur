@@ -4,6 +4,8 @@ import DataService from '@/services/DataService';
 import { useAuth } from '@/components/AuthProvider';
 import { createRideWriter } from '@/lib/ride-persistence.mjs';
 import { createRideCache } from '@/lib/ride-cache.mjs';
+import { track } from '@/lib/analytics';
+import { rideShape } from '@/lib/analytics-events.mjs';
 import { resultSummary } from '@/components/ConversationPanel';
 
 const recent = rides => rides.sort((a, b) => b.at - a.at).slice(0, 20);
@@ -21,7 +23,10 @@ export default function useRideHistory(uid) {
         return createRideWriter({
             save: (id, body, signal) => DataService.SaveRide(id, body, signal, uid),
             onSubmitted: update,
-            onSaved: ride => { update(ride); setError(''); },
+            onSaved: (ride, version) => {
+                update(ride); setError('');
+                if (version) track('route_save', { stage: version.result ? 'scenic' : 'shortest', ...rideShape(version.points) });
+            },
             onError: failure => setError(`${failure.message} Your unsaved changes remain on this page. Reopen the ride after a conflict, or keep this page open to retry.`),
         });
     }, [uid, cache]);

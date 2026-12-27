@@ -1,10 +1,10 @@
 import InfoPage from '@/components/InfoPage';
 import CopyEmail from '@/components/CopyEmail';
+import { CONTACT_EMAIL } from '@/lib/contact.mjs';
 
 export const metadata = { title: 'Contact · Cycleur' };
 
 // Where to write, and the people who make Cycleur (shown in this order). Help › Contact Support opens this page.
-const EMAIL = 'hongyuyu@mit.edu';
 const TEAM = ['Hongyu Yue', 'Xiaozao Wang', 'Liufei Zhu', 'Hailang Jiang'];
 const ADVISORS = ['Pavlos Protopapas', 'Javier Ismael Machin Matos'];
 
@@ -15,7 +15,7 @@ export default function Contact() {
                 <h2>Write to us</h2>
                 <p>Send us an email and we will get back to you. If a route looked wrong, tell us where you were riding and what
                     you asked for, so we can see it too.</p>
-                <CopyEmail email={EMAIL} />
+                <CopyEmail email={CONTACT_EMAIL} />
             </section>
             <section>
                 <h2>The team</h2>

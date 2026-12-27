@@ -1,0 +1,15 @@
+rules_version = '2';
+
+// No browser or phone may read or write Firestore directly, signed in or not. The API service is the only data-access layer:
+// it verifies the Firebase ID token and takes the owner from it, never from the request (src/api-service/api/auth.py). Its
+// service account uses IAM and is not subject to these rules.
+//
+// Owner-only client rules would be weaker: users/{uid} holds the consent record and the analytics ID, which the API must
+// be able to trust, and analytics_deletions has no owner at all.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

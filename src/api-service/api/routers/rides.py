@@ -7,7 +7,7 @@ from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.auth import require_user
+from api.auth import delete_login, require_user
 from api import ride_store
 
 router = APIRouter(tags=["history"])
@@ -81,6 +81,10 @@ def delete_all(user=Depends(require_user)):
 
 @router.delete("/users/me")
 def delete_user(user=Depends(require_user)):
-    if time.time() - user.get("auth_time", 0) > 300:
+    # A guest has no way to sign in again: their token is the only proof there is, and all a new sign-in would give is another guest.
+    guest = (user.get("firebase") or {}).get("sign_in_provider") == "anonymous"
+    if not guest and time.time() - user.get("auth_time", 0) > 300:
         raise HTTPException(401, "Sign in again before deleting your account.")
-    return call(ride_store.delete_user, user["uid"])
+    result = call(ride_store.delete_user, user["uid"])
+    # Last, so a failure above leaves the rider a login to try again with
+    return {**result, "login_deleted": delete_login(user["uid"])}

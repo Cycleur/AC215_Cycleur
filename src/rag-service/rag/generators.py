@@ -3,6 +3,7 @@ from typing import Protocol
 
 from rag.indexing import llm_client
 from google.genai import types
+from rag.logging import generation_tokens, llm_request
 from rag.settings import GENERATIVE_MODEL, CHAT_SYSTEM_INSTRUCTION, NO_ROUTE_INSTRUCTION, generator_name
 
 
@@ -57,15 +58,18 @@ def answer_from_results(question, results, *, client_factory=None, no_route=Fals
         return "The knowledge base did not return enough information to answer this question."
     context = "\n\n---\n\n".join(passages)
     prompt = f"Question:\n{question}\n\nReference passages:\n{context}"
-    response = (client_factory() if client_factory is not None else llm_client()).models.generate_content(
-        model=GENERATIVE_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=CHAT_SYSTEM_INSTRUCTION + NO_ROUTE_INSTRUCTION if no_route else CHAT_SYSTEM_INSTRUCTION,
-            temperature=0.3,
-            max_output_tokens=1000,
-        ),
-    )
+    client = client_factory() if client_factory is not None else llm_client()
+    with llm_request("rag_answer", GENERATIVE_MODEL) as used:
+        response = client.models.generate_content(
+            model=GENERATIVE_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=CHAT_SYSTEM_INSTRUCTION + NO_ROUTE_INSTRUCTION if no_route else CHAT_SYSTEM_INSTRUCTION,
+                temperature=0.3,
+                max_output_tokens=1000,
+            ),
+        )
+        used(generation_tokens(response))
     if not response.text or not response.text.strip():
         raise RuntimeError("Gemini returned no answer text. Check model access or retry.")
     return response.text.strip()

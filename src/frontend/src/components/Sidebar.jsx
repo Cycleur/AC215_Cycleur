@@ -258,6 +258,7 @@ export default function Sidebar({
             {settings && (
                 <SettingsDialog onClose={closeSettings} user={user} mapDisplay={mapDisplay} initialSection={typeof settings === 'string' ? settings : 'account'}
                     onManage={() => { setSettings(false); openAccount(user?.isAnonymous ? undefined : 'manage'); }}
+                    onDelete={() => { setSettings(false); openAccount('delete'); }}
                     onSignOut={async () => { setSettings(false); await logout(); }} onLegal={setLegal}
                     memory={{ memories, loadError: memoryError, onForget, onForgetAll }}
                     trafficColours={trafficColours} setTrafficColours={setTrafficColours} basemap={basemap} setBasemap={setBasemap} labels={labels} setLabels={setLabels}
