@@ -11,8 +11,9 @@ module.exports = {
     reactStrictMode: false,
     devIndicators: false,
     async headers() {
-        // the site's clips and pictures: kept for a day, or every visit would ask for them again
-        return [{ source: '/site/:kind(images|videos)/:file*', headers: [{ key: 'Cache-Control', value: 'public, max-age=86400' }] }];
+        // the site's clips and pictures: kept for a day, or every visit would ask for them again. The files in hero carry the
+        // version in their address (?v=), so a new one is asked for at once
+        return [{ source: '/site/:kind(images|videos|hero)/:file*', headers: [{ key: 'Cache-Control', value: 'public, max-age=86400' }] }];
     },
     async rewrites() {
         return [

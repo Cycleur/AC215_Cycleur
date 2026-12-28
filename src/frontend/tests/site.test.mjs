@@ -25,3 +25,18 @@ test('every link and file of the marketing site exists', async () => {
         }
     }
 });
+
+test('the opening of the home page has all its files, and one version everywhere', () => {
+    const site = name => readFileSync(at(`public/site/${name}`), 'utf8');
+    for (const file of ['tiles.bin', 'land.png', 'under.jpg', 'devices/laptop.webp', 'devices/phone.webp']) assert.ok(existsSync(at(`public/site/hero/${file}`)), file);
+    const shots = site('hero/devices.js').match(/const SHOTS = \{([\s\S]*?)\n\}/)[1];
+    for (const [, name, list] of shots.matchAll(/(laptop|phone): (\[\[.*\]\]),/g)) {
+        const angles = JSON.parse(list).map(([angle]) => String(angle).padStart(2, '0'));
+        assert.ok(angles.length > 5);
+        for (const angle of angles) assert.ok(existsSync(at(`public/site/hero/devices/${name}-${angle}.webp`)), `${name} ${angle}`);
+    }
+    // an old copy kept by a browser must never meet a new one: whoever changes one of these raises the number in all
+    const versions = [...pages, 'site.js', 'site.css'].flatMap(name => [...site(name).matchAll(/(?:site\.(?:css|js)|hero\/[\w/.-]+)\?v=(\d+)/g)].map(m => m[1]));
+    assert.ok(versions.length > 14);
+    assert.deepEqual([...new Set(versions)].length, 1, `versions ${[...new Set(versions)]}`);
+});

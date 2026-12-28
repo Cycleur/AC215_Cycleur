@@ -15,8 +15,15 @@
 <link rel="icon" href="/site/images/favicon.png">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@300..700&display=swap">
-<link rel="stylesheet" href="/site/site.css?v=17">
-<script src="/site/site.js?v=17" defer></script>
+<link rel="stylesheet" href="/site/site.css?v=30">
+<script src="/site/site.js?v=30" type="module"></script>
+<script>
+  // The home page opens with one sentence and plays the rest with the scroll (site.js). If that never starts, everything is simply there
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("play");
+  // Coming from another page to one part of this one: straight there, not rolling down from the top
+  if (location.hash.length > 1 && location.hash !== "#top") document.documentElement.classList.add("there");
+  setTimeout(() => document.querySelector(".hero.ready") || document.documentElement.classList.remove("play"), 4000);
+</script>
 </head>
 <body>
 
@@ -38,6 +45,7 @@
 
 <main id="top">
   <section class="hero" style="--hero: url('/site/images/hero-valley.jpg'); --hero-at: 50% 60%">
+    <div class="scene">
     <div class="photo"></div>
     <div class="first">
     <div class="wrap">
@@ -49,13 +57,15 @@
       </div>
       <div class="devices" data-quiet>
         <div class="laptop">
+          <i class="ground"></i>
           <div class="screen"><video src="/site/videos/laptop.mp4?v=15" poster="/site/videos/laptop.jpg?v=15" width="1640" height="1156" muted loop playsinline preload="auto" aria-label="Cycleur on a computer: the map is colored by how well each place fits the ride, then the routes appear"></video></div>
-          <div class="base"></div>
+          <img class="model" src="/site/hero/devices/laptop.webp?v=30" width="2344" height="1814" alt="">
         </div>
-        <div class="handset"><div class="body"><video src="/site/videos/phone.mp4?v=15" poster="/site/videos/phone.jpg?v=15" width="880" height="1912" muted loop playsinline preload="auto" aria-label="Cycleur on a phone: the map is colored for a ride by the water, then four routes are ready"></video></div></div>
+        <div class="handset"><div class="body"><video src="/site/videos/phone.mp4?v=15" poster="/site/videos/phone.jpg?v=15" width="880" height="1912" muted loop playsinline preload="auto" aria-label="Cycleur on a phone: the map is colored for a ride by the water, then four routes are ready"></video></div><img class="model" src="/site/hero/devices/phone.webp?v=30" width="648" height="1304" alt=""></div>
       </div>
     </div>
     <a class="down" href="#product" aria-label="Scroll down"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></a>
+    </div>
     </div>
   </section>
 

@@ -29,7 +29,7 @@ for (const page of Object.keys(PAGES)) {
             if (!LINKS[name]) throw new Error(`${page} links to ${name}, which has no address`);
             return `href="${LINKS[name]}${part}"`;
         })
-        .replace(/((?:src|href|poster)="|url\(')((?:images|videos)\/[\w/.-]+|site\.(?:css|js))/g, (_, before, file) => {
+        .replace(/((?:src|href|poster)="|url\(')((?:images|videos|hero)\/[\w/.-]+|site\.(?:css|js))/g, (_, before, file) => {
             files.add(file);
             return `${before}/site/${file}`;
         });
@@ -37,4 +37,6 @@ for (const page of Object.keys(PAGES)) {
 }
 for (const [, file] of readFileSync(join(from, 'site.css'), 'utf8').matchAll(/url\("(images\/[\w/.-]+)"\)/g)) files.add(file);
 for (const file of files) cpSync(join(from, file), join(to, file));
-console.log(`${Object.keys(PAGES).length} pages and ${files.size} files in public/site`);
+// the opening of the home page: its scripts fetch the rest of the folder by themselves
+cpSync(join(from, 'hero'), join(to, 'hero'), { recursive: true });
+console.log(`${Object.keys(PAGES).length} pages, ${files.size} files and the hero folder in public/site`);
