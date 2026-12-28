@@ -39,7 +39,7 @@ import { distanceBand, endedAs, rideShape } from '@/lib/analytics-events.mjs';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
 import { readPhoto } from '@/lib/photo.mjs';
 import { areaOf, areasOf, holds, searchArea } from '@/lib/areas.mjs';
-import { OPEN_BOX_M, OPEN_ON_RIDER, OPEN_PLACE, OPEN_PLACE_BOX_M, FAILURE_TEXT, boxAround, browserOf, deviceOf, failureText } from '@/lib/location.mjs';
+import { OPEN_BOX_M, OPEN_ON_RIDER, OPEN_PLACE, OPEN_PLACE_BOX_M, OPEN_PLACE_PHONE_BOX_M, FAILURE_TEXT, boxAround, browserOf, deviceOf, failureText } from '@/lib/location.mjs';
 import { askPlacesOf, pickShots, routeId } from '@/lib/street-photos.mjs';
 import { changedStretches, labelsFor, refineNote, restoreNote, versionList, wishChain, withoutPlainLoop } from '@/lib/versions.mjs';
 import { MAX_VIA, NEW_RIDE_POINTS, NO_POINTS, addStop, backToStart, effective, getPoint, hasLength, isComplete, kindOf, movePoint, namePoint, needsLength, placesOf,
@@ -372,7 +372,7 @@ export default function Home() {
     // A phone's first view is framed behind the home screen, before its own layout is known: OPEN_PLACE is framed again
     // when the map opens, unless the map has been sent somewhere else (a ride)
     useEffect(() => {
-        if (narrow && view === 'map') setFocus(f => (f?.key === 'open' ? { ...f, key: 'open-phone' } : f));
+        if (narrow && view === 'map') setFocus(f => (f?.key === 'open' ? { key: 'open-phone', points: boxAround(OPEN_PLACE, OPEN_PLACE_PHONE_BOX_M) } : f));
     }, [narrow, view]);
     const [panelW, setPanelW] = useState(380);
     const sideOpen = sidebarOpen ?? !narrow;

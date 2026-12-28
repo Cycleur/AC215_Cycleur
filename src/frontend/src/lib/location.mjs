@@ -8,7 +8,8 @@ export const CITY_BOX_M = 30000;        // about a city and its edges (Greater B
 export const OPEN_BOX_M = 700;          // the box the map opens on round the rider: a few streets, the buildings plain (as a maps app opens)
 export const OPEN_ON_RIDER = false;     // true: opening the map asks for the rider's position and goes there; false: it opens on OPEN_PLACE
 export const OPEN_PLACE = { lat: 42.3744, lng: -71.1169 };   // Harvard University (Harvard Yard)
-export const OPEN_PLACE_BOX_M = 1400;   // the box round it: the Yard, Harvard Square and the streets about them
+export const OPEN_PLACE_BOX_M = 6500;   // the box round it on a computer: Cambridge and the Charles, with Fresh Pond and downtown Boston in view
+export const OPEN_PLACE_PHONE_BOX_M = 4000;   // ... and on a phone, whose narrow screen shows far more above and below the box
 
 const finite = x => typeof x === 'number' && Number.isFinite(x);
 
