@@ -45,6 +45,17 @@ def test_a_pack_gives_each_tile_back_at_its_offset():
     assert np.asarray(Image.open(io.BytesIO(b)).convert("RGB")).mean() < 5
 
 
+def test_tasks_are_numbered_on_cloud_run_and_on_batch(monkeypatch):
+    import bulk
+
+    for name in ("CLOUD_RUN_TASK_INDEX", "CLOUD_RUN_TASK_COUNT", "BATCH_TASK_INDEX", "BATCH_TASK_COUNT"):
+        monkeypatch.delenv(name, raising=False)
+    assert bulk.share() == (0, 1)
+    monkeypatch.setenv("BATCH_TASK_INDEX", "3")
+    monkeypatch.setenv("BATCH_TASK_COUNT", "16")
+    assert bulk.share() == (3, 16)
+
+
 def test_a_chunk_is_cropped_into_one_pack_and_marked_done(tmp_path, monkeypatch):
     import fsspec
     import pandas as pd

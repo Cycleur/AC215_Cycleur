@@ -9,7 +9,7 @@ GREENPATH_BUCKET should be a bucket of its own, next to the GPU. The online Mode
 regions add nothing to its memory; they have precomputed scores only, no Live scores.
 
   python bulk.py plan --region state_ri --state rhode-island [--max-cells 5000]
-  python bulk.py crop --region state_ri          (on Cloud Run each task takes its own chunks)
+  python bulk.py crop --region state_ri          (with several Cloud Run or Batch tasks, each takes its own chunks)
   python bulk.py finish --region state_ri
 """
 import argparse
@@ -66,9 +66,15 @@ def crop_chunk(region, chunk, cells):
     return True
 
 
+def share():
+    """(this task's number, how many tasks), as set by Cloud Run jobs or by Google Cloud Batch."""
+    env = lambda name, unset: int(os.getenv(f"CLOUD_RUN_{name}") or os.getenv(f"BATCH_{name}") or unset)
+    return env("TASK_INDEX", 0), env("TASK_COUNT", 1)
+
+
 def crop(region):
     table = pd.read_parquet(out(region, "plan.parquet"))
-    task, tasks = int(os.getenv("CLOUD_RUN_TASK_INDEX", 0)), int(os.getenv("CLOUD_RUN_TASK_COUNT", 1))
+    task, tasks = share()
     mine = sorted(set(table.chunk))[task::tasks]
     done = cli.done_chunks(region)
     todo = [chunk for chunk in mine if chunk not in done]

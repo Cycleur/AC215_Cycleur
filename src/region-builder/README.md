@@ -158,6 +158,12 @@ For whole states. The same tiles and scores as `cli.py`, stored for far less:
 Service does not read that bucket, so these regions have precomputed scores only, no Live scores, and add nothing to its
 memory. `cells.parquet` has two more columns, `tile_offset` and `tile_length`, and `tile_path` names the pack.
 
+For large areas, `spot-crop` and `spot-score` run the two long steps on Spot VMs through Google Cloud Batch, for a
+fraction of the Cloud Run price. A VM that is taken back is replaced: cropping skips the chunks already done and scoring
+continues from the parts saved under `score_parts/`. Once per project: enable the Batch API and give the job's service
+account `roles/batch.agentReporter`, `roles/logging.logWriter` and `roles/artifactregistry.reader` on the image
+repository. `plan` and `finish` are short and stay on Cloud Run.
+
 ## When something fails
 
 - A tile that cannot be read is retried 3 times. If it still fails, only its chunk is marked failed; the other chunks go on,

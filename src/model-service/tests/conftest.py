@@ -55,6 +55,9 @@ class Bucket:
     def cat(self, paths):
         return {path: self.files[path][0] for path in paths}
 
+    def pipe(self, path, data):
+        self.files[path] = (data, "2026-01-01")
+
     def invalidate_cache(self, path=None):
         pass
 
