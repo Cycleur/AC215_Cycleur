@@ -39,7 +39,7 @@ import { distanceBand, endedAs, rideShape } from '@/lib/analytics-events.mjs';
 import { applyStep, buildRequest } from '@/lib/advisor.mjs';
 import { readPhoto } from '@/lib/photo.mjs';
 import { areaOf, areasOf, holds, searchArea } from '@/lib/areas.mjs';
-import { OPEN_BOX_M, FAILURE_TEXT, boxAround, browserOf, deviceOf, failureText } from '@/lib/location.mjs';
+import { OPEN_BOX_M, OPEN_ON_RIDER, OPEN_PLACE, OPEN_PLACE_BOX_M, FAILURE_TEXT, boxAround, browserOf, deviceOf, failureText } from '@/lib/location.mjs';
 import { askPlacesOf, pickShots, routeId } from '@/lib/street-photos.mjs';
 import { changedStretches, labelsFor, refineNote, restoreNote, versionList, wishChain, withoutPlainLoop } from '@/lib/versions.mjs';
 import { MAX_VIA, NEW_RIDE_POINTS, NO_POINTS, addStop, backToStart, effective, getPoint, hasLength, isComplete, kindOf, movePoint, namePoint, needsLength, placesOf,
@@ -176,7 +176,7 @@ export default function Home() {
     const [thinking, setThinking] = useState(null);          // {start, end} of the route planning, for "Thought for 8s"
     const [failure, setFailure] = useState('');              // the route planning failed
     const [message, setMessage] = useState('');              // a hint shown at the top of the map (wrong tap, no route)
-    const [focus, setFocus] = useState(null);
+    const [focus, setFocus] = useState(() => (OPEN_ON_RIDER ? null : { key: 'open', points: boxAround(OPEN_PLACE, OPEN_PLACE_BOX_M) }));
     const job = useRef({ id: 0, abort: null });
 
     // Route cards: the pinned (selected) route and where its card sits, the route under the pointer, and the route the
@@ -319,13 +319,14 @@ export default function Home() {
         else if (!quietAsk.current || (device.handheld && location.status !== 'denied')) setMessage(failureText(location.status, device));
         quietAsk.current = false;
     }, [location.status]);
-    // Once the map opens (from the home screen, "Open the map first", or a ride described there): the rider's position is
+    // With OPEN_ON_RIDER only (off: the map opens on OPEN_PLACE, and the position is asked for when a locate button is
+    // pressed). Once the map opens (from the home screen, "Open the map first", or a ride described there): the rider's position is
     // asked for straight away, so the ride starts there and the map opens on it (see autoStart). Allowed already, it is
     // just used; refused in this browser, nothing is asked (the button still asks). Once per page load; turned off with
     // the button, it stays off.
     const locationTried = useRef(false);
     useEffect(() => {
-        if (view !== 'map' || locationTried.current || location.status !== 'off') return;
+        if (!OPEN_ON_RIDER || view !== 'map' || locationTried.current || location.status !== 'off') return;
         locationTried.current = true;
         const ask = () => { quietAsk.current = true; location.start(); };
         if (!navigator.permissions?.query) { ask(); return; }
@@ -368,6 +369,11 @@ export default function Home() {
     const [convoHidden, setConvoHidden] = useState(false);
     const appRef = useRef(null);
     const [narrow, setNarrow] = useState(false);
+    // A phone's first view is framed behind the home screen, before its own layout is known: OPEN_PLACE is framed again
+    // when the map opens, unless the map has been sent somewhere else (a ride)
+    useEffect(() => {
+        if (narrow && view === 'map') setFocus(f => (f?.key === 'open' ? { ...f, key: 'open-phone' } : f));
+    }, [narrow, view]);
     const [panelW, setPanelW] = useState(380);
     const sideOpen = sidebarOpen ?? !narrow;
     const [sheetLayout, setSheetLayout] = useState({ height: 200, expanded: false });

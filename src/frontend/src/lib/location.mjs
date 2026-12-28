@@ -6,6 +6,9 @@ export const MIN_TURN_DEG = 2;          // a heading that moves less than this i
 export const FOCUS_BOX_M = 500;         // the box the map flies to when it centres on the rider
 export const CITY_BOX_M = 30000;        // about a city and its edges (Greater Boston)
 export const OPEN_BOX_M = 700;          // the box the map opens on round the rider: a few streets, the buildings plain (as a maps app opens)
+export const OPEN_ON_RIDER = false;     // true: opening the map asks for the rider's position and goes there; false: it opens on OPEN_PLACE
+export const OPEN_PLACE = { lat: 42.3744, lng: -71.1169 };   // Harvard University (Harvard Yard)
+export const OPEN_PLACE_BOX_M = 1400;   // the box round it: the Yard, Harvard Square and the streets about them
 
 const finite = x => typeof x === 'number' && Number.isFinite(x);
 

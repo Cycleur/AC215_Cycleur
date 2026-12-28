@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     blockedSteps, boxAround, browserOf, compassOf, courseOf, deviceOf, failureOf, failureText, FAILURE_TEXT, fixOf, IOS_DENIED_TEXT, nearestTurn,
-    normaliseDeg, pickHeading, turned,
+    normaliseDeg, OPEN_ON_RIDER, OPEN_PLACE, OPEN_PLACE_BOX_M, pickHeading, turned,
 } from '../src/lib/location.mjs';
 
 test('degrees wrap into 0..360 and anything else is null', () => {
@@ -98,6 +98,14 @@ test('a refused position is turned back on where this browser keeps its switch',
     assert.match(blockedSteps('chrome')[1].name, /Chrome/);
     assert.match(blockedSteps('android')[0].hint, /Location › Allow/);
     for (const b of ['safari', 'chrome', 'ios', 'android']) assert.ok(blockedSteps(b).every(s => s.name && s.hint));
+});
+
+test('the map opens on Harvard University, not on the rider', () => {
+    assert.equal(OPEN_ON_RIDER, false);
+    const [[s, w], [n, e]] = boxAround(OPEN_PLACE, OPEN_PLACE_BOX_M);
+    for (const [lat, lng] of [[42.3744, -71.1169], [42.373473, -71.118943]]) {      // Harvard Yard, Harvard Square
+        assert.ok(s < lat && lat < n && w < lng && lng < e);
+    }
 });
 
 test('the box the map flies to is centred on the rider and about 500 m across', () => {
