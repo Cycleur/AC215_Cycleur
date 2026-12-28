@@ -5,7 +5,8 @@ export default function manifest() {
         name: 'Cycleur',
         short_name: 'Cycleur',
         description: 'Scenic cycling routes for the views you want',
-        start_url: '/',
+        id: '/',     // the address it had before the site became the home page, so installed copies are updated, not doubled
+        start_url: '/app',
         display: 'standalone',
         background_color: '#ffffff',
         theme_color: '#1b4332',

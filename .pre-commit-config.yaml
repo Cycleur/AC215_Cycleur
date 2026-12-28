@@ -12,4 +12,5 @@ repos:
         args: [--allow-multiple-documents]     # k8s files hold several documents separated by ---
       - id: check-added-large-files            # model weights and data belong in the bucket, not in git
         args: [--maxkb=1000]
+        exclude: ^src/frontend/public/site/    # the website's own clips and pictures: the frontend image is built with them
       - id: detect-private-key                 # keys stay in ../secrets, outside the repo

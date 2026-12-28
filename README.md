@@ -67,7 +67,9 @@ The quickest way to see the app needs no keys at all:
 docker compose -f docker-compose.ci.yml up --build --detach --wait
 ```
 
-Open http://localhost:3000 for the app and http://localhost:9000/docs for the API. This is the real frontend and API with a bundled Boston road network, precomputed scores and a keyword parser standing in for Gemini. It is the same stack CI uses for system tests. For the full app (Gemini, sign-in, saved rides, the advisor's live tools), fill in `.env` and run `docker compose up --build api-service frontend`. The model service and RAG setup are in their own READMEs.
+Open http://localhost:3000 for the website, http://localhost:3000/app for the app and http://localhost:9000/docs for the API. This is the real frontend and API with a bundled Boston road network, precomputed scores and a keyword parser standing in for Gemini. It is the same stack CI uses for system tests. For the full app (Gemini, sign-in, saved rides, the advisor's live tools), fill in `.env` and run `docker compose up --build api-service frontend`. The model service and RAG setup are in their own READMEs.
+
+The website (home page, roadmap, FAQ, our story and terms) is plain HTML in [`src/frontend/public/site`](src/frontend/public/site); change it there. [`next.config.js`](src/frontend/next.config.js) gives each page its address. The app itself is [`src/frontend/src/app/app/page.jsx`](src/frontend/src/app/app/page.jsx).
 
 ## Usage and examples
 

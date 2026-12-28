@@ -54,7 +54,7 @@ test('the menu has no route mode (one search for every ride): no Routes row, and
 });
 
 test('the route search sends no route mode', () => {
-    const page = readFileSync(new URL('../src/app/page.jsx', import.meta.url), 'utf8');
+    const page = readFileSync(new URL('../src/app/app/page.jsx', import.meta.url), 'utf8');
     assert.doesNotMatch(page, /route_mode|routeMode|ROUTE_MODE_KEY/);
     assert.match(page, /DataService\.RouteStream\(\{[^}]*region_id: kept\.region_id, \.\.\.settings/);
 });

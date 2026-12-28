@@ -32,7 +32,7 @@ const TEXTS = {
     terms: {
         title: 'Terms of Service',
         sections: [
-            ['What Cycleur is', 'Cycleur suggests cycling routes that fit the views you describe. It is a student project and still changing.'],
+            ['What Cycleur is', 'Cycleur suggests cycling routes that fit the views you describe. It is in early access and still changing.'],
             ['Routes are suggestions', 'Scenery scores come from a model reading aerial images, and traffic is a snapshot. Check the route, the road conditions and local rules before you ride, and always follow traffic laws.'],
             ['Your account', 'Keep your sign-in to yourself. You can delete your account and everything saved with it at any time.'],
             ['As is', 'The service is provided as is, without any warranty, and may be unavailable or change without notice.'],

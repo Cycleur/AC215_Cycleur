@@ -42,9 +42,11 @@ def call(path, body=None, signed_in=True):
         return error.code, error.read().decode()
 
 
-def test_home_page_opens():
+def test_the_site_and_the_app_open():
     status, page = call("/", signed_in=False)
-    assert status == 200 and "<html" in page
+    assert status == 200 and 'href="/app"' in page
+    status, page = call("/app", signed_in=False)
+    assert status == 200 and "/_next/" in page
 
 
 def test_the_frontend_reaches_the_api():

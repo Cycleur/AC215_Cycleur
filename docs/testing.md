@@ -128,7 +128,7 @@ all ten events, withdrawal and account deletion were checked by hand on Cloud Ru
 The test route (1.6 km) was chosen so that every cell it covers has a precomputed score. About 72% of the test region's
 cells have one; elsewhere a route requires the Model Service.
 
-The system test checks that the home page loads, that the frontend proxies to the API, that a route request streams
+The system test checks that the website and the app load, that the frontend proxies to the API, that a route request streams
 cell colours and ends with exactly one result containing the four route types, that a ride outside the region is
 rejected with 422 before streaming, and that unauthenticated requests receive 401.
 

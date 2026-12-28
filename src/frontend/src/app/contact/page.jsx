@@ -30,16 +30,14 @@ export default function Contact() {
                     {ADVISORS.map(name => <li key={name}>{name}</li>)}
                 </ul>
             </section>
-            {/* School and course credit in one ink; the shield is a CSS mask of public/seas-shield.png */}
-            <section className="info-school" aria-label="Harvard School of Engineering and Applied Sciences, Advanced Practical Data Science">
+            {/* School credit in one ink; the shield is a CSS mask of public/seas-shield.png */}
+            <section className="info-school" aria-label="Harvard School of Engineering and Applied Sciences">
                 <span className="info-school-shield" aria-hidden="true" />
                 <span className="info-school-rule" aria-hidden="true" />
                 <span className="info-school-names" aria-hidden="true">
                     <span className="info-school-harvard">Harvard</span>
                     <span className="info-school-seas">School of Engineering<br />and Applied Sciences</span>
                 </span>
-                <span className="info-school-rule" aria-hidden="true" />
-                <span className="info-school-course" aria-hidden="true">Advanced Practical<br />Data Science</span>
             </section>
         </InfoPage>
     );
