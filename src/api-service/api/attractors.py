@@ -51,39 +51,39 @@ def _via_nodes(graph: road_graph.Graph, nodes: np.ndarray, detour: np.ndarray) -
     return chosen
 
 
-def _simple(nodes: list[int], edges: list[int]) -> tuple[list[int], list[int]]:
-    """Cut the loops out of a route wherever it returns to a node, as when two legs cross or the second starts back
-    along the road the first arrived by."""
-    kept_nodes: list[int] = []
-    kept_edges: list[int] = []
-    place: dict[int, int] = {}
-    for i, node in enumerate(nodes):
-        if node in place:
-            at = place[node]
-            for dropped in kept_nodes[at + 1:]:
-                del place[dropped]
-            del kept_nodes[at + 1:]
-            del kept_edges[at:]
-        else:
-            place[node] = len(kept_nodes)
-            kept_nodes.append(node)
-            if i:
-                kept_edges.append(edges[i - 1])
-    return kept_nodes, kept_edges
+def simple(graph: road_graph.Graph, nodes: list[int], edges: list[int]) -> tuple[list[int], list[int]] | None:
+    """Cut the loops out of a route wherever it returns to a node, as when two legs cross. A loop stays where the ride needs
+    it, since going straight on would be a turn that is not allowed. None when the route makes such a turn after all."""
+    kept_nodes, kept_edges, seen = [nodes[0]], [], {nodes[0]}
+    for i, (edge, node) in enumerate(zip(edges, nodes[1:]), start=1):
+        kept_nodes.append(node)
+        kept_edges.append(edge)
+        if node in seen:
+            for at in [j for j, x in enumerate(kept_nodes[:-1]) if x == node]:
+                if at and i < len(edges):               # the turn left when the loop is cut
+                    before, after = kept_edges[at - 1], edges[i]
+                    if before == after or not road_graph.turns_allowed(graph, [kept_nodes[at - 1], node, nodes[i + 1]], [before, after]):
+                        continue
+                del kept_nodes[at + 1:], kept_edges[at:]
+                seen = set(kept_nodes)
+                break
+        seen.add(node)
+    return (kept_nodes, kept_edges) if road_graph.turns_allowed(graph, kept_nodes, kept_edges) else None
 
 
 def routes(graph: road_graph.Graph, s: int, t: int, allowed: np.ndarray, edge_mis: np.ndarray, limit_m: float,
-           max_via: int = MAX_VIA):
+           max_via: int = MAX_VIA, network: road_graph.Network | None = None):
     """Routes from node s to node t through a stretch of good road, over the allowed edges and at most limit_m long.
-    Returns [(nodes, edges, leg sensitivity)] through at most max_via via nodes; the caller drops duplicates."""
+    Returns [(nodes, edges, leg sensitivity)] through at most max_via via nodes; the caller drops duplicates.
+    `network` may pass a Network of the allowed edges that keeps s and t."""
     good = stretches(graph, good_edges(edge_mis, allowed))
     if not good:
         return []
     # One pair of shortest-path trees per sensitivity gives the ride through every via node
-    rides = {sensitivity: road_graph.Through(graph, graph.length * (1 + sensitivity * edge_mis), s, t, allowed)
+    network = network or road_graph.Network(graph, allowed, keep=(s, t))
+    rides = {sensitivity: road_graph.Through(network, graph.effort * (1 + sensitivity * edge_mis), s, t)
              for sensitivity in LEG_SENSITIVITIES}
-    shortest = rides[0.0]
-    detour = shortest.from_s + shortest.to_t           # the shortest ride through each node
+    detour = road_graph.Through(network, graph.length, s, t).cost         # the shortest ride through each node
     vias: list[int] = []
     for _, nodes in good:
         nodes = nodes[detour[nodes] <= limit_m]
@@ -97,11 +97,9 @@ def routes(graph: road_graph.Graph, s: int, t: int, allowed: np.ndarray, edge_mi
             continue
         for sensitivity, ride in rides.items():
             path = ride.path(via)
-            if path is None:
-                continue
-            nodes, edges = _simple(*path)
-            if len(edges) and graph.length[edges].sum() <= limit_m:
-                found.append((nodes, edges, sensitivity))
+            path = path and simple(graph, *path)
+            if path and path[1] and graph.length[path[1]].sum() <= limit_m:
+                found.append((*path, sensitivity))
     return found
 
 
@@ -134,18 +132,18 @@ def near_ride(graph: road_graph.Graph, anchors, ride_nodes, legs, allowed: np.nd
     lengths = [float(graph.length[leg].sum()) if len(leg) else 0.0 for leg in legs]
     total = sum(lengths)
     parts = leg_nodes(ride_nodes, legs)
+    whole = road_graph.Network(graph, allowed, keep=anchors)
     found = []
     for i, (a, b) in enumerate(zip(anchors[:-1], anchors[1:])):
         budget = limit_m - (total - lengths[i])
         if a == b or budget <= lengths[i]:
             continue
-        reach = road_graph.Through(graph, graph.length, int(a), int(b), allowed)
-        near = reach.from_s + reach.to_t <= budget                     # nodes on some way through this leg inside the limit
-        edges = allowed[near[graph.u[allowed]] & near[graph.v[allowed]]]
+        # The nodes on some way through this leg inside the limit, and the roads between them
+        near = road_graph.Through(whole, graph.length, int(a), int(b)).cost <= budget
+        network = road_graph.Network(graph, allowed[near[graph.u[allowed]] & near[graph.v[allowed]]], keep=(a, b))
         factor = 1.0 if factors is None else factors[i]
-        rides = {key: road_graph.Through(graph, cost * factor, int(a), int(b), edges) for key, cost in costs.items()}
-        first = next(iter(rides.values()))
-        detour = first.from_s + first.to_t
+        rides = {key: road_graph.Through(network, cost * factor, int(a), int(b)) for key, cost in costs.items()}
+        detour = next(iter(rides.values())).cost
         ranked = []                                                    # (cheapest ride through it, its via nodes to choose from)
         for _, nodes in good:
             nodes = nodes[near[nodes] & ~visited[nodes] & np.isfinite(detour[nodes])]
@@ -160,15 +158,14 @@ def near_ride(graph: road_graph.Graph, anchors, ride_nodes, legs, allowed: np.nd
         for via in vias[:max_via]:
             for key, ride in rides.items():
                 path = ride.path(via)
-                if path is None:
+                path = path and simple(graph, *path)
+                if not path or not path[1] or path[1] == list(legs[i]):
                     continue
-                nodes, edges_ = _simple(*path)
-                if not edges_ or edges_ == list(legs[i]):
-                    continue
-                length = total - lengths[i] + float(graph.length[edges_].sum())
+                nodes, edges = path
+                length = total - lengths[i] + float(graph.length[edges].sum())
                 if length <= limit_m:
                     new_legs = [list(leg) for leg in legs]
-                    new_legs[i] = edges_
+                    new_legs[i] = edges
                     new_parts = parts[:i] + [nodes] + parts[i + 1:]
                     found.append(([int(anchors[0])] + [x for part in new_parts for x in part[1:]],
                                   [e for leg in new_legs for e in leg], key, new_legs))
@@ -176,13 +173,13 @@ def near_ride(graph: road_graph.Graph, anchors, ride_nodes, legs, allowed: np.nd
 
 
 def through_legs(graph: road_graph.Graph, anchors, rides: dict, allowed: np.ndarray, edge_mis: np.ndarray, limit_m: float,
-                 max_via: int | None = None):
+                 max_via: int | None = None, network: road_graph.Network | None = None):
     """Variants of a ride through the anchors with one leg rerouted through a good stretch, each at most limit_m long.
     Returns [(nodes, edges, sensitivity, legs)].
 
     `rides` maps a sensitivity to the (nodes, legs) of the ride at that sensitivity, 0.0 being the base ride. The new leg
     comes from routes() at sensitivity s, and the other legs from rides[s], or from the base ride if there is none.
-    max_via is shared among the legs by length; None allows MAX_VIA per leg."""
+    max_via is shared among the legs by length; None allows MAX_VIA per leg. `network` is as in routes(), keeping all anchors."""
     base_nodes, base_legs = rides[0.0]
     lengths = [float(graph.length[leg].sum()) if len(leg) else 0.0 for leg in base_legs]
     total = sum(lengths)
@@ -192,7 +189,7 @@ def through_legs(graph: road_graph.Graph, anchors, rides: dict, allowed: np.ndar
         if a == b or budget <= lengths[i]:
             continue
         share = MAX_VIA if max_via is None else max(1, int(max_via * lengths[i] / max(total, 1e-9)))
-        for leg_nodes, leg_edges, sensitivity in routes(graph, int(a), int(b), allowed, edge_mis, budget, share):
+        for leg_nodes, leg_edges, sensitivity in routes(graph, int(a), int(b), allowed, edge_mis, budget, share, network=network):
             nodes, legs = rides.get(sensitivity, rides[0.0])
             parts, at = [], 0                     # nodes of each leg; legs meet at the anchors
             for leg in legs:

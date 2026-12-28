@@ -33,9 +33,10 @@ def test_lights_at_one_junction_count_once():
 
 
 def test_forbidden_and_only_turns():
+    """How the restrictions are read is in test_turns.py."""
     path = ([0, 1, 2, 3], [0, 1, 2])
     assert graph(restrictions=[(1, 1, 2, "no")]).conditions(*path)["restricted_turns"] == 1
-    assert graph(restrictions=[(1, 1, 9, "only")]).conditions(*path)["restricted_turns"] == 1
+    assert graph(restrictions=[(1, 1, 2, "no"), (2, 2, 3, "no")]).conditions(*path)["restricted_turns"] == 2
     assert graph(restrictions=[(1, 1, 2, "only"), (2, 1, 1, "no")]).conditions(*path)["restricted_turns"] == 0
     assert graph(restrictions=[(1, 1, 1, "no")]).conditions(*path)["restricted_turns"] == 0       # a U-turn rule
 

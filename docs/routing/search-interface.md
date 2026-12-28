@@ -27,7 +27,7 @@ result = route_search.search(graph, prep, X, weights, must_have, reference,
 |---|---|
 | `s`, `t` | Start and end nodes (the nearest nodes to the two points) |
 | `snap_m` | How far each point is from its node, in metres |
-| `base_nodes`, `base_edges`, `base_length` | The shortest route by length |
+| `base_nodes`, `base_edges`, `base_length` | The shortest route that keeps to one-way streets and turn restrictions; a metre where the bike must be walked counts like 4 (`road_graph.WALK_COST`) |
 | `max_detour` | The detour that is actually allowed, as a fraction of `base_length` (after the km cap) |
 | `allowed` | Edge ids inside the detour ellipse: every road that can lie on a route at most `(1 + max_detour) × base_length` long |
 | `cells` | Indexes into `graph.cell_list` of the H3 cells under `allowed`, nearest to the shortest route first. **These are exactly the cells that get scored.** |
@@ -73,7 +73,8 @@ Everything about **how** the routes are found:
 These rules are tested on every regression case with every preference, in `regression/invariants.py`:
 
 1. `shortest` is `prep`'s shortest route.
-2. Every route is one connected path from `prep.s` to `prep.t`, never visits a node twice, and its `length_m` is the sum of its edges.
+2. Every route is one connected path from `prep.s` to `prep.t`, and its `length_m` is the sum of its edges. It makes no turn
+   that is not allowed, and visits a node twice only to go round such a turn.
 3. **No option is longer than `(1 + prep.max_detour) × prep.base_length`.** This was bug 1, fixed in `route_search.search`.
 4. Options use only roads in `prep.allowed`. Cells outside the ellipse are never scored, so their colour is unknown.
 5. At most three options, named from `OPTION_NAMES`. `preferred`, when there are two or more options, is the best match.

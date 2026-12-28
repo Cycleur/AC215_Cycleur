@@ -102,13 +102,19 @@ class Pricer:
         return out
 
 
-def ride_path(network, graph: Graph, cost: np.ndarray, anchors, pricer: Pricer):
+def ride_path(network, graph: Graph, cost: np.ndarray, anchors, pricer: Pricer, stops: bool = True):
     """The ride through the anchor nodes in order: ((nodes, edges), legs) or None when a leg has no route. Every leg is the
-    cheapest route over `cost` times the penalty for the roads the earlier legs used. network.path(cost, a, b) finds a leg."""
+    cheapest route over `cost` times the penalty for the roads the earlier legs used. network.path(cost, a, b) finds a leg.
+
+    A rider who stops at an anchor may leave it in any direction. With stops=False, for corners that no one chose, the ride
+    goes on through them. Where that only works by turning round, as in a dead end, the way in and out is cut; None when
+    that leaves nothing or a turn that is not allowed."""
     nodes, edges, legs = [int(anchors[0])], [], []
     used = np.empty(0, dtype=np.int64)
     for a, b in zip(anchors[:-1], anchors[1:]):
-        path = network.path(cost if not len(used) else cost * pricer.factor(used), int(a), int(b))
+        price = cost if not len(used) else cost * pricer.factor(used)
+        path = network.path(price, int(a), int(b), after=edges[-1]) if edges and not stops else None
+        path = path or network.path(price, int(a), int(b))
         if path is None:
             return None
         leg = [int(e) for e in path[1]]
@@ -116,7 +122,27 @@ def ride_path(network, graph: Graph, cost: np.ndarray, anchors, pricer: Pricer):
         edges += leg
         legs.append(leg)
         used = np.concatenate([used, np.asarray(leg, dtype=np.int64)])
+    if not stops:
+        edges, nodes, leg_of = trim(edges, nodes, [k for k, leg in enumerate(legs) for _ in leg])
+        if not edges or not road_graph.turns_allowed(graph, nodes, edges):
+            return None
+        legs = [[e for e, k in zip(edges, leg_of) if k == i] for i in range(len(legs))]
     return (nodes, edges), legs
+
+
+def trim(edges, nodes, leg_of):
+    """Cut spurs, where a road is ridden and at once ridden back. Returns (edges, nodes, leg_of) without them."""
+    ke, kn, kl = [], [nodes[0]], []
+    for e, node, leg in zip(edges, nodes[1:], leg_of):
+        if ke and ke[-1] == e:
+            ke.pop()
+            kn.pop()
+            kl.pop()
+        else:
+            ke.append(e)
+            kn.append(node)
+            kl.append(leg)
+    return ke, kn, kl
 
 
 def shape(graph: Graph, pricer: Pricer, legs, nodes) -> tuple[float, float | None]:

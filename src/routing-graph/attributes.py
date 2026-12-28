@@ -1,10 +1,18 @@
-# What the road graph records about each street besides its shape, read from OpenStreetMap tags. A missing tag stays
-# missing (None): "not mapped" is not the same as "no". Used by build_graph.py; pure functions, unit-tested.
+# What the road graph records about each street besides its shape, and where bikes may not go, read from OpenStreetMap
+# tags. A missing tag stays missing (None): "not mapped" is not the same as "no". Used by build_graph.py; pure functions,
+# unit-tested.
 import json
 import math
+from typing import NamedTuple
 
 # Surfaces that are not sealed: rough or slow on a road bike
 UNPAVED = {"unpaved", "gravel", "fine_gravel", "dirt", "earth", "ground", "grass", "sand", "mud", "pebblestone", "woodchips", "compacted"}
+BIKES_MAY = {"yes", "designated", "permissive"}             # bicycle=... lets bikes in, whatever the other tags say
+CLOSED = {"no", "private", "permit", "residents"}           # access=... of a gate that is not open to everyone
+GATES = {"gate", "swing_gate", "lift_gate", "sliding_gate", "hampshire_gate", "chain"}
+TOO_NARROW = {"turnstile", "full-height_turnstile", "kissing_gate", "stile"}        # no bike fits through
+# A gate on one of these is not closed for good: it belongs to a drawbridge or an underpass
+MAIN_ROADS = {f"{kind}{link}" for kind in ("trunk", "primary", "secondary", "tertiary") for link in ("", "_link")}
 
 
 def present(value):
@@ -53,39 +61,68 @@ def bike_kind(highway, cycleway_values, bicycle) -> str | None:
     return None
 
 
-def oneway_flag(oneway, junction, bicycle_exception, cycleway_values) -> int:
-    """1: a bike may only ride from u to v. -1: only from v to u. 0: both ways (or bikes are exempt)."""
-    if bicycle_exception == "no" or any(str(v).startswith("opposite") for v in cycleway_values if present(v)):
+def oneway_flag(oneway, junction, bicycle_oneway, cycleway_values, lane_oneways=()) -> int:
+    """1: a bike may only ride from u to v. -1: only from v to u. 0: both ways.
+    bicycle_oneway is oneway:bicycle, which speaks for bikes alone. lane_oneways are the oneway tags of the bike lanes: a
+    lane against the street, or one for both directions, opens the street to bikes."""
+    if bicycle_oneway == "no" or any(str(v).startswith("opposite") for v in cycleway_values if present(v)):
         return 0
-    if str(oneway) == "-1":
-        return -1
-    if str(oneway) in ("yes", "true", "1") or (junction == "roundabout" and str(oneway) != "no"):
-        return 1
-    return 0
+    says = str(bicycle_oneway) if str(bicycle_oneway) in ("yes", "true", "1", "-1") else str(oneway)
+    direction = -1 if says == "-1" else int(says in ("yes", "true", "1") or (junction == "roundabout" and says != "no"))
+    return 0 if {"no", "-1" if direction == 1 else "yes"} & {str(v) for v in lane_oneways} else direction
+
+
+def bus_only(highway, bicycle) -> bool:
+    """A road built for buses, unless bikes are let in too."""
+    return highway in ("busway", "bus_guideway") and bicycle not in BIKES_MAY
+
+
+def closed_gate(tags: dict) -> bool:
+    """A gate that a rider cannot pass: marked as not open to everyone, locked, or too narrow for a bike."""
+    barrier, bicycle = tags.get("barrier"), tags.get("bicycle")
+    if barrier not in GATES | TOO_NARROW or bicycle in BIKES_MAY or bicycle == "dismount":
+        return False
+    return barrier in TOO_NARROW or bicycle in CLOSED or tags.get("access") in CLOSED or tags.get("locked") == "yes"
 
 
 def edge_attributes(row: dict) -> dict:
     """The attribute columns of one segment, from a pyrosm edge row given as a dict."""
     extra = tags_of(row.get("tags"))
-    cycleway = [row.get("cycleway")] + [extra.get(f"cycleway:{side}") for side in ("left", "right", "both")]
+    sides = ("left", "right", "both")
+    cycleway = [row.get("cycleway")] + [extra.get(f"cycleway:{side}") for side in sides]
+    lane_oneways = [extra.get(key) for key in ("cycleway:oneway", *(f"cycleway:{side}:oneway" for side in sides))]
     surface = row.get("surface")
     return dict(way_id=int(row["id"]) if present(row.get("id")) else -1,
                 maxspeed_mph=speed_mph(row.get("maxspeed")),
                 lit=lit_flag(row.get("lit")),
                 surface=str(surface) if present(surface) else None,
                 bike=bike_kind(row.get("highway"), cycleway, row.get("bicycle")),
-                oneway=oneway_flag(row.get("oneway"), row.get("junction"), row.get("oneway:bicycle"), cycleway))
+                oneway=oneway_flag(row.get("oneway"), row.get("junction"), row.get("oneway:bicycle"), cycleway, lane_oneways),
+                walk=int(row.get("bicycle") == "dismount"))
 
 
-def restriction(tags: dict, members: list[tuple[str, str, int]]) -> tuple[int, int, int, str] | None:
-    """A turn restriction as (from way, via node, to way, "no" | "only") from a relation's tags and
-    (type, role, id) members. None if it does not apply to bikes or is not a simple turn at one node."""
-    rule = str(tags.get("restriction", ""))
-    if tags.get("type") != "restriction" or not rule.startswith(("no_", "only_")) or "bicycle" in str(tags.get("except", "")):
-        return None
-    start = [i for kind, role, i in members if role == "from" and kind == "way"]
-    via = [i for kind, role, i in members if role == "via" and kind == "node"]
-    end = [i for kind, role, i in members if role == "to" and kind == "way"]
-    if len(start) != 1 or len(via) != 1 or len(end) != 1:
-        return None
-    return start[0], via[0], end[0], rule.split("_")[0]
+class Restriction(NamedTuple):
+    """A turn restriction from one street to another."""
+    from_way: int
+    via: int | None            # the node where the streets meet; None with streets in between
+    to_way: int
+    kind: str                  # "no": not this way. "only": no other way
+    via_ways: tuple = ()       # the streets in between, as on a divided road
+    hours: str | None = None   # when it holds, as OSM writes it; None: always
+
+
+def turn_restrictions(tags: dict, members: list[tuple[str, str, int]]) -> list[Restriction]:
+    """The turn restrictions of a relation, from its tags and (type, role, id) members: none when it does not apply to
+    bikes, forbids a turn only at a red light, or lacks a street."""
+    rule = str(tags.get("restriction:bicycle") or tags.get("restriction") or tags.get("restriction:conditional") or "")
+    rule, _, hours = rule.partition("@")                    # "no_left_turn @ (Mo-Fr 07:00-09:00)"
+    rule = rule.replace(" ", "")
+    if (tags.get("type") != "restriction" or not rule.startswith(("no_", "only_")) or "bicycle" in str(tags.get("except", ""))
+            or rule.endswith("_on_red") or rule == "only_u_turn"):
+        return []
+    ids = lambda role, kind: [i for k, r, i in members if (r, k) == (role, kind)]
+    nodes, ways = ids("via", "node"), ids("via", "way")
+    if len(nodes) != (0 if ways else 1):
+        return []
+    return [Restriction(come, nodes[0] if nodes else None, leave, rule.split("_")[0], tuple(ways), hours.strip(" ()") or None)
+            for come in ids("from", "way") for leave in ids("to", "way")]

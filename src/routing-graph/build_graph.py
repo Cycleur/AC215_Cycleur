@@ -7,11 +7,11 @@
 # Output folder (default ../api-service/data/graphs/<city>/):
 #   nodes.parquet         node (0..N-1), lon, lat, signal (traffic lights there)
 #   edges.parquet         u, v, length_m, highway, cells (list of H3 ids, in travel order), coords (flat lon,lat,lon,lat,...),
-#                         way_id, maxspeed_mph, lit, surface, bike, oneway (see attributes.py; empty = not mapped)
-#   restrictions.parquet  from_way, via (node), to_way, kind ("no" or "only"): turn restrictions
+#                         way_id, maxspeed_mph, lit, surface, bike, oneway, walk (see attributes.py; empty = not mapped)
+#   restrictions.parquet  from_way, via (node where the turn ends), to_way, kind ("no" or "only"), via_ways (streets in
+#                         between, mostly none), hours (when it holds; empty = always): turn restrictions
 #
-# Simplifications: the graph is undirected (one-way streets and turn restrictions are recorded but not obeyed by the
-# route search), and only the largest connected component is kept.
+# Roads for buses alone are left out, no road leads through a closed gate, and only the largest connected component is kept.
 import argparse
 import math
 from pathlib import Path
@@ -22,7 +22,7 @@ import pandas as pd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from attributes import edge_attributes, restriction, tags_of
+from attributes import MAIN_ROADS, bus_only, closed_gate, edge_attributes, tags_of, turn_restrictions
 
 CONFIG = Path(__file__).resolve().parents[1] / "data-collector" / "configs" / "1026_Full_data.yaml"
 
@@ -83,7 +83,7 @@ def read_network(pbf, bbox, network_type="cycling"):
     return nodes, edges, read_restrictions(osm)
 
 
-# Turn restrictions from the relations pyrosm read: (from way, via OSM node, to way, "no" | "only")
+# Turn restrictions from the relations pyrosm read, with OSM's node and way numbers (attributes.Restriction)
 def read_restrictions(osm):
     if getattr(osm, "_relations", None) is None:
         osm._read_pbf()          # private to pyrosm (0.19): its public reader drops relations without a shape
@@ -92,14 +92,53 @@ def read_restrictions(osm):
     found = []
     for tags, members in zip(relations["tags"], relations["members"]):
         parts = zip(members["member_type"], members["member_role"], members["member_id"])
-        rule = restriction(tags_of(tags), [(text(t), text(r), int(i)) for t, r, i in parts])
-        if rule:
-            found.append(rule)
+        found += turn_restrictions(tags_of(tags), [(text(t), text(r), int(i)) for t, r, i in parts])
     return found
 
 
+# Closed gates cut the road: each road that ends at one gets its own copy of the gate's node, so both sides can be reached
+# and nothing leads through. Gates on main roads are left alone (MAIN_ROADS).
+def cut_at_closed_gates(nodes, edges):
+    if "tags" not in nodes:
+        return nodes, edges
+    shut = nodes.id[[closed_gate(tags_of(t)) for t in nodes["tags"]]]
+    main = edges[edges.highway.isin(MAIN_ROADS)]
+    shut = set(shut) - set(main.u) - set(main.v)
+    if not shut:
+        return nodes, edges
+    at_gate = {end: np.flatnonzero(edges[end].isin(shut)) for end in ("u", "v")}
+    gates = np.concatenate([edges[end].to_numpy()[rows] for end, rows in at_gate.items()])
+    copies = nodes.drop_duplicates("id").set_index("id").loc[gates].reset_index()
+    copies["id"] = -1 - np.arange(len(gates))                        # OSM numbers its nodes from 1 up
+    edges = edges.copy()
+    for end, new in zip(("u", "v"), np.split(copies["id"].to_numpy(), [len(at_gate["u"])])):
+        edges.iloc[at_gate[end], edges.columns.get_loc(end)] = new
+    return pd.concat([nodes, copies], ignore_index=True), edges
+
+
+# The restrictions between streets of the graph, as a table with the graph's own node numbers. `number` maps OSM's. An
+# "only" rule also counts when it leads into a road the graph leaves out: no street there may be taken by bike.
+def restriction_table(rules, out_edges, number):
+    named = {w for rule in rules for w in (rule.from_way, rule.to_way, *rule.via_ways)}
+    nodes_of = {}
+    for row in out_edges.loc[out_edges.way_id.isin(named), ["way_id", "u", "v"]].itertuples(index=False):
+        nodes_of.setdefault(row.way_id, set()).update((row.u, row.v))
+    rows = []
+    for rule in rules:
+        leaves_graph = rule.kind == "only" and not rule.via_ways and rule.to_way not in nodes_of
+        if not nodes_of.keys() >= {rule.from_way, *rule.via_ways} | (set() if leaves_graph else {rule.to_way}):
+            continue
+        via = number.get(rule.via) if rule.via is not None else min(nodes_of[rule.via_ways[-1]] & nodes_of[rule.to_way], default=None)
+        if via is not None:
+            rows.append((rule.from_way, via, rule.to_way, rule.kind, list(rule.via_ways), rule.hours))
+    return pd.DataFrame(rows, columns=["from_way", "via", "to_way", "kind", "via_ways", "hours"])
+
+
 def build_graph(nodes, edges, h3_res=10, step_m=40.0, restrictions=()):
-    edges = edges[edges.geometry.notna() & edges.u.isin(nodes.id) & edges.v.isin(nodes.id) & (edges.u != edges.v)].reset_index(drop=True)
+    edges = edges[edges.geometry.notna() & edges.u.isin(nodes.id) & edges.v.isin(nodes.id) & (edges.u != edges.v)]
+    bicycle = edges["bicycle"] if "bicycle" in edges else [None] * len(edges)
+    edges = edges[[not bus_only(highway, bike) for highway, bike in zip(edges.highway, bicycle)]].reset_index(drop=True)
+    nodes, edges = cut_at_closed_gates(nodes, edges)
     index = {osm_id: i for i, osm_id in enumerate(pd.unique(np.concatenate([edges.u.values, edges.v.values])))}
     u = edges.u.map(index).to_numpy()
     v = edges.v.map(index).to_numpy()
@@ -125,12 +164,11 @@ def build_graph(nodes, edges, h3_res=10, step_m=40.0, restrictions=()):
                          **edge_attributes(row)))
     out_edges = pd.DataFrame(rows)
     out_edges["lit"] = out_edges["lit"].astype("Int8")
-    out_edges["oneway"] = out_edges["oneway"].astype("int8")
+    for name in ("oneway", "walk"):
+        out_edges[name] = out_edges[name].astype("int8")
 
-    ways = set(out_edges.way_id)
-    turns = [(a, number[via], b, kind) for a, via, b, kind in restrictions if via in number and a in ways and b in ways]
     info = dict(osm_edges=len(edges), dropped_by_component=int((~keep_edge).sum()), signals=int(out_nodes.signal.sum()),
-                restrictions=pd.DataFrame(turns, columns=["from_way", "via", "to_way", "kind"]))
+                restrictions=restriction_table(restrictions, out_edges, number))
     return out_nodes, out_edges, info
 
 
@@ -161,7 +199,8 @@ def main():
     print(f"graph: {len(out_nodes):,} nodes, {len(out_edges):,} edges, {out_edges.length_m.sum() / 1000:.1f} km; {info}")
     km = out_edges.length_m.sum()
     mapped = {name: f"{out_edges.length_m[out_edges[name].notna()].sum() / km:.0%}" for name in ("maxspeed_mph", "lit", "surface", "bike")}
-    print(f"mapped by length: {mapped}; one-way {out_edges.length_m[out_edges.oneway != 0].sum() / km:.0%}; turn restrictions {len(turns)}")
+    print(f"mapped by length: {mapped}; one-way {out_edges.length_m[out_edges.oneway != 0].sum() / km:.0%}; "
+          f"walk the bike {out_edges.length_m[out_edges.walk == 1].sum() / km:.1%}; turn restrictions {len(turns)}")
     print(f"wrote {out}/")
 
 

@@ -71,4 +71,4 @@ class Sights:
         total = sum(abs(a[0] - mean) * a[3] for a in around)
         if total <= 0 or math.hypot(east, north) / total < MIN_PULL:
             return None
-        return round(math.degrees(math.atan2(east, north)) % 360, 1)
+        return round(math.degrees(math.atan2(east, north)), 1) % 360      # rounded first: 359.97 is north again, not 360

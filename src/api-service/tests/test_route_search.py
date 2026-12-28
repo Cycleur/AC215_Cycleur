@@ -7,6 +7,7 @@ from scipy.sparse import csr_matrix
 from api import road_graph, route_search
 from api.schemas import DIMENSION_NAMES
 from api.road_graph import Graph, NoRouteError
+from tests.graphs import literal_route
 
 # Toy graph: S=0 A=1 B=2 C=3 D=4. Shortest S->D is S-B-A-D (8).
 # Detours: S-B-C-D is 10 (+25 %), S-A-D is 11 (+37.5 %).
@@ -88,10 +89,11 @@ def test_network_is_reused_with_other_costs():
     assert road_graph.Network(g, []).path(g.length, 0, 4) is None
 
 
-def _random_graph(rng, size=6, split=3, parallel=8, loops=3, one_way=0.0):
+def _random_graph(rng, size=6, split=3, parallel=8, loops=3, one_way=0.0, rules=0):
     """A grid whose roads are cut into chains of up to `split` pieces, with parallel roads and loops. one_way: the share of
-    roads that are one-way streets (half of them the other way round)."""
-    u, v, xy = [], [], {}
+    roads that are one-way streets (half of them the other way round). rules: turn restrictions, a third of them over a
+    street in between, a quarter of the "only" kind."""
+    u, v, way, xy = [], [], [], {}
     node = lambda i, j: i * size + j
     for i in range(size):
         for j in range(size):
@@ -103,6 +105,7 @@ def _random_graph(rng, size=6, split=3, parallel=8, loops=3, one_way=0.0):
                 if i + di >= size or j + dj >= size or rng.random() < 0.15:
                     continue
                 a, pieces = node(i, j), int(rng.integers(1, split + 1))
+                way += [len(u)] * pieces
                 for k in range(1, pieces):                       # nodes with two roads
                     xy[nxt] = (i + di * k / pieces, j + dj * k / pieces)
                     u.append(a), v.append(nxt)
@@ -110,35 +113,63 @@ def _random_graph(rng, size=6, split=3, parallel=8, loops=3, one_way=0.0):
                 u.append(a), v.append(node(i + di, j + dj))
     for _ in range(parallel):
         k = int(rng.integers(len(u)))
-        u.append(v[k]), v.append(u[k])
+        u.append(v[k]), v.append(u[k]), way.append(len(u))
     for _ in range(loops):
         k = int(rng.integers(nxt))
-        u.append(k), v.append(k)
+        u.append(k), v.append(k), way.append(len(u))
     lon = np.array([xy[k][0] for k in range(nxt)]) * 0.001
     lat = 42 + np.array([xy[k][1] for k in range(nxt)]) * 0.001
     m = len(u)
     attributes = None
     if one_way:
         attributes = {"oneway": rng.choice([0, 1, -1], size=m, p=[1 - one_way, one_way / 2, one_way / 2]).astype(np.int8)}
-    return Graph(lon, lat, np.array(u), np.array(v), rng.uniform(1, 10, m), [["c"]] * m, [[0, 0, 0, 0]] * m, attributes=attributes)
+    restrictions = []
+    if rules:
+        attributes = {**(attributes or {}), "way_id": np.array(way)}
+        at = [sorted({w for a, b, w in zip(u, v, way) if x in (a, b)}) for x in range(size * size)]      # streets of each corner
+        ends = lambda w: [x for x in range(size * size) if w in at[x]]
+        while len(restrictions) < rules:
+            x = int(rng.integers(size * size))
+            if len(at[x]) < 2:
+                continue
+            come, leave = (int(w) for w in rng.choice(at[x], 2, replace=False))
+            kind, over = "only" if rng.random() < 0.25 else "no", None
+            if rng.random() < 0.33 and (across := [y for y in ends(leave) if y != x and len(at[y]) > 1]):
+                x, over = across[0], [leave]
+                leave = int(rng.choice([w for w in at[x] if w != over[0]]))
+            restrictions.append((come, x, leave, kind, over))
+    return Graph(lon, lat, np.array(u), np.array(v), rng.uniform(1, 10, m), [["c"]] * m, [[0, 0, 0, 0]] * m, attributes=attributes,
+                 restrictions=tuple(restrictions))
 
 
-def test_merged_chains_give_the_routes_of_the_full_graph():
+@pytest.mark.parametrize("one_way, rules", [(0.0, 0), (0.1, 0), (0.3, 0), (0.6, 0), (0.0, 25), (0.3, 25)])
+def test_the_cheapest_route_is_the_one_a_slow_literal_search_finds(one_way, rules):
     rng = np.random.default_rng(7)
-    for _ in range(20):
-        g = _random_graph(rng)
-        edges = np.flatnonzero(rng.random(g.m) < 0.9)
-        for _ in range(10):
-            s, t = (int(x) for x in rng.integers(g.n, size=2))
+    found = 0
+    for _ in range(12):
+        g = _random_graph(rng, size=5, one_way=one_way, rules=rules)
+        edges = np.flatnonzero(rng.random(g.m) < 0.95)
+        for _ in range(5):
+            s, t = (int(x) for x in rng.choice(g.n, size=2, replace=False))
             cost = g.length * rng.uniform(1, 5, g.m)
             if rng.random() < 0.3:
-                cost[rng.integers(g.m, size=5)] = 0.0           # clamped to 1e-6, as in the matrices
+                cost[rng.integers(g.m, size=5)] = 0.0           # clamped to 1e-6
             network = road_graph.Network(g, edges, keep=(s, t))
-            expected = road_graph.shortest_path(g, cost, s, t, edges)
-            assert network.path(cost, s, t) == expected
-            assert road_graph.Network(g, edges).path(cost, s, t) == expected        # s, t inside a chain: kept on demand
-            if expected is not None:
-                assert network.path(cost, s, t, road_graph.route_cost(cost, expected[1])) == expected
+            expected, route = literal_route(g, cost, s, t, edges), network.path(cost, s, t)
+            assert road_graph.Network(g, edges).path(cost, s, t) == route            # s, t inside a chain: kept on demand
+            assert (route is None) == (expected is None)
+            if route is not None:
+                found += 1
+                assert np.maximum(cost[route[1]], 1e-6).sum() == pytest.approx(expected)
+                assert _joined_up(g, route, s, t) and _ridden_against(g, route) == 0 and road_graph.turns_allowed(g, *route)
+                assert network.path(cost, s, t, road_graph.route_cost(cost, route[1])) == route
+    assert found >= 10
+
+
+def _joined_up(g, route, s, t) -> bool:
+    """Whether a route's edges join its nodes one after the other, from s to t."""
+    nodes, edges = route
+    return (nodes[0], nodes[-1]) == (s, t) and all({int(g.u[k]), int(g.v[k])} == {p, q} for k, p, q in zip(edges, nodes, nodes[1:], strict=False))
 
 
 def test_matrix_keeps_what_a_sort_by_pair_and_cost_keeps():
@@ -619,29 +650,6 @@ def test_the_ellipse_keeps_the_roads_of_allowed_routes_only():
     mask = road_graph.ellipse_mask(g, dist_s, dist_t, float(g.length[base[1]].sum()), 0.5)
     # base S-A-D = 11, limit 16.5. S-A-B-C-D = 15 is allowed; S-B (only B -> S) is on no route from S to D that short
     assert mask.tolist() == [True, False, True, True, True, True]
-
-
-def test_merged_chains_give_the_routes_of_the_full_graph_with_one_way_streets():
-    rng = np.random.default_rng(17)
-    found = 0
-    for share in (0.1, 0.3, 0.6):
-        for _ in range(15):
-            g = _random_graph(rng, one_way=share)
-            edges = np.flatnonzero(rng.random(g.m) < 0.9)
-            for _ in range(10):
-                s, t = (int(x) for x in rng.integers(g.n, size=2))
-                cost = g.length * rng.uniform(1, 5, g.m)
-                if rng.random() < 0.3:
-                    cost[rng.integers(g.m, size=5)] = 0.0
-                expected = road_graph.shortest_path(g, cost, s, t, edges)
-                assert road_graph.Network(g, edges, keep=(s, t)).path(cost, s, t) == expected
-                assert road_graph.Network(g, edges).path(cost, s, t) == expected
-                if expected is not None:
-                    found += 1
-                    assert _ridden_against(g, expected) == 0
-                    bound = road_graph.route_cost(cost, expected[1])
-                    assert road_graph.Network(g, edges, keep=(s, t)).path(cost, s, t, bound) == expected
-    assert found > 100
 
 
 def test_one_way_matrix_keeps_the_cheapest_edge_of_each_direction():

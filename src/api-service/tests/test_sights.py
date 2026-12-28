@@ -33,6 +33,13 @@ def test_it_looks_toward_the_water():
     assert facing is not None and abs(facing - 90) < 25
 
 
+def test_north_is_0_and_never_360():
+    """359.97 rounds to 360, which the API refuses."""
+    for tilt in np.linspace(-0.0001, 0.0001, 41):
+        graph, cells, X = around(lambda c: 0.5 + (h3.cell_to_latlng(c)[0] - LAT) * 50 + (h3.cell_to_latlng(c)[1] - LON) * tilt * 1e4)
+        assert 0 <= Sights(graph, cells, X, wants_water(), REFERENCE).facing(LON, LAT) < 360
+
+
 def test_no_direction_when_nothing_stands_out_or_nothing_is_wanted():
     graph, cells, X = around(lambda c: 0.6)
     assert Sights(graph, cells, X, wants_water(), REFERENCE).facing(LON, LAT) is None              # the same all round

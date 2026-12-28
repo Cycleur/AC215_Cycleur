@@ -1,6 +1,7 @@
 """Preference-aware route search on the road graph.
 prepare() needs no preference or scores, so cells are scored while Gemini reads the text. search() costs each edge
 length x (1 + s x mismatch) and sweeps s; up to three distinct options are offered, each longer one fitting better.
+Where bikes must be walked, a metre costs more (Graph.effort) and fits no preference, so routes mostly go round it.
 """
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -111,11 +112,12 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
     s, s_m, t, t_m = road_graph.snap_points(graph, start, end)          # too_far_from_road beyond MAX_SNAP_M
     if s == t:
         raise _need_loop_length()
-    shared = graph
-    graph = ride = road_graph.walking(graph, s, t)                       # a few metres against a one-way street at either end
-    base, dist_s = road_graph.shortest_tree(graph, s, t)                 # the route and the distances from s: one Dijkstra
+    graph = road_graph.walking(graph, s, t)                              # a few metres with the bike in hand at either end
+    base, dist_s = road_graph.shortest_tree(graph, s, t)                 # the route and the distances from s
     if base is None:
         raise NoRouteError("No road connects the start and the destination.", "not_connected")
+    if not road_graph.turns_allowed(graph, *base):                       # the turn restrictions leave no way at all
+        graph = road_graph.ignoring_turns(graph)
     base_length = float(graph.length[base[1]].sum())
     max_detour = detour_limit(base_length, max_detour, max_extra_m)
     reach = (1 + max_detour) * base_length                  # no node farther than this from s or t can be on an allowed route
@@ -123,26 +125,13 @@ def prepare(graph: Graph, start: tuple[float, float], end: tuple[float, float], 
     ellipse = road_graph.ellipse_mask(graph, dist_s, road_graph.distances(graph, t, reach, reverse=True), base_length, max_detour)
     allowed = np.flatnonzero(ellipse)
     cells = _nearest_first(graph, graph.edge_cells(allowed), graph.route_coords(*base))
-    if ride is not shared:
-        road_graph.release(ride)                                         # the matrices are only needed up to here
+    road_graph.release(graph)                                            # the matrices are only needed up to here
     return Prepared(s, t, (s_m, t_m), base[0], base[1], base_length, allowed, cells, max_detour, graph=graph)
 
 
 def _need_loop_length() -> NoRouteError:
     return NoRouteError("The start and the end are the same place. Say how far you want to ride, or add a stop, to get a loop.",
                         "need_loop_length")
-
-
-class _Plain:
-    """road_graph.shortest_path over fixed edges, shaped like Network.path (for the base route of a ride through points)."""
-
-    def __init__(self, graph: Graph, edge_ids):
-        self.graph, self.ids = graph, np.asarray(edge_ids, dtype=np.int64)
-
-    def path(self, cost, a, b, bound=np.inf):
-        if a == b:
-            return [a], []
-        return road_graph.shortest_path(self.graph, cost, a, b, self.ids)
 
 
 def prepare_through(graph: Graph, points, max_detour: float | None = None, max_extra_m: float | None = None) -> Prepared:
@@ -157,7 +146,7 @@ def prepare_through(graph: Graph, points, max_detour: float | None = None, max_e
     shared = graph
     pairs = list(zip(nodes[:-1], nodes[1:]))
     for step in road_graph.WALK_STEPS:            # walk farther from a point inside a one-way maze until the legs connect
-        graph = ride = road_graph.walking(shared, s, t, step * road_graph.WALK_M, via=nodes[1:-1])
+        graph = road_graph.walking(shared, s, t, step * road_graph.WALK_M, via=nodes[1:-1])
         plain, forward, bases = [], [], []
         for a, b in pairs:
             if a == b:
@@ -169,10 +158,11 @@ def prepare_through(graph: Graph, points, max_detour: float | None = None, max_e
             plain.append(float(graph.length[base[1]].sum())), forward.append(dist), bases.append(base)
         else:
             break
-        if ride is not shared:
-            road_graph.release(ride)
+        road_graph.release(graph)
     else:
         raise NoRouteError("No road connects these points.", "not_connected")
+    if not all(road_graph.turns_allowed(graph, *base) for base in bases):      # the turn restrictions leave a leg no way at all
+        graph = road_graph.ignoring_turns(graph)
     total = sum(plain)
     if not total:                                                # every point snaps to the same node
         raise _need_loop_length()
@@ -186,7 +176,7 @@ def prepare_through(graph: Graph, points, max_detour: float | None = None, max_e
         return np.flatnonzero(mask)
 
     around = region(lambda p: 2 * p + 1000.0)                    # roomy enough for the base ride
-    made = loops.ride_path(_Plain(graph, around), graph, graph.length, nodes, loops.Pricer(graph, around, nodes))
+    made = loops.ride_path(road_graph.Network(graph, around, keep=nodes), graph, graph.effort, nodes, loops.Pricer(graph, around, nodes))
     if made is None:                                              # cannot happen, since the plain legs lie inside it
         made = (([nodes[0]] + [x for n, _ in bases for x in n[1:]], [e for _, es in bases for e in es]), [list(es) for _, es in bases])
     (base_nodes, base_edges), legs = made
@@ -197,8 +187,7 @@ def prepare_through(graph: Graph, points, max_detour: float | None = None, max_e
     pricer = loops.Pricer(graph, allowed, nodes)
     base_shape = loops.shape(graph, pricer, legs, base_nodes)
     cells = _nearest_first(graph, graph.edge_cells(allowed), graph.route_coords(base_nodes, base_edges))
-    if ride is not shared:
-        road_graph.release(ride)
+    road_graph.release(graph)
     return Prepared(s, t, snap_m, base_nodes, base_edges, base_length, allowed, cells, max_detour, graph=graph,
                     anchors=tuple(nodes), base_legs=tuple(tuple(leg) for leg in legs), base_shape=base_shape)
 
@@ -225,8 +214,8 @@ def _place_loops(graph: Graph, s: int, allowed: np.ndarray, edge_mis: np.ndarray
 def _cleaned(graph: Graph, roads: place_loops.Roads, c: Candidate, edge_mis: np.ndarray) -> Candidate:
     """c without its spurs and tails, as a new Candidate, or c itself when nothing is cut.
     The close share is kept, since loops.shape measures it between legs that a cut no longer has; roundness is re-measured."""
-    edges, nodes, _ = place_loops.trim(c.edges, c.nodes, [0] * len(c.edges))
-    if not edges:
+    edges, nodes, _ = loops.trim(c.edges, c.nodes, [0] * len(c.edges))
+    if not edges or not road_graph.turns_allowed(graph, nodes, edges):
         return c
     roundness = c.roundness
     cut_nodes, cut_edges = place_loops.untail(graph, roads, nodes, edges)
@@ -266,8 +255,7 @@ def prepare_loop(graph: Graph, start: tuple[float, float], loop_m: float) -> Pre
     The base route is the roundest at s = 0 with about the right length that does not run close to itself. When no polygon
     has the length, as with water or a barrier around the start, it is a loop through places spread over the area."""
     s, s_m, _, _ = road_graph.snap_points(graph, start, start)
-    shared = graph
-    graph = ride = road_graph.walking(graph, s, s)
+    graph = road_graph.walking(graph, s, s)
     sx, sy = graph.lon[s] * graph.kx, graph.lat[s] * graph.ky
     near = np.array(graph.tree.query_ball_point([sx, sy], loops.search_radius(loop_m)), dtype=np.int64)
     inside = np.zeros(graph.n, bool)
@@ -279,12 +267,10 @@ def prepare_loop(graph: Graph, start: tuple[float, float], loop_m: float) -> Pre
     pricer = loops.Pricer(graph, allowed)
     zero = {}
     for anchors in rides:
-        made = loops.ride_path(network, graph, graph.length, anchors, pricer.for_anchors(anchors))
+        made = loops.ride_path(network, graph, graph.effort, anchors, pricer.for_anchors(anchors), stops=False)
         if made is not None:
             path, legs = made
             zero[anchors] = (path, legs, loops.shape(graph, pricer.for_anchors(anchors), legs, path[0]))
-    if not zero:
-        raise NoRouteError("No loop starts here.", "not_connected")
     scored = []
     for anchors, (path, legs, (close, roundness)) in zero.items():
         c = Candidate(path[0], path[1], float(graph.length[path[1]].sum()), 1.0, close=close, roundness=roundness)
@@ -298,14 +284,15 @@ def prepare_loop(graph: Graph, start: tuple[float, float], loop_m: float) -> Pre
                 or [c for c in made if loop_ok(c, loop_m, strict=False)])
         ok = [(c, c.anchors, (tuple(c.edges),)) for c in fits]
         scored += [(c, c.anchors, (tuple(c.edges),)) for c in made]
+    if not scored:
+        raise NoRouteError("No loop starts here.", "not_connected")
     if not ok:              # water, a dead end or a barrier around the start: every direction gives a loop of another length
         nearest = min((x[0].length_m for x in scored), key=lambda m: abs(m / loop_m - 1))
         raise NoRouteError(f"No loop of about {loop_m / 1000:.0f} km starts here; the closest one is {nearest / 1000:.0f} km. "
                            "Try another length or start.", "no_loop", loop_m=round(loop_m), closest_m=round(nearest))
     best, anchors, legs = max(ok, key=lambda x: ((x[0].roundness or 0.0) * (1 - (x[0].close or 0.0)), -abs(x[0].length_m / loop_m - 1)))
     cells = _nearest_first(graph, graph.edge_cells(allowed), graph.route_coords(best.nodes, best.edges))
-    if ride is not shared:
-        road_graph.release(ride)
+    road_graph.release(graph)
     return Prepared(s, s, (s_m, s_m), best.nodes, best.edges, best.length_m, allowed, cells, (1 + loops.LOOP_TOLERANCE) / (1 - loops.LOOP_TOLERANCE) - 1, graph=graph,
                     anchors=anchors, base_legs=tuple(tuple(leg) for leg in legs), base_shape=(best.close, best.roundness),
                     rides=tuple(zero), loop_m=loop_m, network=network, pricer=pricer, zero=zero)
@@ -364,9 +351,11 @@ def cell_mismatch(X: np.ndarray, direction: np.ndarray, must_have: list[int], re
 
 
 def edge_mismatch(graph: Graph, cell_mis: np.ndarray) -> np.ndarray:
-    """Mean mismatch of the cells under each edge. cell_mis is indexed like graph.cell_list (NaN = unscored)."""
+    """Mean mismatch of the cells under each edge, 1 where the bike must be walked: no wish is for that. cell_mis is
+    indexed like graph.cell_list (NaN = unscored)."""
     values = np.where(np.isnan(cell_mis), MISSING_MISMATCH, cell_mis)[graph.flat]
-    return np.add.reduceat(values, graph.ptr[:-1]) / np.diff(graph.ptr)
+    mean = np.add.reduceat(values, graph.ptr[:-1]) / np.diff(graph.ptr)
+    return mean if graph.walked is None else np.where(graph.walked, 1.0, mean)
 
 
 # Routes.
@@ -375,6 +364,12 @@ def _candidate(graph: Graph, path, edge_mis: np.ndarray, sensitivity: float = 0.
     nodes, edges = path
     length = float(graph.length[edges].sum())
     return Candidate(nodes, edges, length, float(1 - (graph.length[edges] * edge_mis[edges]).sum() / length), sensitivity)
+
+
+def _ridden_twice(legs) -> int:
+    """Roads ridden twice within a leg, as when a ride goes round a block and back to get past a turn that is not allowed.
+    An option never does that more often than the shortest route has to."""
+    return sum(len(leg) - len(set(leg)) for leg in legs)
 
 
 def recommend(intensity: float, available: list[str]) -> str:
@@ -510,7 +505,7 @@ def _alternatives(graph: Graph, prep: Prepared, edge_mis: np.ndarray, taken: lis
     if path_fn is None:
         network = network or road_graph.Network(graph, prep.allowed, keep=(prep.s, prep.t))
     limit = (1 + prep.max_detour) * prep.base_length + 1e-6
-    base_cost = graph.length * (1 + ALTERNATIVE_SENSITIVITY * edge_mis)
+    base_cost = graph.effort * (1 + ALTERNATIVE_SENSITIVITY * edge_mis)
     used = np.zeros(graph.m)                                     # how many routes taken so far use each edge
     for c in taken:
         used[c.edges] += 1
@@ -547,7 +542,7 @@ def _sweep(graph: Graph, network: road_graph.Network, prep: Prepared, edge_mis: 
     paths, routes = [None] * n, list(known)
 
     def at(i):
-        cost = graph.length * (1 + SENSITIVITIES[i] * edge_mis) if base is None else base + SENSITIVITIES[i] * slope
+        cost = graph.effort * (1 + SENSITIVITIES[i] * edge_mis) if base is None else base + SENSITIVITIES[i] * slope
         paths[i] = network.path(cost, prep.s, prep.t, _bound(cost, routes))
         if paths[i] is not None:
             routes.append(paths[i][1])
@@ -625,14 +620,20 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
 
     # The cheapest route for every sensitivity, all over the same edges (one Network); identical routes are kept once.
     found = {tuple(shortest.edges): shortest}
-    path_fn = legs_of = accept = fill_ins = None
+    path_fn = legs_of = fill_ins = None
+    twice = _ridden_twice(prep.base_legs or [shortest.edges])
     too_close = np.inf
     limit = (1 + prep.max_detour) * prep.base_length + 1e-6
+
+    def sound(c):           # an option can only be shorter than the shortest route by walking the bike farther
+        return c.length_m >= shortest.length_m - 1e-6 and _ridden_twice(legs_of[id(c.edges)] if legs_of else [c.edges]) <= twice
 
     # The ellipse keeps every road within reach of a route inside the limit, not every way of joining them: at a high s a
     # route can wander from road to road and end up longer than the limit. Such routes are never offered.
     def improves(c):
-        return c.match > shortest.match + MIN_GAIN and c.length_m <= limit and (c.close or 0.0) <= too_close
+        return c.match > shortest.match + MIN_GAIN and c.length_m <= limit and (c.close or 0.0) <= too_close and sound(c)
+
+    accept = sound
 
     if prep.anchors:        # a ride through points: its legs one after the other (loops.ride_path), no bisection
         network = prep.network or road_graph.Network(graph, prep.allowed, keep=prep.anchors)
@@ -654,7 +655,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
 
         rides = {0.0: (list(shortest.nodes), [list(leg) for leg in prep.base_legs])}    # s -> the ride at s and its legs
         for s in RIDE_SENSITIVITIES:
-            path = path_fn(graph.length * (1 + s * edge_mis))
+            path = path_fn(graph.effort * (1 + s * edge_mis))
             if path is None:
                 continue
             rides[s] = (list(path[0]), [list(leg) for leg in legs_of[id(path[1])]])
@@ -662,7 +663,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
                 found[tuple(path[1])] = with_shape(_candidate(graph, path, edge_mis, s))
         # a route that runs along itself (the way back is the way out) is not offered, unless the base ride does so as well
         too_close = max(loops.MAX_CLOSE, (shortest.close or 0.0) + 0.05)
-        accept = lambda c: with_shape(c).close <= too_close
+        accept = lambda c: with_shape(c).close <= too_close and sound(c)
         if USE_ATTRACTORS:
             long_ride = prep.max_detour <= SHORT_OPTIONS_MIN_DETOUR
             if add_alternatives and not long_ride:
@@ -673,7 +674,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
                 for c in fill_ins:
                     found.setdefault(tuple(c.edges), c)
             for nodes, edges, s, legs in attractors.through_legs(graph, prep.anchors, rides, prep.allowed, edge_mis, limit,
-                                                                 LONG_RIDE_MAX_VIA if long_ride else None):
+                                                                 LONG_RIDE_MAX_VIA if long_ride else None, network=network):
                 if tuple(edges) not in found:
                     c = _candidate(graph, (nodes, edges), edge_mis, s)
                     legs_of[id(c.edges)] = legs
@@ -685,7 +686,7 @@ def search(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, mus
                 found[tuple(path[1])] = _candidate(graph, path, edge_mis, s)
         if USE_ATTRACTORS:
             # The sweep never goes out of its way to the few roads that fit, so routes through them are made apart
-            for nodes, edges, s in attractors.routes(graph, prep.s, prep.t, prep.allowed, edge_mis, limit):
+            for nodes, edges, s in attractors.routes(graph, prep.s, prep.t, prep.allowed, edge_mis, limit, network=network):
                 if tuple(edges) not in found:
                     found[tuple(edges)] = _candidate(graph, (nodes, edges), edge_mis, s)
 
@@ -821,7 +822,7 @@ def original_route(graph: Graph, prep: Prepared, coords, edge_mis: np.ndarray, p
             middles.append(xy[len(xy) // 2] if len(xy) > 2 else xy.mean(axis=0))
         dist, _ = cKDTree(points).query(np.asarray(middles) * [graph.kx, graph.ky], distance_upper_bound=ON_ROUTE_M + 1)
         on[edges[dist <= ON_ROUTE_M]] = True
-    path = (path_fn or _paths(graph, prep)[1])(graph.length * np.where(on, 1.0, 1000.0))
+    path = (path_fn or _paths(graph, prep)[1])(graph.effort * np.where(on, 1.0, 1000.0))
     route = None if path is None else _candidate(graph, path, edge_mis)
     if route is not None:
         covered, _ = cKDTree(_points(graph, route)).query(points, distance_upper_bound=NEAR_BOUND)
@@ -863,10 +864,10 @@ def refine(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, coo
         edges = _within(graph, prep, limit)
         if edges is not prep.allowed:
             network, path_fn, pricer = _paths(graph, prep, edges)
-        slope = graph.length * edge_mis
+        slope = graph.effort * edge_mis
     detours = bool(tolls) and not shorter and USE_ATTRACTORS        # via legs and joining after the sweep
     for toll in tolls:
-        base = graph.length * (1 + toll * off)
+        base = graph.effort * (1 + toll * off)
         if prep.anchors:
             sensitivities = REFINE_SENSITIVITIES if detours else RIDE_SENSITIVITIES
             paths = [path_fn(base + s * slope) for s in sensitivities]
@@ -902,15 +903,17 @@ def refine(graph: Graph, prep: Prepared, X: np.ndarray, weights: np.ndarray, coo
         factors = None
         if pricer is not None:
             factors = [pricer.factor([e for j, leg in enumerate(legs) if j != i for e in leg]) for i in range(len(legs))]
-        costs = {(toll, REFINE_VIA_S): graph.length * (1 + toll * off) + REFINE_VIA_S * slope for toll in REFINE_VIA_TOLLS}
+        costs = {(toll, REFINE_VIA_S): graph.effort * (1 + toll * off) + REFINE_VIA_S * slope for toll in REFINE_VIA_TOLLS}
         for nodes, route, (_, s), new_legs in attractors.near_ride(graph, prep.anchors or (prep.s, prep.t), original.nodes, legs,
                                                                     edges, edge_mis, limit, costs, factors, REFINE_MAX_VIA):
             add(nodes, route, s, new_legs)
         for nodes, route, new_legs in _joined(graph, original, legs, [(c.nodes, legs_of[id(c.edges)]) for c in found.values()
                                                                         if c is not original], edge_mis, limit):
             add(nodes, route, 0.0, new_legs)
+    twice = _ridden_twice(legs_of[id(original.edges)])
     pool = [c for c in found.values() if c is not original and c.length_m <= limit and changed[id(c)] >= REFINE_MIN_CHANGE_M
-            and (c.length_m < original.length_m if shorter else c.match > original.match + MIN_GAIN)]
+            and (c.length_m < original.length_m if shorter else c.match > original.match + MIN_GAIN)
+            and _ridden_twice(legs_of[id(c.edges)]) <= twice]
     options = refine_options(original, pool, changed, shorter)
     return RefineResult(original, options, next(iter(options), "shortest"), intensity, mismatch, list(found.values()), limit, changed)
 
@@ -975,8 +978,8 @@ def _departures(graph: Graph, edge_mis: np.ndarray, original, routes) -> list[_D
 def _joined(graph: Graph, original: Candidate, legs, routes, edge_mis: np.ndarray, limit: float):
     """Routes made by joining the gaining departures into the original one after another, as [(nodes, edges, legs)].
     Two orders are tried: biggest gain first, and biggest gain per metre off the original first, for small changes.
-    A departure joins if it does not overlap an earlier one, stays within the limit, raises the match and passes no node
-    twice in a leg; every step is a route."""
+    A departure joins if it does not overlap an earlier one, stays within the limit, raises the match, makes no loop and
+    no turn that is not allowed; every step is a route."""
     departures = _departures(graph, edge_mis, (original.nodes, legs), routes)
     length, mis = original.length_m, (1 - original.match) * original.length_m
     gains = {id(d): mis / length - (mis + d.d_mismatch) / (length + d.d_length) for d in departures}
@@ -991,7 +994,7 @@ def _joined(graph: Graph, original: Candidate, legs, routes, edge_mis: np.ndarra
             if (total_mis + d.d_mismatch) / (total + d.d_length) >= total_mis / total:
                 continue
             route = _splice(parts, legs, chosen + [d])
-            if any(len(set(part)) < len(part) for part in attractors.leg_nodes(route[0], route[2])):
+            if any(attractors.simple(graph, part, leg) != (part, leg) for part, leg in zip(attractors.leg_nodes(route[0], route[2]), route[2])):
                 continue
             chosen.append(d)
             total, total_mis = total + d.d_length, total_mis + d.d_mismatch
@@ -1054,7 +1057,7 @@ def _search_loops(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: 
         for anchors in headings:
             pricer = prep.pricer.for_anchors(anchors)
             for s in LOOP_SENSITIVITIES:
-                made = loops.ride_path(prep.network, graph, graph.length * (1 + s * edge_mis), anchors, pricer)
+                made = loops.ride_path(prep.network, graph, graph.effort * (1 + s * edge_mis), anchors, pricer, stops=False)
                 if made is None or tuple(made[0][1]) in found:
                     continue
                 c = _candidate(graph, made[0], edge_mis, s)
@@ -1069,7 +1072,7 @@ def _search_loops(graph: Graph, prep: Prepared, edge_mis: np.ndarray, shortest: 
         trimmed = {}
         for c in [*found.values(), *made]:
             if c is not shortest:
-                edges, nodes, _ = place_loops.trim(c.edges, c.nodes, [0] * len(c.edges))
+                edges, nodes, _ = loops.trim(c.edges, c.nodes, [0] * len(c.edges))
                 trimmed.setdefault(tuple(edges), c)
         pool = [_cleaned(graph, roads, c, edge_mis) for c in trimmed.values()]
         chosen = _choose_loops(graph, shortest, pool, prep.loop_m)

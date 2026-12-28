@@ -236,7 +236,12 @@ Shape of a `/route` response (abridged):
 
 - Built offline from the OpenStreetMap **cycling network** (see [7.1](#71-road-graph)). Nodes are junctions, edges are road
   segments with their polyline and length in metres.
-- The graph is **undirected** and holds only the largest connected component, so any two nodes are connected.
+- The graph holds only the largest connected component. Roads for buses alone are left out, and closed gates cut the road.
+- Routes keep to **one-way streets and turn restrictions** (no left turn, no U-turn, only straight on). So the search goes
+  from road to road, not from node to node: it has to know where a ride comes from (`road_graph.Network`). Within 30 m of the
+  start, the end or a stop the rider may walk the bike instead.
+- A metre where bikes must be walked (`bicycle=dismount`) counts like 4 ridden and fits no preference, so routes mostly go
+  round it.
 - For every edge the graph stores the **H3 cells** its polyline passes through (sampled every 40 m, in travel order). This is the
   link between roads and scenery: a road's score is read from the cells under it.
 - Boston (`city_ma_boston_big`): 49,102 nodes, 53,347 edges, 936 km of roads, 2,568 cells under roads.
@@ -245,7 +250,8 @@ Shape of a `/route` response (abridged):
 
 ### 4.2 Shortest route and detour limit
 
-- The **shortest route** is the shortest path by length (Dijkstra, scipy). It is the baseline every option is compared with.
+- The **shortest route** is the shortest path by length that keeps to these rules (Dijkstra, scipy). It is the baseline every
+  option is compared with.
 - The **detour ellipse** for a limit `L` is the set of edges `e = (u, v)` with
   `min(d_s(u) + len(e) + d_t(v), d_s(v) + len(e) + d_t(u)) ≤ (1 + L) × length(shortest)`,
   where `d_s` and `d_t` are shortest distances from the start and to the end. Every route up to `1 + L` times the shortest
@@ -546,8 +552,9 @@ whose scenery grows with the length, which makes the selection, the widening and
 
 ## 10. Limitations
 
-- **Road network.** The graph is undirected: one-way streets, turn restrictions and bike-specific rules (lanes, surface, traffic
-  signals) are ignored, and all cycling-accessible road types are treated alike. Elevation is not considered.
+- **Road network.** One-way streets and turn restrictions are only as good as OpenStreetMap: a sign no one has mapped is not
+  known. Restrictions that hold at some hours count all day, since a ride has no departure time. Speed, lanes, surface and
+  traffic signals are reported but do not change a route. Elevation is not considered.
 - **Area.** Only the area with downloaded aerial imagery can be scored (Boston, about 5.8 km × 5.6 km). Cells in it without usable
   imagery count as neutral.
 - **Scores are predictions.** They come from one model with an error of about 0.07 on unseen places, and the labels it learned

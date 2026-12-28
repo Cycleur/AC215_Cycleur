@@ -129,8 +129,9 @@ class RoadConditions(BaseModel):
     unpaved: float = Field(ge=0, le=1)
     surface_mapped: float = Field(ge=0, le=1)
     traffic_lights: int = Field(ge=0)
-    against_one_way_m: int = Field(ge=0, description="Metres ridden against a one-way street: the search keeps to them, except a short walk with the bike near the start and the end")
-    restricted_turns: int = Field(ge=0, description="Turns along the route that are signed as not allowed")
+    against_one_way_m: int = Field(ge=0, description="Metres against a one-way street: only a short walk with the bike near the start and the end")
+    walk_m: int = Field(default=0, ge=0, description="Metres where bikes must be walked, as on some footbridges")
+    restricted_turns: int = Field(ge=0, description="Turns along the route that are signed as not allowed: only on that short walk")
 
 
 class Spot(BaseModel):

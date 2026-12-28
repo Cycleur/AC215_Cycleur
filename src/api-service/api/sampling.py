@@ -55,13 +55,14 @@ def look(graph: road_graph.Graph, prep: route_search.Prepared, edge_mis: np.ndar
     """Edges used by a cheap look: the shortest route and the cheapest route at each of LOOK_SENSITIVITIES.
     With `places`, also the routes through the good stretches of road (attractors.py)."""
     edges = set(prep.base_edges)
+    network = road_graph.Network(graph, prep.allowed, keep=(prep.s, prep.t))
     for sensitivity in LOOK_SENSITIVITIES:
-        path = road_graph.shortest_path(graph, graph.length * (1 + sensitivity * edge_mis), prep.s, prep.t, prep.allowed)
+        path = network.path(graph.effort * (1 + sensitivity * edge_mis), prep.s, prep.t)
         if path is not None:
             edges.update(path[1])
     if places:
         limit = (1 + prep.max_detour) * prep.base_length + 1e-6
-        for _, route_edges, _ in attractors.routes(graph, prep.s, prep.t, prep.allowed, edge_mis, limit):
+        for _, route_edges, _ in attractors.routes(graph, prep.s, prep.t, prep.allowed, edge_mis, limit, network=network):
             edges.update(route_edges)
     return np.fromiter(edges, dtype=np.int64, count=len(edges))
 

@@ -5,13 +5,14 @@ search contract (docs/routing/search-interface.md): a new algorithm may find oth
 """
 import numpy as np
 
-from api import route_search
+from api import attractors, road_graph, route_search
 from api.road_graph import Graph
 from api.route_search import Candidate, Prepared, SearchResult
 
 
 def _path_errors(graph: Graph, prep: Prepared, route: Candidate) -> list[str]:
-    """A route must be one connected path from the start to the end, without visiting a node twice."""
+    """A route must be one connected path from the start to the end that keeps to the turn restrictions. It may come back to
+    a node only where a turn that is not allowed makes it go round."""
     nodes, edges = list(route.nodes), list(route.edges)
     if not nodes or nodes[0] != prep.s or nodes[-1] != prep.t:
         return ["does not run from the start to the end"]
@@ -20,8 +21,10 @@ def _path_errors(graph: Graph, prep: Prepared, route: Candidate) -> list[str]:
     errors = []
     if any({int(graph.u[k]), int(graph.v[k])} != {a, b} for k, a, b in zip(edges, nodes, nodes[1:])):
         errors.append("an edge does not join the two nodes it is listed between")
-    if len(set(nodes)) != len(nodes):
-        errors.append("visits a node twice (a loop)")
+    if not road_graph.turns_allowed(graph, nodes, edges):
+        errors.append("makes a turn that is not allowed")
+    elif attractors.simple(graph, nodes, edges) != (nodes, edges):
+        errors.append("visits a node twice without need (a loop)")
     length = float(graph.length[edges].sum()) if edges else 0.0
     if abs(length - route.length_m) > 0.5:
         errors.append(f"says it is {route.length_m:.0f} m long but its edges add up to {length:.0f} m")

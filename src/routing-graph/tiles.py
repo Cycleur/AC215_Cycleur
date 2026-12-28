@@ -7,7 +7,7 @@
 #                                         score_tiles so the API only opens files that exist
 #   graph/<tile>/nodes.parquet            node (network-wide number), lon, lat, signal
 #   graph/<tile>/edges.parquet            edge (network-wide number), u, v and the other columns of build_graph.py
-#   restrictions.parquet                  from_way, via (node number), to_way, kind, for the whole network
+#   restrictions.parquet                  from_way, via (node number), to_way, kind, via_ways, hours, for the whole network
 #   cells/<tile>.parquet                  h3_index of the cells with an aerial tile, the only ones the Model Service can score
 #   scores/<model_run_id>/<tile>.parquet  h3_index and the 15 precomputed scores
 #   baselines/sample.parquet              2,000 scored cells drawn once; baselines/<model_run_id>.parquet holds each

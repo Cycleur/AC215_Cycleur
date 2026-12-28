@@ -211,10 +211,12 @@ def street_facts(conditions) -> list[list[str]]:
                                                  f"bike lane, {c.shared_lane:.0%} with shared-lane markings only")])
     words = "paved where mapped" if c.unpaved < 0.02 else f"{_scale(SHARE, c.unpaved)} of it unpaved"
     facts.append(["Surface", note(words, f"{c.unpaved:.0%} mapped as unpaved; surface mapped for {c.surface_mapped:.0%}")])
-    facts.append(["One-way streets", f"{c.against_one_way_m} m of the route goes against one-way streets (the planner does "
-                                     "not obey them)" if c.against_one_way_m else "no part goes against a one-way street"])
+    facts.append(["One-way streets", f"{c.against_one_way_m} m of the route goes against one-way streets (close to the start, "
+                                     "the end or a stop)" if c.against_one_way_m else "no part goes against a one-way street"])
+    if c.walk_m:
+        facts.append(["Walking", f"bikes must be walked on {c.walk_m} m of the route"])
     if c.restricted_turns:
-        facts.append(["Turns", f"{c.restricted_turns} turns along the route are signed as not allowed"])
+        facts.append(["Turns", f"{c.restricted_turns} turns along the route are signed as not allowed: walk the bike there"])
     return facts
 
 

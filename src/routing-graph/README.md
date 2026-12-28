@@ -12,7 +12,8 @@ python build_graph.py --city city_ma_boston_big --pbf massachusetts-240101.osm.p
 - Output, by default in `src/api-service/data/graphs/<city>/`: `nodes.parquet` (`node`, `lon`, `lat`) and `edges.parquet` (`u`, `v`, `length_m`, `highway`, `cells`, `coords`).
   `cells` are the H3 res-10 cells the segment passes through, sampled every 40 m; `coords` is flat `lon, lat, lon, lat, ...`.
 - Boston (`city_ma_boston_big`): 49,102 nodes, 53,347 edges, 936 km, 2,568 H3 cells under roads.
-- Simplifications: the graph is undirected (one-way streets and bike rules are ignored) and only the largest connected component is kept.
+- `edges.parquet` also holds what OpenStreetMap says about each street, such as `oneway` and `walk` (the bike must be walked), and `restrictions.parquet` the turn restrictions. The API's routes keep to them. All columns are listed at the top of `build_graph.py`.
+- Left out: roads for buses alone, any way through a closed gate, and everything outside the largest connected component.
 
 ## tiles.py: a network in tiles
 

@@ -40,7 +40,7 @@ EXTRA_RINGS = 3                 # rings of tiles added when the two points are n
 SAMPLE_M = 1000.0               # spacing of the points that find the tiles under the ellipse; a tile is about 3.5 km across
 READ_THREADS = 16               # parallel file reads; reading waits on the network, not the CPU
 NODE_COLUMNS = ["node", "lon", "lat", "signal"]
-EDGE_COLUMNS = ["edge", "u", "v", "length_m", "cells", "coords", *road_graph.ATTRIBUTES]
+EDGE_COLUMNS = ["edge", "u", "v", "length_m", "cells", "coords", *road_graph.ATTRIBUTES, "walk"]
 
 
 def _read(network_id: str, rel: str) -> bytes | None:
@@ -196,7 +196,7 @@ class Network:
 
     def _restrictions(self) -> pa.Table:
         if self._rules is None:
-            rules = _table(self.id, "restrictions.parquet", ["from_way", "via", "to_way", "kind"])
+            rules = _table(self.id, "restrictions.parquet", road_graph.RESTRICTION_COLUMNS)
             self._rules = rules if rules is not None else pa.table(
                 {"from_way": pa.array([], pa.int64()), "via": pa.array([], pa.int64()), "to_way": pa.array([], pa.int64()),
                  "kind": pa.array([], pa.string())})
@@ -290,11 +290,9 @@ class Network:
     def _base(graph, s, t, via=(), radius=None):
         """The shortest route from s to t as a ride takes it, walking allowed near the ends and via nodes, or None."""
         ride = road_graph.walking(graph, s, t, radius, via=via)
-        try:
-            return road_graph.shortest_path(ride, ride.length, s, t)
-        finally:
-            if ride is not graph:
-                road_graph.release(ride)
+        base, _ = road_graph.shortest_tree(ride, s, t)
+        road_graph.release(ride)
+        return base
 
     def area(self, start, end, max_detour=None, max_extra_m=None) -> Graph:
         """The graph a ride from start to end (lon, lat) is planned on, holding every road an allowed route can use.

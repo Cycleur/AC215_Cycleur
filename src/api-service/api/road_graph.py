@@ -1,10 +1,14 @@
 """Road graph for route planning: loading, nearest-node lookup, shortest paths and the detour ellipse.
 Graphs are joined from a state network's tiles (api/network.py), and each edge knows the H3 cells it passes through.
-Routes keep to one-way streets; other street attributes are only reported about a route, never used to find it.
+Routes keep to one-way streets and turn restrictions and mostly go round stretches where the bike must be walked. Other
+street attributes are only reported about a route.
 """
 import heapq
 import math
+from collections import defaultdict, deque
 from dataclasses import dataclass
+from functools import cached_property
+from typing import NamedTuple
 
 import numpy as np
 import pyarrow as pa
@@ -15,7 +19,9 @@ from scipy.spatial import cKDTree
 
 
 OBEY_ONE_WAY = True      # routes never ride against a one-way street; False treats every road as two-way
-WALK_M = 30.0            # except that a rider may walk the bike against one this far along the roads from the start and end
+OBEY_TURNS = True        # routes never make a turn that is not allowed; False ignores the turn restrictions
+WALK_M = 30.0            # except that a rider may walk the bike this far along the roads from the start and end
+WALK_COST = 4.0          # a metre where bikes must be walked counts like this many ridden, about 15 km/h against 4
 SAME_JUNCTION_M = 40     # signal nodes closer than this along a route belong to one junction
 UNPAVED = {"unpaved", "gravel", "fine_gravel", "dirt", "earth", "ground", "grass", "sand", "mud", "pebblestone", "woodchips",
            "compacted"}
@@ -120,9 +126,9 @@ class Graph:
     length: np.ndarray     # edge length in metres
     cells: list | Ragged   # per edge: H3 cells it passes through in travel order, as Ragged indexes into cell_list
     coords: list | Ragged  # per edge: flat [lon, lat, lon, lat, ...] from u to v
-    attributes: dict | None = None    # per edge columns (way_id, maxspeed_mph, lit, surface, bike, oneway); None in old files
+    attributes: dict | None = None    # per edge columns (ATTRIBUTES, and walk in newer files); None in old files
     signal: np.ndarray | None = None  # per node: traffic lights there
-    restrictions: tuple = ()          # (from_way, via node, to_way, "no" | "only")
+    restrictions: tuple = ()          # (from_way, via node, to_way, "no" | "only", ways in between), see turn_rules()
     cell_list: list | None = None     # the H3 cells that Ragged cells refer to (made here when cells are lists)
     ref_lat: float | None = None      # latitude for metres per degree, default the nodes' mean. A network's tiles share
                                       # one, so any part of it measures distances exactly like the whole
@@ -143,6 +149,17 @@ class Graph:
         self.west, self.south, self.east, self.north = (float(f(a)) for f, a in
                                                         ((np.min, self.lon), (np.min, self.lat), (np.max, self.lon), (np.max, self.lat)))
         self.tree = cKDTree(np.c_[self.lon * self.kx, self.lat * self.ky])
+
+    @cached_property
+    def walked(self) -> np.ndarray | None:
+        """Per edge: whether bikes must be walked there. None when nothing says so."""
+        walk = (self.attributes or {}).get("walk")
+        return None if walk is None or not walk.any() else walk == 1
+
+    @cached_property
+    def effort(self) -> np.ndarray:
+        """The metres of every edge as the search counts them, more where the bike must be walked."""
+        return self.length if self.walked is None else np.where(self.walked, WALK_COST * self.length, self.length)
 
     def snap(self, lon: float, lat: float) -> tuple[int, float]:
         """Nearest node to a point, and its distance in metres."""
@@ -178,7 +195,7 @@ class Graph:
         total = float(length.sum()) or 1.0
         share = lambda mask: round(float(length[np.array(mask, bool)].sum()) / total, 3)
         pick = lambda name: _pick(a[name], edges)
-        speed, lit, surface, bike, way = (pick(n) for n in ("maxspeed_mph", "lit", "surface", "bike", "way_id"))
+        speed, lit, surface, bike = (pick(n) for n in ("maxspeed_mph", "lit", "surface", "bike"))
         known = [s for s in speed if s is not None]
         # a bike going against a one-way street: u -> v is the way's own direction
         against = [d == (-1 if self.u[k] == node else 1) for node, k, d in zip(nodes, edges, pick("oneway"))]
@@ -189,13 +206,6 @@ class Graph:
                 if along - last > SAME_JUNCTION_M:        # several signal nodes at one junction count once
                     lights += 1
                 last = along
-        banned = {(f, v, t) for f, v, t, kind in self.restrictions if kind == "no" and f != t}
-        only = {}
-        for f, v, t, kind in self.restrictions:
-            if kind == "only":
-                only.setdefault((f, v), set()).add(t)
-        turns = sum((first, node, then) in banned or then not in only.get((first, node), {then})
-                    for first, then, node in zip(way, way[1:], nodes[1:]))
         return {
             "speed_limit_mapped": share([s is not None for s in speed]),
             "speed_limit_max_mph": max(known) if known else None,
@@ -209,11 +219,13 @@ class Graph:
             "surface_mapped": share([s is not None for s in surface]),
             "traffic_lights": lights,
             "against_one_way_m": round(float(length[np.array(against, bool)].sum())),
-            "restricted_turns": int(turns),
+            "walk_m": 0 if self.walked is None else round(float(length[self.walked[edges]].sum())),
+            "restricted_turns": _broken(self, _signed_turns(self), nodes, edges),
         }
 
 
 ATTRIBUTES = ("way_id", "maxspeed_mph", "lit", "surface", "bike", "oneway")
+RESTRICTION_COLUMNS = ("from_way", "via", "to_way", "kind", "via_ways")      # via_ways: not in older files
 
 
 def _list_column(column) -> tuple[pa.Array, np.ndarray]:
@@ -239,13 +251,151 @@ def from_tables(nodes, edges, rules=None, ref_lat=None) -> Graph:
         nodes["lon"].to_numpy().astype(float), nodes["lat"].to_numpy().astype(float),
         edges["u"].to_numpy().astype(np.int64), edges["v"].to_numpy().astype(np.int64), edges["length_m"].to_numpy().astype(float),
         Ragged(rank[encoded.indices.to_numpy()], cell_ptr), Ragged(points.to_numpy().astype(float), point_ptr),
-        attributes={name: _column(edges[name]) for name in ATTRIBUTES} if all(n in edges.column_names for n in ATTRIBUTES) else None,
+        attributes=({name: _column(edges[name]) for name in (*ATTRIBUTES, "walk") if name in edges.column_names}
+                    if all(n in edges.column_names for n in ATTRIBUTES) else None),
         signal=nodes["signal"].to_numpy().astype(bool) if "signal" in nodes.column_names else None,
-        restrictions=tuple(zip(*(rules[c].to_pylist() for c in ("from_way", "via", "to_way", "kind")))) if rules is not None and rules.num_rows else (),
+        restrictions=tuple(zip(*(rules[c].to_pylist() for c in RESTRICTION_COLUMNS if c in rules.column_names))) if rules is not None else (),
         cell_list=[found[i] for i in order], ref_lat=ref_lat)
 
 
-# Shortest paths, with scipy.
+# Turn restrictions. An arc is a road ridden in one direction: arc 2k goes from u to v of edge k, arc 2k + 1 from v to u.
+
+MAX_RUN = 60             # give up on a restriction whose two streets are more roads apart than this
+
+
+class Turns(NamedTuple):
+    """The turns that are not allowed, as arcs that may not be ridden one after the other."""
+    pairs: np.ndarray    # turns at one junction, sorted: first arc * 2m + next arc
+    runs: dict           # first arc -> [run of arcs]: turns over a short road, as between the two sides of a divided street
+
+
+def turn_rules(graph: Graph) -> Turns | None:
+    """The turns a ride on this graph keeps to; None without any, or when OBEY_TURNS is off."""
+    if not OBEY_TURNS:
+        return None
+    return graph.__dict__["_ride_turns"] if "_ride_turns" in graph.__dict__ else _signed_turns(graph)
+
+
+def _signed_turns(graph: Graph) -> Turns | None:
+    """The turns the graph's restrictions forbid, whatever the ride, worked out once per graph."""
+    if "_turns" not in graph.__dict__:
+        graph._turns = _read_restrictions(graph)
+    return graph._turns
+
+
+def _read_restrictions(graph: Graph) -> Turns | None:
+    """The restrictions, written from street to street, as arcs.
+
+    A "no" rule forbids the way from one street into another. An "only" rule forbids every other street there, but not a
+    bike path, since the sign is about the streets. When it leads into a road closed to bikes, which the graph leaves out,
+    that is every street. Turning round on the spot is not listed: no search does it."""
+    if not graph.restrictions or not graph.attributes or "way_id" not in graph.attributes:
+        return None
+    way, (u, v) = np.asarray(graph.attributes["way_id"]), (graph.u, graph.v)
+    rules = [(f, via, t, kind, tuple(over[0] or ()) if over else ()) for f, via, t, kind, *over in graph.restrictions]
+    junctions = list({via for _, via, *_ in rules})
+    streets = list({w for f, _, t, _, over in rules for w in (f, t, *over)})
+    near = np.flatnonzero((np.isin(way, streets) | np.isin(u, junctions) | np.isin(v, junctions)) & (u != v))
+    out = defaultdict(lambda: defaultdict(list))        # node -> street -> the arcs that leave the node by it
+    nodes_of = defaultdict(set)
+    for k, a, b, w in zip(near.tolist(), u[near].tolist(), v[near].tolist(), way[near].tolist()):
+        out[a][w].append(2 * k)
+        out[b][w].append(2 * k + 1)
+        nodes_of[w].update((a, b))
+
+    def end(arc):
+        return int(u[arc >> 1] if arc & 1 else v[arc >> 1])
+
+    def over_roads(come, over, to_way):
+        """The runs with the fewest roads from arc `come` over the streets `over`, in that order, into to_way."""
+        queue = deque([((come,), 0)])                   # the arcs so far, and how many of the streets were reached
+        while queue:
+            run, i = queue.popleft()
+            here = out[end(run[-1])]
+            if i == len(over) and to_way in here:
+                return [(*run, arc) for arc in here[to_way]]
+            if len(run) < MAX_RUN:
+                queue.extend(((*run, arc), j) for j in (i, i + 1) if 1 <= j <= len(over)
+                             for arc in here.get(over[j - 1], ()) if arc != run[-1] ^ 1 and arc not in run)
+        return []
+
+    banned, only = set(), defaultdict(set)
+    for f, via, t, kind, over in rules:
+        if over:
+            starts = [arc ^ 1 for x in nodes_of[f] & nodes_of[over[0]] for arc in out[x][f]]
+            found = [run for come in starts for run in over_roads(come, over, t)]
+        else:
+            found = [(arc ^ 1, leave) for arc in out[via].get(f, ()) for leave in out[via].get(t, ())]
+        found = [run for run in found if run[-1] != run[-2] ^ 1]
+        if kind == "only":
+            for arc in () if over else out[via].get(f, ()):
+                only.setdefault((arc ^ 1,), set())
+            for run in found:
+                only[run[:-1]].add(run[-1])
+        elif over or f != t:                            # from a street into itself is a U-turn rule, or straight on
+            banned.update(found)
+    bike = graph.attributes.get("bike")
+    for come, allowed in only.items():
+        others = [arc for arcs in out[end(come[-1])].values() for arc in arcs if arc not in allowed and arc != come[-1] ^ 1]
+        kinds = [None] * len(others) if bike is None else _pick(bike, np.array(others, dtype=np.int64) >> 1)
+        banned.update((*come, arc) for arc, kind in zip(others, kinds) if kind != "path")
+    pairs = sorted(run[0] * 2 * graph.m + run[1] for run in banned if len(run) == 2)
+    runs = defaultdict(list)
+    for run in sorted(run for run in banned if len(run) > 2):
+        runs[run[0]].append(run)
+    return Turns(np.array(pairs, dtype=np.int64), dict(runs)) if banned else None
+
+
+def _ends(graph: Graph, arcs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The nodes these arcs start and end at."""
+    edges, back = arcs >> 1, (arcs & 1).astype(bool)
+    return np.where(back, graph.v[edges], graph.u[edges]), np.where(back, graph.u[edges], graph.v[edges])
+
+
+def _broken(graph: Graph, rules: Turns | None, nodes, edges) -> int:
+    """How many turns of a route, given as nodes and edge numbers, the rules forbid."""
+    if rules is None or len(edges) < 2:
+        return 0
+    edges = np.asarray(edges, dtype=np.int64)
+    arcs = 2 * edges + (graph.u[edges] != np.asarray(nodes)[:-1])
+    count = int(np.isin(arcs[:-1] * 2 * graph.m + arcs[1:], rules.pairs).sum())
+    if rules.runs:
+        arcs = arcs.tolist()
+        count += sum(tuple(arcs[i:i + len(run)]) == run for i, arc in enumerate(arcs) for run in rules.runs.get(arc, ()))
+    return count
+
+
+def turns_allowed(graph: Graph, nodes, edges) -> bool:
+    """Whether a ride on this graph may make every turn of this route."""
+    return not _broken(graph, turn_rules(graph), nodes, edges)
+
+
+def _copy(graph: Graph, **changes) -> Graph:
+    """A shallow copy that shares every array."""
+    copy = graph.__class__.__new__(graph.__class__)
+    copy.__dict__.update(graph.__dict__, **changes)
+    return copy
+
+
+def ignoring_turns(graph: Graph) -> Graph:
+    """The graph with every turn allowed, for a ride the restrictions leave no way at all."""
+    return _copy(graph, _ride_turns=None)
+
+
+def _away_from(graph: Graph, rules: Turns | None, nodes: np.ndarray) -> Turns | None:
+    """The rules without the turns made at these nodes; the same object when there are none."""
+    if rules is None:
+        return None
+    far = ~np.isin(_ends(graph, rules.pairs // (2 * graph.m))[1], nodes)
+    runs = {arc: kept for arc, part in rules.runs.items()
+            if (kept := [run for run in part if not np.isin(_ends(graph, np.array(run[:-1]))[1], nodes).any()])}
+    if far.all() and sum(map(len, runs.values())) == sum(map(len, rules.runs.values())):
+        return rules
+    return Turns(rules.pairs[far], runs)
+
+
+# Shortest paths, with scipy. Distances over the whole graph go from node to node and only know the one-way streets; the
+# routes themselves are found from road to road (Network), where the turn restrictions count too.
 
 def one_way(graph: Graph) -> np.ndarray | None:
     """Per edge: 1 for u to v only, -1 for v to u only, 0 for both ways.
@@ -360,28 +510,33 @@ WALK_STEPS = (1.0, 4.0, 12.0)    # a ride through points that is shut in by one-
 
 
 def walking(graph: Graph, s: int, t: int, radius: float | None = None, via=()) -> Graph:
-    """The graph for a ride from s to t through `via`, where one-way streets within `radius` metres of those nodes may be
-    ridden against, as a rider walking the bike would. Otherwise a start in the middle of a one-way street could only be
-    reached from its legal end, which may be a long way round.
+    """The graph for a ride from s to t through `via`, where the rider may walk the bike within `radius` metres of those
+    nodes: against a one-way street, and through a junction whatever turn that is. Otherwise a start in the middle of a
+    one-way street could only be reached from its legal end, which may be a long way round.
 
-    Returns a shallow copy that shares every array with graph but has its own one-way directions and length matrices,
-    since the graph itself is shared by many rides. release() it when the matrices are no longer needed."""
+    Returns a shallow copy that shares every array with graph but has its own one-way directions, turn rules and length
+    matrices, since the graph itself is shared by many rides. release() it when the matrices are no longer needed."""
     radius = WALK_M if radius is None else radius
-    direction = one_way(graph)
-    if direction is None or radius <= 0:
+    direction, rules = one_way(graph), turn_rules(graph)
+    if radius <= 0 or (direction is None and rules is None):
         return graph
     matrix, _, kept = _lengths(graph)
     near = _near(graph, (s, t, *via), radius)
-    free = np.flatnonzero((direction != 0) & np.isin(graph.u, near) & np.isin(graph.v, near) & (graph.u != graph.v))
-    if not len(free):
+    free = np.zeros(0, dtype=np.int64)
+    if direction is not None:
+        free = np.flatnonzero((direction != 0) & np.isin(graph.u, near) & np.isin(graph.v, near) & (graph.u != graph.v))
+    turns = _away_from(graph, rules, near)
+    if not len(free) and turns is rules:
         return graph
-    ride = graph.__class__.__new__(graph.__class__)
-    ride.__dict__.update(graph.__dict__)
+    ride = _copy(graph, _ride_turns=turns)
+    if not len(free):
+        return ride                                            # the lengths are those of the shared graph
     ride_direction = direction.copy()
     ride_direction[free] = 0
     ride._one_way = ride_direction if ride_direction.any() else None
-    for name in ("_length_matrix", "_length_matrix_reversed", "_arcs"):
+    for name in _MATRICES:
         ride.__dict__.pop(name, None)
+    ride._own_matrices = True
     if ride._one_way is None:                                  # every one-way street is freed, so the ride is undirected
         return ride
     # Add the arcs against the freed one-way streets. Where the matrix already has an arc between the two nodes, as for a
@@ -425,10 +580,14 @@ def _find(matrix, row: int, column: int):
     return at if at < hi and matrix.indices[at] == column else None
 
 
+_MATRICES = ("_length_matrix", "_length_matrix_reversed", "_arcs")
+
+
 def release(graph: Graph) -> None:
-    """Free the length matrices of a walking() graph; they are rebuilt if needed again."""
-    for name in ("_length_matrix", "_length_matrix_reversed", "_arcs"):
-        graph.__dict__.pop(name, None)
+    """Free the length matrices of a walking() graph if it has its own; they are rebuilt if needed again."""
+    if "_own_matrices" in graph.__dict__:
+        for name in _MATRICES:
+            graph.__dict__.pop(name, None)
 
 
 def distances(graph: Graph, source: int, limit: float = np.inf, reverse: bool = False) -> np.ndarray:
@@ -441,11 +600,32 @@ def distances(graph: Graph, source: int, limit: float = np.inf, reverse: bool = 
 
 
 def shortest_tree(graph: Graph, s: int, t: int):
-    """The shortest route from s to t as (nodes, edge numbers) or None, and the metres from s to every node, from one
-    Dijkstra. The route matches shortest_path(graph, graph.length, s, t)."""
+    """The shortest route from s to t as (nodes, edge numbers) or None, and the metres from s to every node.
+    The route keeps to the turn restrictions and counts walking as `effort` does. Should the restrictions leave no way at
+    all, it is the shortest one without them, see ignoring_turns(). The metres know neither: no ride to a node is shorter."""
     matrix, keys, kept = _lengths(graph)
     dist, pred = dijkstra(matrix, directed=keys is None, indices=s, return_predecessors=True)
-    return _trace(graph, matrix, dist, pred, keys, kept, s, t), dist
+    path = _trace(graph, matrix, dist, pred, keys, kept, s, t)
+    if path is not None:
+        walks = graph.walked is not None and graph.walked[path[1]].any()
+        if walks or not turns_allowed(graph, *path):
+            path = _easier_route(graph, s, t, float(dist[t]), dist) or path
+    return path, dist
+
+
+def _easier_route(graph: Graph, s: int, t: int, length: float, dist: np.ndarray):
+    """The route of the least effort from s to t that keeps to the turn restrictions, or None. `length` is that of the
+    shortest way of all and `dist` the metres from s to every node.
+    It is searched for among the roads that lie on a ride of at most `reach` metres. Found within that reach, no road
+    outside can make it easier."""
+    found = None
+    for reach in (1.1 * length + 500, 2 * length + 2000, 4 * length + 8000):
+        back = distances(graph, t, reach, reverse=True)
+        roads = np.flatnonzero(ellipse_mask(graph, dist, back, length, reach / length - 1))
+        found = Network(graph, roads, keep=(s, t)).path(graph.effort, s, t)
+        if found is not None and graph.effort[found[1]].sum() <= reach:
+            break
+    return found
 
 
 def _trace(graph, matrix, dist, pred, keys, kept, s, t):
@@ -471,302 +651,207 @@ def _trace(graph, matrix, dist, pred, keys, kept, s, t):
 
 def shortest_path(graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids=None):
     """Cheapest route using only edge_ids (default: all). Returns (nodes, edge numbers) or None."""
-    direction = one_way(graph)
-    if edge_ids is None and cost is graph.length:
-        matrix, keys, kept = _lengths(graph)
-    else:
-        ids = np.arange(graph.m) if edge_ids is None else np.asarray(edge_ids)
-        direction = None if direction is None else direction[ids]
-        matrix, keys, kept = _matrix(graph.n, graph.u[ids], graph.v[ids], cost[ids], ids, direction)
-    dist, pred = dijkstra(matrix, directed=keys is None, indices=s, return_predecessors=True)
-    return _trace(graph, matrix, dist, pred, keys, kept, s, t)
-
-
-class Through:
-    """Cheapest rides s -> via -> t over edge_ids under one cost, for any via node, from one search out of s and one back
-    from t. Each leg matches shortest_path, except that either of two equally cheap routes may come out."""
-
-    def __init__(self, graph: Graph, cost: np.ndarray, s: int, t: int, edge_ids):
-        ids = np.asarray(edge_ids)
-        direction = one_way(graph)
-        matrix, keys, kept = _matrix(graph.n, graph.u[ids], graph.v[ids], cost[ids], ids,
-                                     None if direction is None else direction[ids])
-        directed = keys is None
-        turned = matrix
-        if directed:                # one key per arc, ascending as the matrix is laid out; the way to t is searched backwards
-            keys = np.repeat(np.arange(graph.n, dtype=np.int64), np.diff(matrix.indptr)) * graph.n + matrix.indices
-            turned = matrix.T.tocsr()
-        self.from_s, self._before = dijkstra(matrix, directed=directed, indices=s, return_predecessors=True)
-        self.to_t, self._after = dijkstra(turned, directed=directed, indices=t, return_predecessors=True)
-        self._n, self._s, self._t, self._directed, self._keys, self._kept = graph.n, s, t, directed, keys, kept
-
-    def path(self, via: int):
-        """(nodes, edge numbers) of the ride through via, or None when s cannot reach it or it cannot reach t."""
-        if not (np.isfinite(self.from_s[via]) and np.isfinite(self.to_t[via])):
-            return None
-        nodes = [via]
-        while nodes[-1] != self._s:
-            nodes.append(int(self._before[nodes[-1]]))
-        nodes.reverse()
-        while nodes[-1] != self._t:
-            nodes.append(int(self._after[nodes[-1]]))
-        p, q = np.array(nodes[:-1], dtype=np.int64), np.array(nodes[1:], dtype=np.int64)
-        if not self._directed:
-            p, q = np.minimum(p, q), np.maximum(p, q)
-        return nodes, self._kept[np.searchsorted(self._keys, p * self._n + q)].tolist()
+    return Network(graph, np.arange(graph.m) if edge_ids is None else edge_ids, keep=(s, t)).path(cost, s, t)
 
 
 class Network:
-    """A fixed set of edges, built once and re-weighted for every cost vector.
-    A search runs about 30 shortest paths over the same edges, and rebuilding the matrix each time took as long as
-    Dijkstra itself. Routes match shortest_path(graph, cost, s, t, edge_ids), down to the choice among parallel edges.
+    """A fixed set of edges, built once and re-weighted for every cost vector, since a search runs about 30 shortest paths
+    over the same edges.
 
-    Dijkstra runs on a smaller graph. Most nodes join exactly two roads, and a route entering one leaves by the other,
-    so each chain of them becomes one edge between its end nodes, costing the sum of its roads.
-    One-way streets make the graph directed. A chain can be ridden one way only if all its roads can, and per-direction
-    costs are worked out only for the few node pairs that have a one-way street."""
+    Routes are searched from road to road instead of from node to node, so it is known which road a ride comes from. They
+    keep to one-way streets and turn restrictions and never turn round on the spot. Most roads lead on to just one other,
+    so each chain of such roads becomes one step costing their sum, and Dijkstra runs on these steps."""
 
     def __init__(self, graph: Graph, edge_ids, keep=()):
-        """`keep` lists graph nodes that must stay, such as the start and end of the routes asked for.
-        path() with another start or end inside a chain builds a Network that keeps it."""
-        self.graph = graph
-        self.ids = np.asarray(edge_ids, dtype=np.int64)
-        u, v = graph.u[self.ids], graph.v[self.ids]
-        self.nodes = np.unique(np.concatenate([u, v]))                   # local node number -> graph node
-        n = self.k = len(self.nodes)
-        key = (np.searchsorted(self.nodes, np.minimum(u, v)).astype(np.int64) * n
-               + np.searchsorted(self.nodes, np.maximum(u, v)))
-        self.order = np.argsort(key, kind="stable")                      # edges grouped by node pair, in input order inside a group
-        key = key[self.order]
-        self.starts = np.flatnonzero(np.r_[len(key) > 0, key[1:] != key[:-1]])     # no edges: no groups
-        self.ends = np.r_[self.starts[1:], len(key)]
-        direction = one_way(graph)
-        direction = None if direction is None else direction[self.ids]
-        self.directed = _directed(direction)
-        if self.directed:
-            # Which way an edge may be ridden, in terms of its node pair: "forward" is from the lower to the higher local node.
-            lower = np.searchsorted(self.nodes, u) < np.searchsorted(self.nodes, v)
-            forward = (direction == 0) | (direction == np.where(lower, 1, -1))
-            backward = (direction == 0) | (direction == np.where(lower, -1, 1))
-            forward, backward = forward[self.order], backward[self.order]
-            # Node pairs with a one-way street ("odd"): only for these can the two directions cost differently.
-            self.odd = np.flatnonzero(np.logical_or.reduceat(direction[self.order] != 0, self.starts))
-            size = self.ends[self.odd] - self.starts[self.odd]
-            self.odd_starts = np.r_[0, np.cumsum(size)[:-1]].astype(np.int64)
-            self.odd_edges = np.repeat(self.starts[self.odd] - self.odd_starts, size) + np.arange(int(size.sum()))
-            self.odd_forward, self.odd_backward = forward[self.odd_edges], backward[self.odd_edges]
-            self.forward, self.backward = forward, backward
-            self.group_forward = np.ones(len(self.starts), bool)
-            self.group_backward = np.ones(len(self.starts), bool)
-            self.group_forward[self.odd] = np.logical_or.reduceat(self.odd_forward, self.odd_starts)
-            self.group_backward[self.odd] = np.logical_or.reduceat(self.odd_backward, self.odd_starts)
-        self._walks = {}                                                 # merged chain -> its walk (_walk)
-        pair = key[self.starts]
-        self.ga, self.gb = pair // max(n, 1), pair % max(n, 1)          # the two local nodes of each group, ga <= gb
-        self._contract([self._local(x) for x in keep])
+        """`keep` lists the nodes where routes start and end. path() between other nodes builds a Network that keeps them."""
+        self.graph, self.ids = graph, np.asarray(edge_ids, dtype=np.int64)
+        ids = self.ids[graph.u[self.ids] != graph.v[self.ids]]           # a road back to its own node is on no route
+        direction, rules = one_way(graph), turn_rules(graph)
+        d = np.zeros(len(ids), np.int8) if direction is None else direction[ids]
+        arcs = np.r_[2 * ids[d >= 0], 2 * ids[d <= 0] + 1]
+        self.tail, self.head = _ends(graph, arcs)
+        # Every arc b that may follow an arc a: it leaves the node where a ends
+        by_tail = np.argsort(self.tail, kind="stable")
+        first = np.r_[0, np.cumsum(np.bincount(self.tail, minlength=graph.n))]        # node -> its slice of by_tail
+        count = first[self.head + 1] - first[self.head]
+        a = np.repeat(np.arange(len(arcs)), count)
+        b = by_tail[np.arange(len(a)) - np.repeat(np.cumsum(count) - count, count) + np.repeat(first[self.head], count)]
+        allowed = arcs[b] != arcs[a] ^ 1                                  # turning round on the spot is not
+        if rules is not None:
+            starts_rule = np.zeros(2 * graph.m, bool)
+            starts_rule[rules.pairs // (2 * graph.m)] = True
+            check = np.flatnonzero(starts_rule[arcs[a]])
+            allowed[check] &= ~np.isin(arcs[a[check]] * 2 * graph.m + arcs[b[check]], rules.pairs)
+        a, b = a[allowed], b[allowed]
+        self.plain = len(arcs)                                            # the arcs after these are copies for the longer rules
+        if rules is not None and rules.runs:
+            arcs, a, b = self._remember_runs(arcs, a, b, rules.runs)
+        self.arcs, self.edge = arcs, arcs >> 1
+        self._merge(a, b, sorted({int(x) for x in keep}))
 
-    def _contract(self, keep) -> None:
-        """Merge the chains of nodes with two roads into one edge each (see the class), and lay out the matrix of the
-        nodes that are left."""
-        n, ga, gb = self.k, self.ga, self.gb
-        if n == 0:                                                       # no edges: path() finds nothing
-            self.inner = np.zeros(0, dtype=bool)
-            return
-        loop = ga == gb                                                  # a road from a node back to it: never on a route
-        degree = np.bincount(ga[~loop], minlength=n) + np.bincount(gb[~loop], minlength=n)
-        inner = degree == 2                                              # nodes inside a chain
-        inner[[x for x in keep if x is not None]] = False
-        a_in, b_in = inner[ga], inner[gb]
-        direct = ~loop & ~a_in & ~b_in                                   # a road between two nodes that stay
-        link = ~loop & a_in & b_in                                       # a road inside a chain
-        edge = ~loop & (a_in ^ b_in)                                     # the first or last road of a chain
-        # Chains are connected sets of inner nodes. Each is a path with exactly two end roads, or a closed loop with none,
-        # which no route uses and is dropped.
-        links = csr_matrix((np.ones(int(link.sum())), (ga[link], gb[link])), shape=(n, n))
-        _, chain = connected_components(links, directed=False)
-        end_groups = np.flatnonzero(edge)
-        end_chain = chain[np.where(a_in[end_groups], ga[end_groups], gb[end_groups])]
-        end_outer = np.where(a_in[end_groups], gb[end_groups], ga[end_groups])   # the node that stays
-        by_chain = np.argsort(end_chain, kind="stable")
-        first, second = by_chain[0::2], by_chain[1::2]                   # every chain has two end roads
-        x, y = end_outer[first], end_outer[second]
-        open_ = x != y                                                   # a chain from a node back to it: dropped
-        n_direct = int(direct.sum())
-        chain_id = np.full(int(chain.max()) + 1 if n else 0, -1)
-        chain_id[end_chain[first][open_]] = n_direct + np.arange(int(open_.sum()))
-        # super[g]: the merged edge group g belongs to (-1: none)
-        self.super = np.full(len(ga), -1)
-        self.super[direct] = np.arange(n_direct)
-        self.super[link] = chain_id[chain[ga[link]]]
-        self.super[end_groups] = chain_id[end_chain]
-        sx = np.r_[ga[direct], x[open_]]
-        sy = np.r_[gb[direct], y[open_]]
-        if self.directed:
-            # A chain is ridden from its first end x to its other end y over roads that are each ridden from their lower to
-            # their higher node ("aligned") or the other way. That depends on how far each node is from x along the chain.
-            rx, ry = end_groups[first][open_], end_groups[second][open_]
-            in_x, in_y = np.where(a_in[rx], ga[rx], gb[rx]), np.where(a_in[ry], ga[ry], gb[ry])    # the chain's nodes there
-            hops = csr_matrix((np.ones(int(link.sum()) + len(rx)),
-                               (np.r_[ga[link], n + np.arange(len(rx))], np.r_[gb[link], in_x])), shape=(n + len(rx),) * 2)
-            at = dijkstra(hops, directed=False, indices=n + np.arange(len(rx)), min_only=True)[:n]
-            aligned = np.ones(len(ga), bool)                             # a road between two nodes that stay: from ga to gb
-            aligned[link] = at[ga[link]] < at[gb[link]]
-            aligned[rx] = ga[rx] != in_x                                 # from x (the lower node) to the chain, or the other way
-            aligned[ry] = ga[ry] == in_y
-            self.odd_aligned = aligned[self.odd]
-            on = self.super >= 0
-            ok_up = np.where(aligned, self.group_forward, self.group_backward)       # may be ridden in the direction x -> y
-            ok_down = np.where(aligned, self.group_backward, self.group_forward)
-            sx_to_sy = np.bincount(self.super[on], weights=~ok_up[on], minlength=len(sx)) == 0
-            sy_to_sx = np.bincount(self.super[on], weights=~ok_down[on], minlength=len(sx)) == 0
-            self.flip = sx > sy
-        self.chain_ends = np.c_[x[open_], y[open_]]                      # per merged chain: its two end nodes (local)
-        self.chain_roads = np.c_[end_groups[first][open_], end_groups[second][open_]]   # and its end roads there
-        self.n_direct = n_direct
-        self.direct_group = np.flatnonzero(direct)
-        self.inner = inner
-        # Merged edges between the same two nodes form one group again; a path uses the cheapest, the first on a tie.
-        self.kept = np.unique(np.r_[sx, sy]).astype(np.int64)            # local nodes left for Dijkstra, in their order
-        m = self.m = len(self.kept)
-        a2, b2 = np.searchsorted(self.kept, np.minimum(sx, sy)), np.searchsorted(self.kept, np.maximum(sx, sy))
-        key2 = a2.astype(np.int64) * m + b2
-        self.order2 = np.argsort(key2, kind="stable")
-        key2 = key2[self.order2]
-        self.starts2 = np.flatnonzero(np.r_[len(key2) > 0, key2[1:] != key2[:-1]])
-        self.ends2 = np.r_[self.starts2[1:], len(key2)]
-        self.pair2 = key2[self.starts2]
-        rows, cols = self.pair2 // max(m, 1), self.pair2 % max(m, 1)       # the arcs from the lower to the higher kept node
-        ids = np.arange(1, len(self.starts2) + 1, dtype=float)
-        if self.directed:
-            self.flip2 = self.flip[self.order2]
-            low_to_high = np.where(self.flip, sy_to_sx, sx_to_sy)[self.order2]
-            high_to_low = np.where(self.flip, sx_to_sy, sy_to_sx)[self.order2]
-            low_to_high = np.logical_or.reduceat(low_to_high, self.starts2) if len(low_to_high) else low_to_high
-            high_to_low = np.logical_or.reduceat(high_to_low, self.starts2) if len(high_to_low) else high_to_low
-            layout = csr_matrix((np.r_[ids[low_to_high], ids[high_to_low] + len(ids)],
-                                 (np.r_[rows[low_to_high], cols[high_to_low]], np.r_[cols[low_to_high], rows[high_to_low]])),
-                                shape=(m, m))
-        else:
-            layout = csr_matrix((ids, (rows, cols)), shape=(m, m))
-        self.perm = (layout.data - 1).astype(np.int64)
-        self.indices, self.indptr = layout.indices, layout.indptr
-        self.n_super = len(sx)
-        # The two roads of every inner node, to walk along a chain when a route uses it
-        g_all = np.flatnonzero(~loop)
-        ends_ = np.r_[ga[g_all], gb[g_all]]
-        roads = np.r_[g_all, g_all]
-        at_inner = inner[ends_]
-        order = np.argsort(ends_[at_inner], kind="stable")
-        self.roads_of = np.full((n, 2), -1, dtype=np.int64)
-        self.roads_of[np.unique(ends_[at_inner])] = roads[at_inner][order].reshape(-1, 2)
+    def _remember_runs(self, arcs, a, b, runs):
+        """Rules over a short road: copies of the roads inside a run, which stand for being there after the roads before
+        them, so the last turn of the run can be left out. Returns arcs, a and b with the copies added."""
+        where = np.full(2 * self.graph.m, -1)
+        where[arcs] = np.arange(len(arcs))
+        full = {tuple(where[list(run)].tolist()) for part in runs.values() for run in part}
+        full = {run for run in full if min(run) >= 0}
+        inside = sorted({run[:i] for run in full for i in range(2, len(run))}, key=len)
+        copy = {run: len(arcs) + i for i, run in enumerate(inside)}
+        if not inside:
+            return arcs, a, b
+        last = np.array([run[-1] for run in inside])
+        lo, hi = np.searchsorted(a, last), np.searchsorted(a, last, "right")            # a is sorted
+        more_a, more_b = [], []
+        for run, i, j in zip(inside, lo, hi):
+            for arc in b[i:j].tolist():
+                now = (*run, arc)
+                tails = [now[k:] for k in range(len(now) - 1)]                           # what may be the start of a run
+                if not any(tail in full for tail in tails):
+                    more_a.append(copy[run])
+                    more_b.append(next((copy[tail] for tail in tails if tail in copy), arc))
+        for run in inside:
+            if len(run) == 2:                                                            # into the first road of the run
+                i, j = np.searchsorted(a, (run[0], run[0] + 1))
+                b[i:j][b[i:j] == run[1]] = copy[run]
+        self.tail, self.head = np.r_[self.tail, self.tail[last]], np.r_[self.head, self.head[last]]
+        return np.r_[arcs, arcs[last]], np.r_[a, more_a].astype(np.int64), np.r_[b, more_b].astype(np.int64)
 
-    def _local(self, node: int) -> int | None:
-        i = int(np.searchsorted(self.nodes, node))
-        return i if i < self.k and self.nodes[i] == node else None
+    def _merge(self, a, b, keep) -> None:
+        """Merge arcs that only follow one another into steps, and lay out which steps may follow which, with one more row
+        per kept node for the steps that leave it."""
+        size = len(self.arcs)
+        stop = np.zeros(self.graph.n, bool)
+        stop[keep] = True
+        only = ((np.bincount(a, minlength=size)[a] == 1) & (np.bincount(b, minlength=size)[b] == 1)
+                & ~stop[self.head[a]])                                    # a leads only to b, and b follows only a
+        self.next = np.full(size, -1)
+        self.next[a[only]] = b[only]
+        begins = np.ones(size, bool)
+        begins[b[only]] = False
+        self.n, self.step = 0, np.zeros(0, dtype=np.int32)                # arc -> its step
+        if size:
+            links = csr_matrix((np.ones(int(only.sum())), (a[only], b[only])), shape=(size, size))
+            self.n, self.step = connected_components(links, directed=False)
+        self.first = np.full(self.n, -1)                                  # step -> its first arc; -1: a circle nothing enters
+        self.first[self.step[begins]] = np.flatnonzero(begins)
+        ends = np.flatnonzero((self.next < 0) & stop[self.head])
+        self.row = {node: self.n + i for i, node in enumerate(keep)}
+        self.leaving = {node: self.step[np.flatnonzero(self.tail[:self.plain] == node)] for node in keep}
+        self.arriving = {node: self.step[ends[self.head[ends] == node]] for node in keep}
+        self.follow = (self.step[a[~only]], self.step[b[~only]])
+        self._layouts = {}
+        self._walks = {}
 
-    def path(self, cost: np.ndarray, s: int, t: int, bound: float = np.inf):
+    def _layout(self, back: bool) -> tuple[np.ndarray, np.ndarray]:
+        """Sparse matrix structure (indices, indptr): row i lists the steps that may follow step i, or with `back` the steps
+        it may follow. The last rows are the kept nodes, with the steps that leave them, or with `back` arrive there."""
+        if back not in self._layouts:
+            rows, cols = self.follow[::-1] if back else self.follow
+            at = self.arriving if back else self.leaving
+            rows = np.concatenate([rows, *(np.full(len(at[node]), row) for node, row in self.row.items())])
+            cols = np.concatenate([cols, *(at[node] for node in self.row)])
+            order = np.argsort(rows, kind="stable")
+            size = self.n + len(self.row)
+            self._layouts[back] = cols[order].astype(np.int32), np.r_[0, np.cumsum(np.bincount(rows, minlength=size))].astype(np.int32)
+        return self._layouts[back]
+
+    def weights(self, cost: np.ndarray) -> np.ndarray:
+        """The cost of every step."""
+        return np.bincount(self.step, weights=np.maximum(cost[self.edge], 1e-6), minlength=self.n)
+
+    def search(self, weights: np.ndarray, rows, bound: float = np.inf, back: bool = False):
+        """Dijkstra from a row (or several) of the layout: the cost of reaching the end of every step, that step included,
+        and the step before it. With `back`, the cost from the start of every step, and the step after it."""
+        indices, indptr = self._layout(back)
+        size = len(indptr) - 1
+        matrix = csr_matrix((weights[indices], indices, indptr), shape=(size, size))
+        return dijkstra(matrix, directed=True, indices=rows, return_predecessors=True, limit=bound)
+
+    def path(self, cost: np.ndarray, s: int, t: int, bound: float = np.inf, after: int | None = None):
         """Cheapest route from s to t with the given cost per graph edge, as (nodes, edge numbers) or None.
-        s and t should be kept nodes of this Network, normally the start and end of the ride.
 
-        `bound` is an upper bound on that route's cost, such as route_cost of any route from s to t over these edges.
-        Dijkstra stops there, and nodes nearer than the bound settle in the same order, so the route is unchanged."""
+        `bound` is an upper bound on that route's cost, such as route_cost of any route from s to t over these edges, where
+        Dijkstra stops. `after` is the edge ridden to s when the ride goes on from there without a stop, so the turn at s
+        counts too."""
         if s == t:
             return [s], []
-        start, end = self._local(s), self._local(t)
-        if start is None or end is None:                         # no usable edge touches s or t
+        if s not in self.row or t not in self.row:
+            return Network(self.graph, self.ids, keep=(s, t)).path(cost, s, t, bound, after)
+        start = self.row[s]
+        if after is not None:
+            into = np.flatnonzero(self.arcs == 2 * after + (self.graph.v[after] != s))
+            start = int(self.step[into[0]]) if len(into) else start
+        dist, before = self.search(self.weights(cost), start, bound)
+        last = self._cheapest(self.arriving[t], dist)
+        if last is None:
+            return self.path(cost, s, t, after=after) if np.isfinite(bound) else None
+        return self._ride(self._steps(before, last, start)[::-1])
+
+    @staticmethod
+    def _cheapest(steps, cost) -> int | None:
+        """The step that costs least, the first on a tie, or None when none can be reached."""
+        best = int(steps[np.argmin(cost[steps])]) if len(steps) else None
+        return best if best is not None and np.isfinite(cost[best]) else None
+
+    @staticmethod
+    def _steps(before, step: int, start: int) -> list[int]:
+        """The steps from `step` back to `start`, without it."""
+        steps = []
+        while step != start:
+            steps.append(step)
+            step = int(before[step])
+        return steps
+
+    def _ride(self, steps) -> tuple[list, list]:
+        """The nodes and edges of a route given as steps."""
+        arcs = []
+        for step in steps:
+            if step not in self._walks:                                   # its arcs, worked out once
+                walk, arc = [], int(self.first[step])
+                while arc >= 0:
+                    walk.append(arc)
+                    arc = int(self.next[arc])
+                self._walks[step] = walk
+            arcs += self._walks[step]
+        return [int(self.tail[arcs[0]]), *self.head[arcs].tolist()], self.edge[arcs].tolist()
+
+    def between(self, cost: np.ndarray, stops) -> dict:
+        """{(i, j): (nodes, edges)}: the cheapest route from stops[i] to stops[j], all kept nodes, where there is one."""
+        rows = [self.row[int(x)] for x in stops]
+        dist, before = self.search(self.weights(cost), rows)
+        found = {}
+        for i, row in enumerate(rows):
+            for j, stop in enumerate(stops):
+                last = self._cheapest(self.arriving[int(stop)], dist[i]) if i != j else None
+                if last is not None:
+                    found[i, j] = self._ride(self._steps(before[i], last, row)[::-1])
+        return found
+
+
+class Through:
+    """Cheapest rides s -> via -> t over a Network that keeps s and t, under one cost, for any node via, from one search out
+    of s and one back from t. The ride goes on through via: it does not turn round there."""
+
+    def __init__(self, network: Network, cost: np.ndarray, s: int, t: int):
+        self.network, self.s, self.t = network, s, t
+        weights = network.weights(cost)
+        out, self._before = network.search(weights, network.row[s])
+        back, self._after = network.search(weights, network.row[t], back=True)
+        self._over = out[:network.n] + back[:network.n] - weights          # the cheapest ride over every step
+        self.last = network._cheapest(network.arriving[t], out)            # the last step of the cheapest ride, via or not
+        self.cost = np.full(network.graph.n, np.inf)                       # per node: the cheapest ride through it
+        np.minimum.at(self.cost, network.head, self._over[network.step])
+        self.cost[[s, t]] = np.inf if self.last is None else out[self.last]
+
+    def path(self, via: int):
+        """(nodes, edge numbers) of the ride through via, or None when there is none."""
+        net = self.network
+        step = self.last if via in (self.s, self.t) else net._cheapest(net.step[net.head == via], self._over)
+        if step is None:
             return None
-        if self.inner[start] or self.inner[end]:                 # inside a chain: build one that keeps them
-            return Network(self.graph, self.ids, keep=(s, t)).path(cost, s, t, bound)
-        start2, end2 = np.searchsorted(self.kept, start), np.searchsorted(self.kept, end)
-        if start2 >= self.m or self.kept[start2] != start or end2 >= self.m or self.kept[end2] != end:
-            return None                                                  # no road leaves s or t
-        c = cost[self.ids][self.order]
-        on = self.super >= 0
-        group_cost = np.maximum(np.minimum.reduceat(c, self.starts), 1e-6) if len(c) else np.empty(0)
-        if self.directed:
-            # Both directions of a node pair cost the same except at a one-way street, which is inf against its direction.
-            # A chain's cost runs from its first end x (sx) to its other end y (sy), and back.
-            part = c[self.odd_edges]
-            up = np.maximum(np.minimum.reduceat(np.where(self.odd_forward, part, np.inf), self.odd_starts), 1e-6)
-            down = np.maximum(np.minimum.reduceat(np.where(self.odd_backward, part, np.inf), self.odd_starts), 1e-6)
-            along, against = group_cost.copy(), group_cost.copy()
-            along[self.odd] = np.where(self.odd_aligned, up, down)
-            against[self.odd] = np.where(self.odd_aligned, down, up)
-            merged_along = np.bincount(self.super[on], weights=along[on], minlength=self.n_super)
-            merged_against = np.bincount(self.super[on], weights=against[on], minlength=self.n_super)
-            up_sorted = np.where(self.flip2, merged_against[self.order2], merged_along[self.order2])      # low -> high kept node
-            down_sorted = np.where(self.flip2, merged_along[self.order2], merged_against[self.order2])    # high -> low
-            data = np.r_[np.minimum.reduceat(up_sorted, self.starts2), np.minimum.reduceat(down_sorted, self.starts2)]
-            costs = (c, up_sorted, down_sorted)
-        else:
-            merged = np.bincount(self.super[on], weights=group_cost[on], minlength=self.n_super)
-            merged_sorted = merged[self.order2]
-            data = np.minimum.reduceat(merged_sorted, self.starts2) if len(merged_sorted) else merged_sorted
-            costs = (c, merged_sorted, merged_sorted)
-        matrix = csr_matrix((data[self.perm], self.indices, self.indptr), shape=(self.m, self.m))
-        dist, pred = dijkstra(matrix, directed=self.directed, indices=start2, return_predecessors=True, limit=bound)
-        if not np.isfinite(dist[end2]):
-            return self.path(cost, s, t) if np.isfinite(bound) else None
-        hops = [end2]
-        while hops[-1] != start2:
-            hops.append(int(pred[hops[-1]]))
-        hops.reverse()
-        return self._expand(hops, *costs)
-
-    def _expand(self, hops, c, merged_up, merged_down):
-        """Expand the kept nodes Dijkstra went through into a route over the full graph.
-        c is each edge's cost in self.order; merged_up and merged_down are each merged edge's cost in self.order2, from
-        the lower kept node to the higher and back."""
-        nodes, groups = [int(self.kept[hops[0]])], []
-        p, q = np.array(hops[:-1], dtype=np.int64), np.array(hops[1:], dtype=np.int64)
-        pairs = np.searchsorted(self.pair2, np.minimum(p, q) * self.m + np.maximum(p, q))
-        lo = self.starts2[pairs]
-        up = p < q                                                      # ridden from the lower to the higher kept node
-        for i in np.flatnonzero(self.ends2[pairs] - lo > 1):            # the cheapest merged edge, the first on a tie
-            lo[i] += int(np.argmin((merged_up if up[i] else merged_down)[lo[i]:self.ends2[pairs[i]]]))
-        for a, b, sup in zip(p.tolist(), q.tolist(), self.order2[lo].tolist()):
-            here, there = int(self.kept[a]), int(self.kept[b])
-            if sup < self.n_direct:
-                groups.append(int(self.direct_group[sup]))
-                nodes.append(there)
-                continue
-            j = sup - self.n_direct                                     # a merged chain, walked from its first end
-            walk_groups, walk_nodes = self._walk(j)
-            if self.chain_ends[j, 0] == here:
-                groups += walk_groups
-                nodes += walk_nodes
-            else:                                                       # walked from its other end
-                groups += walk_groups[::-1]
-                nodes += walk_nodes[-2::-1] + [int(self.chain_ends[j, 0])]
-        groups = np.array(groups, dtype=np.int64)
-        pick = self.starts[groups]
-        up = np.array(nodes[:-1]) < np.array(nodes[1:])                 # each road ridden from its lower to its higher node
-        for i in np.flatnonzero(self.ends[groups] - pick > 1):          # the cheapest edge of each pair, the first on a tie
-            first, last = pick[i], self.ends[groups[i]]
-            if self.directed:
-                allowed = (self.forward if up[i] else self.backward)[first:last]
-                pick[i] += int(np.argmin(np.where(allowed, c[first:last], np.inf)))
-            else:
-                pick[i] += int(np.argmin(c[first:last]))
-        return [int(x) for x in self.nodes[nodes]], self.ids[self.order[pick]].tolist()
-
-    def _walk(self, j: int) -> tuple[list, list]:
-        """The node pairs (groups) of merged chain j from its first end to its other end, and the nodes after the first
-        end (the other end last). Computed once per chain."""
-        known = self._walks.get(j)
-        if known is None:
-            node, g = int(self.chain_ends[j, 0]), int(self.chain_roads[j, 0])
-            groups, nodes = [], []
-            while True:
-                groups.append(g)
-                node = int(self.gb[g] if self.ga[g] == node else self.ga[g])
-                nodes.append(node)
-                if not self.inner[node]:
-                    break
-                r0, r1 = self.roads_of[node]
-                g = int(r1 if r0 == g else r0)
-            known = self._walks[j] = (groups, nodes)
-        return known
+        rest = net._steps(self._after, step, net.row[self.t])[1:]
+        return net._ride(net._steps(self._before, step, net.row[self.s])[::-1] + rest)
 
 
 def route_cost(cost: np.ndarray, edges) -> float:

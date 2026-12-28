@@ -6,6 +6,7 @@ import pytest
 from api import attractors, road_graph, route_search
 from api.road_graph import Graph
 from api.schemas import DIMENSION_NAMES
+from tests.graphs import literal_route, streets
 from tests.test_route_search import _random_graph
 
 CANOPY = DIMENSION_NAMES.index("tree_canopy")
@@ -76,9 +77,17 @@ def test_good_edges_that_touch_make_one_stretch_and_a_short_one_is_dropped(setup
 
 
 def test_a_route_that_comes_back_to_a_node_loses_the_way_round():
-    assert attractors._simple([0, 1, 2, 1, 3], [10, 11, 12, 13]) == ([0, 1, 3], [10, 13])
-    assert attractors._simple([0, 1, 2, 3], [10, 11, 12]) == ([0, 1, 2, 3], [10, 11, 12])
-    assert attractors._simple([0, 1, 2, 1, 0, 4], [10, 11, 12, 13, 14]) == ([0, 4], [14])
+    g = streets([(0, 1), (1, 2), (2, 1), (1, 3), (0, 4), (2, 3)])
+    assert attractors.simple(g, [0, 1, 2, 1, 3], [0, 1, 2, 3]) == ([0, 1, 3], [0, 3])
+    assert attractors.simple(g, [0, 1, 2, 3], [0, 1, 5]) == ([0, 1, 2, 3], [0, 1, 5])
+    assert attractors.simple(g, [0, 1, 2, 1, 0, 4], [0, 1, 2, 0, 4]) == ([0, 4], [4])
+
+
+def test_the_way_round_stays_where_going_straight_on_is_not_allowed():
+    # From 0 to 1 and on to 3 is not allowed, so the ride goes round by 2
+    g = streets([(0, 1), (1, 2), (2, 1), (1, 3)], restrictions=[(0, 1, 3, "no")])
+    assert attractors.simple(g, [0, 1, 2, 1, 3], [0, 1, 2, 3]) == ([0, 1, 2, 1, 3], [0, 1, 2, 3])
+    assert attractors.simple(g, [0, 1, 3], [0, 3]) is None
 
 
 def test_a_route_goes_through_the_stretch_that_fits(setup):
@@ -148,7 +157,7 @@ def test_a_change_goes_through_the_stretch_the_sweep_cannot_find(setup, monkeypa
     assert shorter.options == {}                       # "shorter" looks for no detour
 
 
-# road_graph.Through: the rides through every node from two searches
+# road_graph.Through: the rides through every node from two searches (literal_route is a slow search, tests/graphs.py)
 
 def _check_ride(g, edges, allowed, nodes):
     """The edges join the nodes one after the other, are allowed, and none is ridden against a one-way street."""
@@ -160,44 +169,28 @@ def _check_ride(g, edges, allowed, nodes):
             assert (int(g.u[e]), int(g.v[e])) == ((p, q) if direction[e] == 1 else (q, p))
 
 
-@pytest.mark.parametrize("one_way", [0.0, 0.3])
-def test_a_ride_through_a_node_is_the_two_cheapest_legs(one_way):
+@pytest.mark.parametrize("one_way, walk_m", [(0.0, 0.0), (0.3, 0.0), (0.6, 250.0)])
+def test_a_ride_through_a_node_is_the_cheapest_that_goes_on_through_it(one_way, walk_m):
+    """walk_m: on a walking() graph the one-way streets near the start and the end go both ways."""
     rng = np.random.default_rng(3)
-    for _ in range(15):
-        g = _random_graph(rng, one_way=one_way)
+    found = 0
+    for _ in range(12):
+        g = road_graph.walking(_random_graph(rng, size=5, one_way=one_way), 0, 24, radius=walk_m)
         allowed = np.flatnonzero(rng.random(g.m) < 0.9)
-        s, t = (int(x) for x in rng.integers(g.n, size=2))
         cost = g.length * rng.uniform(1, 5, g.m)
-        through = road_graph.Through(g, cost, s, t, allowed)
-        for via in (s, t, *(int(x) for x in rng.integers(g.n, size=8))):
-            first = road_graph.shortest_path(g, cost, s, via, allowed)
-            second = road_graph.shortest_path(g, cost, via, t, allowed)
-            if first is None or second is None:
-                assert through.path(via) is None
-                continue
-            nodes, edges = through.path(via)
-            assert (nodes, edges) == ([*first[0], *second[0][1:]], [*first[1], *second[1]])
-            _check_ride(g, edges, allowed, nodes)
-
-
-def test_a_ride_through_a_node_may_walk_the_bike_near_the_ends():
-    """On a walking() graph the one-way streets near the start and the end go both ways."""
-    rng = np.random.default_rng(4)
-    for _ in range(15):
-        g = _random_graph(rng, one_way=0.6)
-        s, t = (int(x) for x in rng.integers(g.n, size=2))
-        ride = road_graph.walking(g, s, t, radius=250.0)
-        allowed = np.arange(g.m)
-        cost = g.length * rng.uniform(1, 5, g.m)
-        through = road_graph.Through(ride, cost, s, t, allowed)
-        for via in (int(x) for x in rng.integers(g.n, size=8)):
-            legs = [road_graph.shortest_path(ride, cost, s, via, allowed), road_graph.shortest_path(ride, cost, via, t, allowed)]
-            if None in legs:
-                assert through.path(via) is None
-                continue
-            nodes, edges = through.path(via)
-            assert nodes == [*legs[0][0], *legs[1][0][1:]]
-            _check_ride(ride, edges, allowed, nodes)
+        through = road_graph.Through(road_graph.Network(g, allowed, keep=(0, 24)), cost, 0, 24)
+        direct = literal_route(g, cost, 0, 24, allowed)
+        assert through.cost[0] == through.cost[24] == pytest.approx(np.inf if direct is None else direct)
+        for via in (int(x) for x in rng.integers(1, 24, size=5)):
+            expected, ride = literal_route(g, cost, 0, 24, allowed, via=via), through.path(via)
+            assert (ride is None) == (expected is None) == (not np.isfinite(through.cost[via]))
+            if ride is not None:
+                found += 1
+                nodes, edges = ride
+                assert via in nodes and cost[edges].sum() == pytest.approx(expected) == pytest.approx(through.cost[via])
+                assert all(a != b for a, b in zip(edges, edges[1:]))                    # it does not turn round there
+                _check_ride(g, edges, allowed, nodes)
+    assert found > 5
 
 
 # A ride through via points, one leg at a time through a stretch: attractors.through_legs
@@ -253,7 +246,7 @@ def test_one_leg_of_a_ride_through_points_goes_through_the_stretch_the_other_sta
 def test_the_legs_share_the_via_nodes_of_a_long_ride_by_their_length(monkeypatch):
     g, prep, X = via_setup()
     asked = []
-    monkeypatch.setattr(attractors, "routes", lambda *args: asked.append(args[-1]) or [])
+    monkeypatch.setattr(attractors, "routes", lambda *args, **_: asked.append(args[-1]) or [])
     rides = {0.0: (list(prep.base_nodes), [list(leg) for leg in prep.base_legs])}
     em = edge_mismatch(g, prep, X)
     attractors.through_legs(g, prep.anchors, rides, prep.allowed, em, 3500.0, max_via=24)

@@ -23,7 +23,7 @@ Everything is under `gs://<bucket>/networks/<network>/` (written by `src/routing
 | `network.json` | name, OSM file and date, tile resolution, every tile with its node and edge counts, the regions it serves, `ref_lat`, the tiles with cells (`cell_tiles`) and per model with scores (`score_tiles`) |
 | `graph/<tile>/nodes.parquet` | `node` (network-wide number), `lon`, `lat`, `signal` |
 | `graph/<tile>/edges.parquet` | `edge` (network-wide number), `u`, `v`, `length_m`, `cells`, `coords` and the road attributes, as in a region's graph |
-| `restrictions.parquet` | the whole network's turn restrictions (small) |
+| `restrictions.parquet` | the whole network's turn restrictions (small): `from_way`, `via` (node), `to_way`, `kind` (`no` or `only`), `via_ways` (streets in between, as on a divided road), `hours` (when it holds, as OSM writes it) |
 | `cells/<tile>.parquet` | the cells with an aerial tile: the only ones the Model Service can score |
 | `scores/<model_run_id>/<tile>.parquet` | precomputed scores, per tile and per model |
 | `baselines/sample.parquet` | 2,000 scored cells drawn once (no longer read by the API, see [The baseline](#the-baseline)) |
@@ -35,6 +35,9 @@ Everything is under `gs://<bucket>/networks/<network>/` (written by `src/routing
 - An edge is stored in the tile of its `u` node, and a tile's node table also holds the far ends of its edges. So any set
   of tiles joins into one graph by the node numbers.
 - A cell (H3 resolution 10) belongs to the tile of its parent at resolution 6.
+- Networks built before 2026-12-25 have no `via_ways`, `hours` or `walk` column, and still hold roads for buses alone and
+  roads through closed gates. The API reads them too: it keeps to the restrictions at a single junction and knows no
+  stretches to walk. `network-build` again to get the rest.
 - `ref_lat` is the latitude at which degrees are converted to metres everywhere in the network. Without it each joined
   graph would use its own mean latitude, and the cells of a ride would come out in a slightly different order on
   different sets of tiles.

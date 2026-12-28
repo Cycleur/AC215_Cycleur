@@ -13,6 +13,7 @@ from api.road_graph import Graph, NoRouteError
 from api.routing import Coordinate, RoutePlanRequest
 from api.schemas import DIMENSION_NAMES, AgentResult, DimensionWeight, Preference, TileScore
 from api.service import app
+from tests.graphs import streets
 
 client = TestClient(app)
 CANOPY = DIMENSION_NAMES.index("tree_canopy")
@@ -82,6 +83,26 @@ def test_a_ride_through_a_via_point_keeps_the_legs_of_the_plain_routes_when_they
     prep = route_search.prepare_through(g, [S, (-71.09, 42.350), V])                        # S -> node 1 -> V along the top corridor
     assert prep.anchors == (0, 1, 2) and prep.base_nodes == [0, 1, 2] and prep.base_length == 2000
     assert prep.base_legs == ((0,), (1,)) and prep.base_shape[0] == 0.0 and prep.base_shape[1] is None
+
+
+def test_trim_cuts_a_road_ridden_and_at_once_ridden_back():
+    edges, nodes, legs = loops.trim([0, 4, 4, 1], [0, 1, 4, 1, 2], [0, 0, 1, 1])
+    assert edges == [0, 1] and nodes == [0, 1, 2] and legs == [0, 1]
+
+
+def test_a_ride_turns_round_at_a_stop_but_goes_on_through_a_corner_no_one_chose():
+    # A square 0-1-2-3, 1 km a side, with a dead end 1-4 of 300 m
+    g = streets([(0, 1), (1, 2), (2, 3), (3, 0), (1, 4)], at=[(0, 0), (1000, 0), (1000, 1000), (0, 1000), (1300, 0)])
+    roads = np.arange(g.m)
+
+    def ride(anchors, stops, graph=g):
+        network = road_graph.Network(graph, roads, keep=anchors)
+        return loops.ride_path(network, graph, graph.length, anchors, loops.Pricer(graph, roads, anchors), stops)
+
+    assert ride((0, 4, 2, 0), True)[0] == ([0, 1, 4, 1, 2, 3, 0], [0, 4, 4, 1, 2, 3])
+    assert ride((0, 4, 2, 0), False) == (([0, 1, 2, 3, 0], [0, 1, 2, 3]), [[0], [1], [2, 3]])  # the dead end is cut
+    closed = streets([(0, 1), (1, 2), (2, 3), (3, 0), (1, 4)], [(0, 1, 1, "no")], at=[(0, 0), (1000, 0), (1000, 1000), (0, 1000), (1300, 0)])
+    assert ride((0, 4, 2, 0), False, closed) is None                                           # the turn this leaves is not allowed
 
 
 def test_prepare_through_makes_a_loop_that_returns_by_another_road():

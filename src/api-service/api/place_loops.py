@@ -7,7 +7,6 @@ that had none, about 1.7 times the time, and 1-2 % of the best loops still keep 
 import heapq
 
 import numpy as np
-from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
 from api import attractors, loops, road_graph
@@ -72,34 +71,17 @@ def places(graph: Graph, s: int, allowed: np.ndarray, edge_mis: np.ndarray, reac
 
 def through_places(graph: Graph, s: int, allowed: np.ndarray, edge_mis: np.ndarray, loop_m: float):
     """Loops of about loop_m from s through good places: [(nodes, edges, anchors, (close, roundness))], spurs trimmed."""
-    lengths = road_graph.Through(graph, graph.length, s, s, allowed)
-    pts = places(graph, s, allowed, edge_mis, lengths.from_s + lengths.to_t, loop_m)
+    around = road_graph.Through(road_graph.Network(graph, allowed, keep=(s,)), graph.length, s, s)
+    pts = places(graph, s, allowed, edge_mis, around.cost, loop_m)
     if not pts:
         return []
-    cost = graph.length * (1 + LEG_S * edge_mis)
-    direction = road_graph.one_way(graph)
-    matrix, keys, kept = road_graph._matrix(graph.n, graph.u[allowed], graph.v[allowed], cost[allowed], allowed,
-                                            None if direction is None else direction[allowed])
-    directed = keys is None
-    if directed:                                  # one key per arc, ascending as the matrix is laid out
-        keys = np.repeat(np.arange(graph.n, dtype=np.int64), np.diff(matrix.indptr)) * graph.n + matrix.indices
+    cost = graph.effort * (1 + LEG_S * edge_mis)
     stops = [s, *pts]
-    _, pred = dijkstra(matrix, directed=directed, indices=stops, return_predecessors=True)     # one row per stop
+    network = road_graph.Network(graph, allowed, keep=stops)
     legs = {}                                     # (i, j) -> (length, mismatch metres, edge set)
-    for i, a in enumerate(stops):
-        for j, b in enumerate(stops):
-            if i == j or pred[i, b] < 0:
-                continue
-            path = [b]
-            while path[-1] != a:
-                path.append(int(pred[i, path[-1]]))
-            path.reverse()
-            p, q = np.array(path[:-1], np.int64), np.array(path[1:], np.int64)
-            if not directed:
-                p, q = np.minimum(p, q), np.maximum(p, q)
-            edges = kept[np.searchsorted(keys, p * graph.n + q)]
-            w = graph.length[edges]
-            legs[i, j] = (float(w.sum()), float((w * edge_mis[edges]).sum()), set(edges.tolist()))
+    for hop, (_, edges) in network.between(cost, stops).items():
+        w = graph.length[edges]
+        legs[hop] = (float(w.sum()), float((w * edge_mis[edges]).sum()), set(edges))
     n = len(stops)
     visits = [(a,) for a in range(1, n)] + [(a, b) for a in range(1, n) for b in range(1, n) if a != b]
     visits += [(a, b, c) for a in range(1, n) for b in range(1, n) for c in range(1, n) if len({a, b, c}) == 3]
@@ -122,38 +104,17 @@ def through_places(graph: Graph, s: int, allowed: np.ndarray, edge_mis: np.ndarr
             picked.append((visit, union))
             if len(picked) == REFINE:
                 break
-    network = road_graph.Network(graph, allowed, keep=sorted(set(stops)))
     pricer = loops.Pricer(graph, allowed)
     out = []
     for visit, _ in picked:
         anchors = (s, *(stops[i] for i in visit), s)
         priced = pricer.for_anchors(anchors)
-        made = loops.ride_path(network, graph, cost, anchors, priced)
+        made = loops.ride_path(network, graph, cost, anchors, priced, stops=False)
         if made is None:
             continue
         (nodes, edges), parts = made
-        leg_of = [k for k, leg in enumerate(parts) for _ in leg]
-        edges, nodes, leg_of = trim(edges, nodes, leg_of)
-        if not edges:
-            continue
-        parts = [[e for e, leg in zip(edges, leg_of) if leg == k] for k in range(len(anchors) - 1)]
         out.append((nodes, edges, anchors, loops.shape(graph, priced, parts, nodes)))
     return out
-
-
-def trim(edges, nodes, leg_of):
-    """Cut spurs, where a road is ridden and at once ridden back. Returns (edges, nodes, leg_of) without them."""
-    ke, kn, kl = [], [nodes[0]], []
-    for e, node, leg in zip(edges, nodes[1:], leg_of):
-        if ke and ke[-1] == e:
-            ke.pop()
-            kn.pop()
-            kl.pop()
-        else:
-            ke.append(e)
-            kn.append(node)
-            kl.append(leg)
-    return ke, kn, kl
 
 
 class Roads:
@@ -189,10 +150,15 @@ class Roads:
         return None
 
 
+def _turns_round(edges) -> int:
+    """How often a ride turns round on the spot."""
+    return sum(a == b for a, b in zip(edges, edges[1:]))
+
+
 def untail(graph: Graph, roads: Roads, nodes, edges):
     """Cut tails: parts of the ride that leave a place, mostly run beside themselves and come back, such as back along the
     next road or round a small block. A tail is cut when its ends are one junction or a road of at most CONNECT_M joins
-    them. Returns (nodes, edges); the start and the end stay."""
+    them, and the turns there are allowed. Returns (nodes, edges); the start and the end stay."""
     for _ in range(4):                                       # a cut can reveal another one
         xy = np.array(graph.route_coords(nodes, edges)) * [graph.kx, graph.ky]
         along = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
@@ -242,14 +208,13 @@ def untail(graph: Graph, roads: Roads, nodes, edges):
                 cuts.append((i, j, link[1][1:-1], link[2]))
         if not cuts:
             break
-        nodes, edges = list(nodes), list(edges)
+        before = edges
         for i, j, mid, link in sorted(cuts, reverse=True):
-            if mid is None:
-                nodes[i + 1:j + 1] = []
-            else:
-                nodes[i + 1:j] = mid
-            edges[i:j] = link
-        if not edges:
+            cut_nodes = [*nodes[:i + 1], *([] if mid is None else [*mid, nodes[j]]), *nodes[j + 1:]]
+            cut_edges = [*edges[:i], *link, *edges[j:]]
+            if _turns_round(cut_edges) <= _turns_round(edges) and road_graph.turns_allowed(graph, cut_nodes, cut_edges):
+                nodes, edges = cut_nodes, cut_edges
+        if not edges or edges is before:                     # nothing left, or no cut was allowed
             break
     return nodes, edges
 

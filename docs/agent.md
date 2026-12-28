@@ -32,7 +32,7 @@ The advisor is used only once a route is **locked** (lock icon) or **chosen** (â
 |---|---|---|
 | Agent loop | Gemini picks tools; the application runs them within a round and time budget (60 s per turn by default). The page shows each step as it happens | Route planning and the question box knew nothing about each other, so answers could not take the route on screen into account |
 | Route context and multi-turn chat | Every question carries a summary of the route and the last 6 turns. Conversations are saved with the account | Follow-up questions such as "what about there?" need to be understood |
-| Street data | Speed limits, street lighting, traffic lights, bike paths and lanes, surface and one-way violations, from OpenStreetMap | Satellite-image scores say nothing about safety or traffic, and routes often go against one-way streets, which the rider should be warned about |
+| Street data | Speed limits, street lighting, traffic lights, bike paths and lanes, surface and one-way violations, from OpenStreetMap | Satellite-image scores say nothing about safety or traffic, and a route may go against a one-way street for a few metres near its ends, where the rider should walk the bike |
 | Cycling knowledge (`search_cycling_knowledge`) | Searches the RAG service and links its sources; says so when nothing is found | Rules and safety advice need a source, not the model's memory |
 | Weather (`get_weather`) | Temperature, feels-like, wind and rain for the hours of the ride (Open-Meteo) | Whether to set off, and what to wear |
 | Sunset (`get_sunset`) | Sunrise, sunset, dusk and golden hour; with a key, also a forecast of sunset quality (Sunsethue) | Whether lights are needed. A local formula gives the times but cannot say how good the sunset will look |
@@ -247,8 +247,8 @@ tests pass.
 
 - Outside ride advice the advisor is not given the estimated riding time, so it may fail to answer "how long will
   it take?".
-- Route planning does not avoid one-way streets. The advisor can only warn, and re-planning does not avoid them
-  either.
+- A route may go against a one-way street within 30 m of the start, the end or a stop. The advisor warns the rider to
+  walk the bike there.
 - Questions about a clock time ("leaving at 6") are sometimes converted wrongly.
 - The elevation service and the sunset forecast occasionally time out or fail.
 - There is no rate limit, and every question costs Gemini usage.
