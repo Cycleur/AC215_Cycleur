@@ -31,6 +31,7 @@ from google.protobuf.field_mask_pb2 import FieldMask
 GCP_PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "organic-victory-508017-v9")
 GCP_REGION = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
 BUCKET = os.getenv("GREENPATH_BUCKET", "ac215-notebook")
+NETWORKS_BUCKET = os.getenv("NETWORKS_BUCKET", "ac215-bulk-va")  # networks/us, the road network of the whole country
 PARENT = f"projects/{GCP_PROJECT}/locations/{GCP_REGION}"
 
 # Which trained model goes into model-service: gs://<bucket>/results/<TRAINING_ID>/final/<RUN_ID>/
@@ -120,7 +121,7 @@ def env_for(service, client, model_concurrency):
         sys.exit(f"API would send up to {budget} model calls at once but model-service takes only {capacity} "
                  f"(instances x requests per instance). Deploy the model first or lower --model-concurrency.")
     return {"GCP_PROJECT": GCP_PROJECT, "FIREBASE_PROJECT_ID": os.getenv("FIREBASE_PROJECT_ID", GCP_PROJECT),
-            "GREENPATH_BUCKET": BUCKET,
+            "GREENPATH_BUCKET": BUCKET, "NETWORKS_BUCKET": NETWORKS_BUCKET,
             "MODEL_SERVICE_URL": model.uri, "MODEL_MAX_CONCURRENCY": str(model_concurrency),
             "RAG_SERVICE_URL": client.get_service(name=f"{PARENT}/services/greenpath-rag-service").uri,
             "LLM_PROVIDER": "gemini", "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),

@@ -38,7 +38,7 @@ python cli.py --deploy --service api && python cli.py --test --service api --ful
 python cli.py --deploy --service frontend && python cli.py --test --service frontend
 ```
 
-First time only: enable the Cloud Run Admin API and the Cloud Build API, create the service accounts `greenpath-model-service` (Storage Object Viewer on the bucket), `greenpath-api-service` (Vertex AI User, Storage Object Viewer) and `greenpath-frontend`, and get the Cloud Run quota of 6 NVIDIA L4 GPUs without zonal redundancy in us-east4.
+First time only: enable the Cloud Run Admin API and the Cloud Build API, create the service accounts `greenpath-model-service` (Storage Object Viewer on the bucket), `greenpath-api-service` (Vertex AI User, Storage Object Viewer on that bucket and on `NETWORKS_BUCKET`) and `greenpath-frontend`, and get the Cloud Run quota of 6 NVIDIA L4 GPUs without zonal redundancy in us-east4.
 
 ### GPU warm-up for live demos
 

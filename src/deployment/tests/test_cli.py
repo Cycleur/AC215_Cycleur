@@ -84,6 +84,7 @@ def test_deploy_settings_and_access(monkeypatch, service, new, baseline_check):
     elif service == "api":
         assert env["MODEL_MAX_CONCURRENCY"] == "48" and env["MODEL_SERVICE_URL"] == "https://model.run.app"
         assert env["FIREBASE_PROJECT_ID"] == cli.GCP_PROJECT
+        assert (env["GREENPATH_BUCKET"], env["NETWORKS_BUCKET"]) == (cli.BUCKET, cli.NETWORKS_BUCKET)
         assert "FIRESTORE_APPLICATION_CREDENTIALS" not in env
         assert "GREENPATH_STORAGE_CREDENTIALS" not in env
         assert env["RAG_SERVICE_URL"] == "https://rag.run.app" and env["LLM_PROVIDER"] == "gemini"
