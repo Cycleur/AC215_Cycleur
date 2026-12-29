@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import types
+from contextlib import contextmanager
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -57,6 +58,13 @@ class Bucket:
 
     def pipe(self, path, data):
         self.files[path] = (data, "2026-01-01")
+
+    @contextmanager
+    def open(self, path, mode):
+        assert mode == "wb"
+        file = io.BytesIO()
+        yield file
+        self.files[path] = (file.getvalue(), "2026-01-01")
 
     def invalidate_cache(self, path=None):
         pass

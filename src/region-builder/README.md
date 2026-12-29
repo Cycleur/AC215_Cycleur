@@ -186,6 +186,7 @@ repository. `plan` and `finish` are short and stay on Cloud Run.
 | `chunks/<chunk>.parquet` | the result of one chunk (also the resume point) |
 | `cells.parquet` | one row per cell: `h3_index, lat, lon, tile_path, tile_ok, tile_reason, naip_item, naip_date, naip_year, nodata_frac`; after `webp` also `tile_path_webp` |
 | `scores/<model_run_id>.parquet` | `h3_index` + the 15 scores (0-1), copied to the network by `network-sync` (the Precomputed mode) |
+| `raw/<model_run_id>.parquet` | bulk building only: `h3_index` + the model's 15 street and 14 aerial outputs, before w and c mix them into the scores |
 
 Tiles stay in `cache/naip_tiles/154m_256px/` (shared with training), their WebP copies in `cache/naip_tiles_webp95/154m_256px/`; state OSM files in `cache/osm/` (the `-latest` file is
 downloaded once: delete it there and in `persistent-folder/osm/` to get newer roads). The newest NAIP imagery is used (2025

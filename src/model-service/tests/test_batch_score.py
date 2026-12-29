@@ -1,7 +1,14 @@
 """batch_score.py with the stand-ins of conftest.py: packs are read once and every tile is cut out at its offset."""
+import io
+
+import numpy as np
 import pandas as pd
+import pytest
+import torch
 
 import batch_score
+import fusion
+import scorer
 from conftest import BUCKET, png
 
 
@@ -57,3 +64,47 @@ def test_a_cut_off_run_carries_on_from_its_saved_parts(bucket, monkeypatch):
     pd.testing.assert_frame_equal(first, second)
     assert list(second.h3_index) == ["a1", "a2", "b1", "b2"] and list(second.score_0) == [1.0, 0.0, 0.0, 1.0]
     assert scored == [2]                        # only the lost part was scored again
+
+
+class TwoHeads(torch.nn.Module):
+    """Stand-in for the two-head network: street__a, street__b and aerial__a, each a different share of the brightness."""
+
+    def forward(self, x):
+        return x.mean(dim=(1, 2, 3)).unsqueeze(1) * torch.tensor([1.0, 0.5, 0.2])
+
+
+def test_a_two_head_run_keeps_its_raw_outputs_beside_the_scores(bucket, monkeypatch):
+    raw_names = ["street__a", "street__b", "aerial__a"]
+    plan = fusion.plan(raw_names, {"outputs": ["a", "b"], "w": {"a": 0.3, "b": 1.0}, "c": {"a": 0.1, "b": 0.0}})
+    monkeypatch.setattr(scorer, "MODEL", TwoHeads())
+    monkeypatch.setattr(scorer, "FUSION", plan)
+    monkeypatch.setattr(scorer, "TARGETS", ["a", "b"])
+    monkeypatch.setattr(batch_score, "RAW", raw_names)
+    white, black = png(255), png(0)
+    bucket.put("packs/c.pack", white + black)
+    cells = pd.DataFrame({"h3_index": ["w", "b"], "tile_path": ["packs/c.pack"] * 2, "tile_ok": [True, True],
+                          "tile_offset": [0, len(white)], "tile_length": [len(white), len(black)]})
+    batch_score.save(batch_score.score_table(cells, BUCKET, half=True), f"{BUCKET}/regions/r")
+
+    read = lambda folder: pd.read_parquet(io.BytesIO(bucket.files[f"{BUCKET}/regions/r/{folder}/test-run.parquet"][0]))
+    scores, raw = read("scores"), read("raw")
+    assert list(scores.columns) == ["h3_index", "a", "b"] and list(raw.columns) == ["h3_index", *raw_names]
+    np.testing.assert_allclose(raw[raw_names], [[1.0, 0.5, 0.2], [0.0, 0.0, 0.0]], atol=1e-4)
+    np.testing.assert_allclose(scores[["a", "b"]], [[0.3 * 1.0 + 0.7 * 0.2 + 0.1, 0.5], [0.1, 0.0]], atol=1e-4)
+    np.testing.assert_allclose(fusion.fuse(raw[raw_names].to_numpy(), plan), scores[["a", "b"]], atol=2e-4)
+
+
+def test_a_single_head_run_has_no_raw_file(bucket):
+    bucket.put("loose/w.png", png(255))
+    cells = pd.DataFrame({"h3_index": ["w"], "tile_path": ["loose/w.png"], "tile_ok": [True]})
+    batch_score.save(batch_score.score_table(cells, BUCKET, half=True), f"{BUCKET}/regions/r")
+    assert [f for f in bucket.files if "/regions/r/" in f] == [f"{BUCKET}/regions/r/scores/test-run.parquet"]
+
+
+def test_every_region_goes_to_one_task():
+    regions = ["state_tx", "state_ca", "state_de"]
+    env = lambda i, n: {"CLOUD_RUN_TASK_INDEX": str(i), "CLOUD_RUN_TASK_COUNT": str(n)}
+    assert [batch_score.pick(regions, env(i, 3)) for i in range(3)] == regions
+    assert batch_score.pick(["state_ri"], {}) == "state_ri"         # not on Cloud Run
+    with pytest.raises(SystemExit, match="3 regions for 1 task"):
+        batch_score.pick(regions, env(0, 1))
