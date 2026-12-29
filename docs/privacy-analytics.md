@@ -172,6 +172,37 @@ and deletes the rows in the export's `events_*`, `events_intraday_*`, `users_*` 
 - **Not set up yet**: nothing here schedules it. It has been tested against stand-ins, not against a real property or export.
 - **Not covered**: tables or files made from the export. There are none now; add any new one to `TABLES` in `api/erasure.py`.
 
+### Daily totals for the report
+
+[`src/deployment/analytics/daily_totals.sql`](../src/deployment/analytics/daily_totals.sql) adds up the BigQuery export into the dataset
+`product_analytics`, which the Data Studio report reads. The totals hold counts, never an ID, so they stay when the raw events expire after
+60 days and there is nothing in them for the erasure job to delete. A withdrawn rider's past days stay counted.
+
+| Table | One row per |
+|---|---|
+| `daily_riders` | Day: active, new and returning riders, riders of the last 28 days, median active minutes |
+| `daily_routes` | Day, mode, outcome, distance, ride type and stops: route requests, without the tutorial's |
+| `daily_choices` | Day and kind of route chosen |
+| `daily_assistant` | Day: questions, answers, thumbs up and down |
+| `riders_28d`, view `latest_28d` | Day and funnel step or feature: riders of the last 28 days, who cannot be added up over days |
+| `retention` | First day and 1, 7 or 30 days later: how many riders were back on that very day |
+
+It is safe to run again: it replaces the last 5 days, since Google adds late events, and never touches days whose raw events are gone.
+It covers only riders who allow analytics. Someone who withdraws and allows again counts as a new rider.
+
+The BigQuery scheduled query "Cycleur daily totals" calls `product_analytics.update_daily_totals()` every day at 17:00 UTC, after
+Google's morning export of the day before. It runs under the account of the team member who set it up and stops if that account loses access.
+A change to the SQL file takes effect once the file is run again in BigQuery.
+
+The report is [Cycleur riders and features](https://datastudio.google.com/reporting/8abd81bf-6e37-4fc8-b017-de115667bf28) in Data Studio:
+
+- **Riders**: active riders per day and over 28 days, new and returning riders, median active minutes, and who came back after 1, 7 and 30 days
+- **Features**: the steps to choosing a route, riders per feature, route requests by outcome, distance, ride type and stops, the route
+  chosen, and the Ride Assistant
+
+It is private to its owner and reads the totals with the owner's access, so anyone it is shared with sees every total. Share it only with the
+team. A page for resources and cost waits for the billing export and for `analytics_usage` in BigQuery.
+
 ## Operational logs
 
 One JSON line each, all with `log_class: "operational"`, `request_id` and `service`.

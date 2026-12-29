@@ -294,7 +294,7 @@
                         "metric.label.\"feature\""
                       ]
                     },
-                    "filter": "metric.type=\"logging.googleapis.com/user/cycleur_api_requests\" resource.type=\"cloud_run_revision\""
+                    "filter": "metric.type=\"logging.googleapis.com/user/cycleur_api_requests\" resource.type=\"cloud_run_revision\" metric.label.\"feature\"=one_of(\"advisor\",\"auth\",\"geocode\",\"rag\",\"regions\",\"rides\",\"route\",\"showcase\",\"street\",\"users\")"
                   }
                 }
               }

@@ -79,12 +79,12 @@ each log-based metric in `monitoring/metrics/` counts the lines that match its f
 | Chart | Answers | Counted from |
 |---|---|---|
 | Frontend Uptime | Does the site open? | the uptime check on the home page, every 5 minutes |
-| Failure Rate (route / advisor / other API) | Do requests fail on our side? | API lines with status ≥ 500, or a stream that ended with a 5xx error event; `/gpu` polling left out |
+| Failure Rate (route / advisor / other API) | Do requests fail on our side? | API lines with status ≥ 500, or a stream that ended with a 5xx error event; `/gpu` polling and unknown addresses left out |
 | Gemini Fallback Rate | Did Gemini fail to read the wish? | `/route/stream` and `/route` lines with `used_fallback` |
 | Model Batches With Missing Images | Is the model asked for cells it cannot score? | Model Service `prediction_completed` lines with `unscored_count > 0` |
 | Advisor Data Sources That Failed | Which outside source is down or slow? | `advisor_tool_failed` lines, by tool (weather, sunset, elevation, knowledge, traffic) |
 | Recent Warnings & Errors | What went wrong? | every WARNING or ERROR line of the API, Model and RAG services |
-| Requests by Feature | How busy is it? | API lines, by the first part of the path |
+| Requests by Feature | How busy is it? | API lines of the app's own features, by the first part of the path; health checks, `/gpu` and unknown addresses left out |
 | Typical Wait, Slowest 5% of Waits | How long do riders wait? | `latency_ms` of plans, changes and advisor answers that succeed |
 | Gemini Calls by Task, Calls That Failed, Tokens | How much is Gemini used, and does it fail? | `llm_request` lines |
 | Routing Compute Time | How heavy is a route? | `cpu_ms` of route lines |
@@ -100,6 +100,9 @@ To follow one failure: open it in Recent Warnings & Errors, copy its `request_id
 `jsonPayload.request_id="…"`: the API, Model Service and RAG lines of that request appear together. A metric counts from
 the moment it is created, not backwards; with little traffic, look at the last 7 days. Waits and compute times
 cover the 24 hours before each point, so a few requests still draw a line.
+
+A new API feature (a new first part of the path) must be added to the list in `cycleur_api_requests.json`,
+`cycleur_api_failures.json` and the Requests by Feature chart; `tests/test_monitoring.py` fails until it is.
 
 Usage and cost are in the same logs: `llm_request` lines hold the tokens and latency of each Gemini call, and
 `model_inference` lines the cells and compute time of each scoring. Fields and outcomes:

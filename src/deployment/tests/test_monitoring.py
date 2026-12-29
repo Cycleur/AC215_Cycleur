@@ -35,3 +35,25 @@ def test_tiles_stay_on_the_grid_and_do_not_overlap():
 
 def test_no_metric_or_chart_uses_an_identity():
     assert not re.search(r"\buid\b|email|analytics_id|user_id", TEXT + json.dumps(METRICS))
+
+
+def test_only_the_features_of_the_api_are_counted():
+    # every first part of a path the API serves, except the GPU switch: a new feature has to be added to the lists
+    api = Path(__file__).parents[2] / "api-service" / "api"
+    served = set()
+    for file in [api / "service.py", *(api / "routers").glob("*.py")]:
+        code = file.read_text("utf-8")
+        prefix = re.search(r'APIRouter\(prefix="([^"]+)"', code)
+        paths = [prefix[1]] if prefix else re.findall(r'@(?:app|router)\.(?:get|post|put|patch|delete)\("([^"]+)"', code)
+        served |= {path.split("/")[1] for path in paths}
+    served -= {"", "gpu"}
+    for name in ("cycleur_api_requests", "cycleur_api_failures"):
+        pattern = re.search(r'http_path=~"([^"]+)"', METRICS[name]["filter"])[1]
+        assert set(re.search(r"\^/\((.+?)\)", pattern)[1].split("|")) == served
+        assert re.search(pattern, "/rides/{ride_id}") and re.search(pattern, "/route")
+        for odd in ("/", "/openapi.json", "/favicon.ico", "/wp-admin", "/.env", "/users.php", "/gpu/tick"):
+            assert not re.search(pattern, odd), odd
+    chart = next(t["widget"] for t in TILES if t["widget"]["title"] == "Requests by Feature")
+    query = chart["xyChart"]["dataSets"][0]["timeSeriesQuery"]["timeSeriesFilter"]["filter"]
+    drawn = set(re.findall(r'"([a-z]+)"', re.search(r"one_of\((.+)\)", query)[1]))
+    assert drawn == {re.match("[a-z]+", feature)[0] for feature in served}      # the label stops at a hyphen
