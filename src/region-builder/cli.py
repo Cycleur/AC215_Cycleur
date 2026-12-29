@@ -18,10 +18,14 @@ GreenPath region builder: prepares one area for the app. Each step can run on it
 Output goes to gs://<bucket>/regions/<region>/: region.json, plan.parquet, graph/ (or outline.json), chunks/,
 cells.parquet, scores/<model_run_id>.parquet
 
-A network is a state's roads cut into tiles that the API reads as needed (routing-graph/tiles.py), in
-gs://<bucket>/networks/<network>/:
-  network-build  builds the whole state's road graph from OpenStreetMap (needs 20 GB of memory or more)
+A network is the roads of one state or of the whole country (us), cut into tiles that the API reads as needed
+(routing-graph/tiles.py), in gs://<bucket>/networks/<network>/:
+  network-state  reads one state's OpenStreetMap file and keeps its roads in the network's folder (Massachusetts needs
+                 20 GB of memory, Texas and California over 100)
+  network-join   makes one network of the states kept there, so that a ride can cross from one into the next
+  network-build  both, one state after the other
   network-sync   syncs the cells and scores of the regions it serves; from then on the API routes them on it
+  network-area   makes the whole network one area of the app (regions/<network>/), so that no ride stops at a state line
 
   python cli.py all --region city_ma_cambridge --bbox -71.16 42.35 -71.06 42.40
   python cli.py all --region state_ma --network us_ma
@@ -30,10 +34,14 @@ gs://<bucket>/networks/<network>/:
   python cli.py webp --region city_ma_cambridge
   python cli.py webp --training-id full_v2
   python cli.py network-build --network us_ma
+  python cli.py network-state --network us --states rhode-island
+  python cli.py network-join --network us
   python cli.py network-sync --network us_ma --regions city_ma_greater_boston
+  python cli.py network-area --network us
+  python cli.py network-sync --network us --regions state_al state_az ... --serves us --model RUN_ID
 On Cloud Run (large regions) the same steps run as jobs: see cloud-run.sh.
 """
-import argparse, importlib.util, io, json, os, re, sys, threading, time
+import argparse, importlib.util, io, json, os, re, resource, sys, threading, time
 from collections import Counter
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path
@@ -352,76 +360,131 @@ def run_batches(region, url, batches):
     return [f.result() for f in futures]
 
 
-NETWORK_OSM = {"us_ma": "massachusetts", "us_ny": "new-york", "us_wa": "washington"}   # network -> Geofabrik extract under north-america/us/
+# Geofabrik's extracts under north-america/us/: the 48 states between Canada and Mexico, and DC
+US = """alabama arizona arkansas california colorado connecticut delaware district-of-columbia florida georgia idaho illinois
+indiana iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska
+nevada new-hampshire new-jersey new-mexico new-york north-carolina north-dakota ohio oklahoma oregon pennsylvania rhode-island
+south-carolina south-dakota tennessee texas utah vermont virginia washington west-virginia wisconsin wyoming""".split()
+NETWORK_OSM = {"us": US, "us_ma": ["massachusetts"], "us_ny": ["new-york"], "us_wa": ["washington"]}     # network -> its states
 network_out = lambda network: f"gs://{BUCKET}/networks/{network}"
 
 
-def network_build(network, out=None, pbf=None):
-    # Builds the largest connected part of the state's roads, in tiles. Served regions keep their cells and scores,
-    # which do not depend on the graph. A new graph renumbers the nodes, so restart the API afterwards.
+def network_state(network, state, out=None, pbf=None):
+    # Reads the state's whole OSM file, so its memory decides which machine is needed. Islands stay: a neighbour may join them.
     out = out or network_out(network)
-    url = f"https://download.geofabrik.de/north-america/us/{NETWORK_OSM[network]}-latest.osm.pbf"
-    pbf = pbf or c.get_pbf(url)
+    pbf = pbf or c.get_pbf(f"https://download.geofabrik.de/north-america/us/{state}-latest.osm.pbf")
     cached = c.gs(f"cache/osm/{Path(pbf).name}")
     osm_date = c.fs.info(cached)["updated"][:10] if c.fs.exists(cached) else time.strftime("%Y-%m-%d", time.gmtime(os.path.getmtime(pbf)))
     started = time.time()
-    print(f"{network}: reading all of {pbf} (20 GB of memory or more)", flush=True)
+    since = lambda: f"{time.time() - started:.0f} s"
+    print(f"{state}: reading all of {pbf}", flush=True)
     nodes, edges, restrictions = build_graph.read_network(pbf, None)
-    print(f"{network}: OSM {len(nodes):,} nodes, {len(edges):,} segments in {time.time() - started:.0f} s; building the graph", flush=True)
-    out_nodes, out_edges, info = build_graph.build_graph(nodes, edges, CONFIG["h3_res"], restrictions=restrictions)
-    del nodes, edges
-    print(f"{network}: graph {len(out_nodes):,} nodes, {len(out_edges):,} edges ({info['dropped_by_component']:,} edges "
-          f"outside the largest connected part) in {time.time() - started:.0f} s; writing tiles", flush=True)
+    print(f"{state}: OSM {len(nodes):,} nodes, {len(edges):,} segments in {since()}; building the graph", flush=True)
+    nodes, edges, info = build_graph.build_graph(nodes, edges, CONFIG["h3_res"], restrictions=restrictions, whole=True)
+    print(f"{state}: graph {len(nodes):,} nodes, {len(edges):,} edges in {since()}; writing", flush=True)
+    made = tiles.write_state(out, state, nodes, edges, info["restrictions"], source=f"{Path(pbf).name} ({osm_date})")
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (2**30 if sys.platform == "darwin" else 2**20)      # in GB
+    print(f"{state}: {made['graph']['km']:,} km of road in {sum(map(len, made['blocks']))} tiles, in {since()}, with {peak:.0f} GB "
+          f"of memory at the peak -> {out}", flush=True)
+
+
+def network_join(network, states, out=None):
+    # Served regions keep their cells and scores, which do not depend on the graph. Restart the API afterwards: it reads
+    # network.json once.
+    out = out or network_out(network)
+    started = time.time()
     try:
         old = tiles._read_json(f"{out}/network.json")
     except FileNotFoundError:
         old = {}
-    meta = tiles.write_graph(out, network, out_nodes, out_edges, info.pop("restrictions"), regions=old.get("regions", ()),
-                             name=NETWORK_OSM[network].replace("-", " ").title(), source=f"{Path(pbf).name} ({osm_date})")
-    meta.update({k: old[k] for k in ("cells", "scores", "baselines", "cell_tiles", "score_tiles", "synced_at") if k in old})
+    name = "United States" if network == "us" else " and ".join(state.replace("-", " ").title() for state in states)
+    meta = tiles.join(out, network, states, regions=old.get("regions", ()), name=name)
+    meta.update({k: old[k] for k in ("cells", "scores", "cell_tiles", "score_tiles", "synced_at") if k in old})
     tiles._write_json(meta, f"{out}/network.json")
-    print(f"{network}: {len(meta['tiles'])} tiles, {meta['graph']['km']:,} km of road, in {time.time() - started:.0f} s -> {out}. "
+    print(f"{network}: {len(states)} state(s), {len(meta['tiles'])} tiles, {meta['graph']['nodes']:,} nodes, {meta['graph']['edges']:,} edges, "
+          f"{meta['graph']['km']:,} km of road, in {time.time() - started:.0f} s -> {out}. "
           f"Next: network-sync (regions now: {meta['regions'] or 'none'})", flush=True)
 
 
-def network_sync(network, regions=None, out=None, regions_root=None, resample=False):
-    # Replaces the per-tile cells and scores with those of these regions (default: the ones it serves now), plus each
-    # model's scores of the baseline sample, which is drawn once and kept unless resample.
+def network_sync(network, regions=None, out=None, regions_root=None, model=None, serves=None):
+    # Replaces the per-tile cells and scores with those of these regions (default: the ones it serves now). A region can also
+    # be the full path of its folder, in another bucket.
     out = out or network_out(network)
     root = regions_root or f"gs://{BUCKET}/regions"
     regions = regions or tiles._read_json(f"{out}/network.json")["regions"]
-    meta = tiles.sync(out, [f"{root}/{r}" for r in regions], resample)
-    print(f"{network}: regions {meta['regions']}, {meta['cells']:,} cells with a tile, scores {meta['scores']}, "
-          f"baselines {meta['baselines']} -> {out}", flush=True)
+    meta = tiles.sync(out, [r if "://" in r else f"{root}/{r}" for r in regions], model, serves)
+    print(f"{network}: regions {meta['regions']}, {meta['cells']:,} cells with a tile, scores {meta['scores']} -> {out}", flush=True)
+
+
+ZONE_RES = 4              # time zones by H3 resolution-4 cell, about 45 km across
+
+
+def network_area(network, folder=None):
+    # Makes the whole network one area of the app, so that no ride stops at a state line: regions/<network>/ gets region.json
+    # and outline.json, drawn around the network's tiles. network-sync --serves then names it.
+    meta = tiles._read_json(f"{folder or network_out(network)}/network.json")
+    geometry = outline.outline(meta["tiles"], res=meta["tile_res"], tolerance=0.02)      # to about 2 km: 45 KB for the country
+    points = [point for polygon in geometry["coordinates"] for point in polygon[0]]
+    lons, lats = zip(*points)
+    # Asked for every tile, since the middle of the larger cell can lie in the sea or across the border
+    finder, zone_of, zones = TimezoneFinder(), {}, {}
+    for tile in meta["tiles"]:
+        lat, lon = h3.cell_to_latlng(tile)
+        zone_of.setdefault(h3.cell_to_parent(tile, ZONE_RES), Counter())[finder.timezone_at(lat=lat, lng=lon)] += 1
+    for cell, found in sorted(zone_of.items()):
+        zones.setdefault(found.most_common(1)[0][0], []).append(cell)
+    write_info(network, {"region": network, "name": meta["name"], "network": network, "margin": 0,
+                         "bbox": [min(lons), min(lats), max(lons), max(lats)], "timezones": zones, "prepared_at": c.now()})
+    with c.fs.open(out(network, "outline.json"), "w") as f:
+        json.dump(geometry, f, separators=(",", ":"))
+    print(f"{network}: one area, {len(points):,} points around it, time zones {', '.join(sorted(map(str, zones)))} "
+          f"-> {out(network, 'outline.json')}", flush=True)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("step", choices=["prepare", "crop", "finish", "all", "score", "outline", "webp", "network-build", "network-sync"])
+    p.add_argument("step", choices=["prepare", "crop", "finish", "all", "score", "outline", "webp", "network-state", "network-join", "network-build", "network-sync", "network-area"])
     p.add_argument("--region", help="area name: lowercase letters, digits and _, e.g. city_ma_cambridge")
     p.add_argument("--training-id", help="webp: a training set (training/<id>/) instead of a region")
     p.add_argument("--bbox", nargs=4, type=float, metavar=("WEST", "SOUTH", "EAST", "NORTH"), help="for prepare and all")
     p.add_argument("--network", choices=sorted(NETWORK_OSM),
-                   help="for network-build and network-sync; prepare and all: a whole state's road cells instead of --bbox")
-    p.add_argument("--regions", nargs="+", help="network-sync: the regions the network serves (default: the ones it lists)")
-    p.add_argument("--out", help="network-build, network-sync: another folder than gs://<bucket>/networks/<network> (local or gs://)")
-    p.add_argument("--pbf", help="network-build: a local OSM file instead of the cached state extract")
+                   help="for the network steps; prepare and all: a whole state's road cells instead of --bbox")
+    p.add_argument("--states", nargs="+", help="network-state, -join, -build: only these states of the network, by Geofabrik's name, e.g. new-york")
+    p.add_argument("--regions", nargs="+", help="network-sync: the regions whose cells and scores it gets (default: the ones it lists); "
+                                                "one in another bucket by the gs:// path of its folder")
+    p.add_argument("--serves", nargs="+", help="network-sync: the regions the app may use on it, if not --regions, e.g. us")
+    p.add_argument("--out", help="network steps: another folder than gs://<bucket>/networks/<network> (local or gs://)")
+    p.add_argument("--pbf", help="network-state, network-build: a local OSM file instead of the cached extract, for a single state")
     p.add_argument("--regions-root", help="network-sync: where the region folders are (default gs://<bucket>/regions)")
-    p.add_argument("--resample", action="store_true", help="network-sync: draw the baseline sample again")
-    p.add_argument("--model", help="score: the model's run_id; nothing is scored if the Model Service answers with another")
+    p.add_argument("--model", help="the model's run_id. score: nothing is scored if the Model Service answers with another. "
+                                   "network-sync: only this model's scores")
     p.add_argument("--overwrite", action="store_true", help="score: score again a model whose scores file is already there")
     a = p.parse_args()
+    task = int(os.getenv("CLOUD_RUN_TASK_INDEX", 0)), int(os.getenv("CLOUD_RUN_TASK_COUNT", 1))
     if a.step.startswith("network-"):
         if not a.network:
             p.error("--network is needed")
-        if any(not re.fullmatch(r"[a-z0-9_]+", r) for r in a.regions or ()):
+        if any(not re.fullmatch(r"[a-z0-9_]+", r) for r in (a.regions or []) + (a.serves or []) if not r.startswith("gs://")):
             p.error("--regions: lowercase letters, digits and _ only")
-        if a.step == "network-build":
-            network_build(a.network, a.out, a.pbf)
+        states = a.states or NETWORK_OSM[a.network]
+        if unknown := set(states) - set(NETWORK_OSM[a.network]):
+            p.error(f"--states: {', '.join(sorted(unknown))} not in {a.network}")
+        if a.pbf and len(states) > 1:
+            p.error("--pbf is the file of a single state")
+        if a.step == "network-state":              # each Cloud Run task builds its own share of the states
+            for state in states[task[0]::task[1]]:
+                network_state(a.network, state, a.out, a.pbf)
+        elif a.step == "network-build":
+            for state in states:
+                network_state(a.network, state, a.out, a.pbf)
+            network_join(a.network, states, a.out)
+        elif a.step == "network-join":
+            network_join(a.network, states, a.out)
+        elif a.step == "network-area":
+            network_area(a.network, a.out)
         else:
-            network_sync(a.network, a.regions, a.out, a.regions_root, a.resample)
+            network_sync(a.network, a.regions, a.out, a.regions_root, a.model, a.serves)
         return
-    task = int(os.getenv("CLOUD_RUN_TASK_INDEX", 0)), int(os.getenv("CLOUD_RUN_TASK_COUNT", 1))
     if a.step == "webp" and a.training_id:     # each Cloud Run task converts its own share
         webp.convert_training(f"gs://{BUCKET}", a.training_id, *task, log=lambda line: print(line, flush=True))
         return

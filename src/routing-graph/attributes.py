@@ -85,6 +85,10 @@ def closed_gate(tags: dict) -> bool:
     return barrier in TOO_NARROW or bicycle in CLOSED or tags.get("access") in CLOSED or tags.get("locked") == "yes"
 
 
+# The columns of pyrosm that edge_attributes reads; build_graph.py leaves the others behind
+EDGE_COLUMNS = ("id", "tags", "highway", "bicycle", "cycleway", "surface", "maxspeed", "lit", "oneway", "oneway:bicycle", "junction")
+
+
 def edge_attributes(row: dict) -> dict:
     """The attribute columns of one segment, from a pyrosm edge row given as a dict."""
     extra = tags_of(row.get("tags"))

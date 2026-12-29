@@ -1,4 +1,4 @@
-# The road network: one per state, in tiles
+# The road network: one for a state or the whole country, in tiles
 
 Until stage 2 every region was an island. `regions/<region>/graph/` was read whole (Greater Boston: 1.3 million nodes),
 no route could leave the region's box, and every request prepared the ride on the whole graph, three times over
@@ -20,14 +20,13 @@ Everything is under `gs://<bucket>/networks/<network>/` (written by `src/routing
 
 | File | Contents |
 |---|---|
-| `network.json` | name, OSM file and date, tile resolution, every tile with its node and edge counts, the regions it serves, `ref_lat`, the tiles with cells (`cell_tiles`) and per model with scores (`score_tiles`) |
-| `graph/<tile>/nodes.parquet` | `node` (network-wide number), `lon`, `lat`, `signal` |
+| `network.json` | name, OSM files and dates, tile resolution, every tile with its node and edge counts, the regions it serves, the tiles with cells (`cell_tiles`) and per model with scores (`score_tiles`), and in networks built before 2026-12-28 `ref_lat` |
+| `graph/<tile>/nodes.parquet` | `node` (network-wide number: OpenStreetMap's own since 2026-12-28), `lon`, `lat`, `signal` |
 | `graph/<tile>/edges.parquet` | `edge` (network-wide number), `u`, `v`, `length_m`, `cells`, `coords` and the road attributes, as in a region's graph |
-| `restrictions.parquet` | the whole network's turn restrictions (small): `from_way`, `via` (node), `to_way`, `kind` (`no` or `only`), `via_ways` (streets in between, as on a divided road), `hours` (when it holds, as OSM writes it) |
+| `restrictions.parquet` | the whole network's turn restrictions (small): `from_way`, `via` (node), `to_way`, `kind` (`no` or `only`), `via_ways` (streets in between, as on a divided road), `hours` (when it holds, as OSM writes it), `tile` (the junction's, so a ride looks only at the rules near it) |
+| `states/<state>/` | each state's roads as `network-state` left them, for `network-join`; the API does not read them |
 | `cells/<tile>.parquet` | the cells with an aerial tile: the only ones the Model Service can score |
 | `scores/<model_run_id>/<tile>.parquet` | precomputed scores, per tile and per model |
-| `baselines/sample.parquet` | 2,000 scored cells drawn once (no longer read by the API, see [The baseline](#the-baseline)) |
-| `baselines/<model_run_id>.parquet` | each model's scores of the sample (no longer read by the API) |
 
 - Tiles are H3 cells of resolution 6 (about 36 km², 3.5 km across). Greater Boston is 74 tiles, with a median of 15,000
   nodes and at most 50,000. Resolution 5 would put up to 280,000 nodes in one tile, so even a short ride would read a
@@ -38,28 +37,46 @@ Everything is under `gs://<bucket>/networks/<network>/` (written by `src/routing
 - Networks built before 2026-12-25 have no `via_ways`, `hours` or `walk` column, and still hold roads for buses alone and
   roads through closed gates. The API reads them too: it keeps to the restrictions at a single junction and knows no
   stretches to walk. `network-build` again to get the rest.
-- `ref_lat` is the latitude at which degrees are converted to metres everywhere in the network. Without it each joined
-  graph would use its own mean latitude, and the cells of a ride would come out in a slightly different order on
-  different sets of tiles.
+- Degrees are converted to metres at the latitude where the ride starts, rounded to a tenth, so a ride measures the same on
+  any set of tiles. One latitude for the whole country would be 13% off in Texas and 20% at the Canadian border. Networks
+  built before 2026-12-28 cover one state and name one latitude for all of it (`ref_lat`), which the API then uses.
 
 ## Building it
 
 From `src/region-builder` ([README](../../src/region-builder/README.md#a-states-road-network-network-build-network-sync)):
 
 ```sh
-python cli.py network-build --network us_ma
+python cli.py network-build --network us_ma                      # one state: network-state, then network-join
+python cli.py network-state --network us --states rhode-island   # the country: every state on its own, on any machines
+python cli.py network-join --network us                          # then all of them into one network
 python cli.py network-sync --network us_ma --regions city_ma_greater_boston
 ```
+
+A network can hold several states, and a ride then crosses from one into the next: the API only looks at tiles. Building
+them all at once would take over a terabyte of memory, so it is done in two steps:
+
+- `network-state` reads one state's OpenStreetMap file and stores its roads under `states/`. Junctions keep
+  OpenStreetMap's own numbers, which are the same in the neighbours' files. Small islands stay for now, since a road through
+  the next state may connect them. One process per CPU works on the roads.
+- `network-join` puts the states together. Geofabrik's files hold every road that crosses a border whole, on both sides of
+  it, so a tile that two states share gets the roads of both, each once. Only the largest connected part of the whole is
+  kept. It works through files of a million edges, so it needs little memory.
+
+The first two states joined this way, Massachusetts and New York along 20 km of their border, gave exactly the network that
+one file of both gives: 49,732 nodes, 51,069 edges, 1,157 km.
 
 - `network-build` reads the whole state's OpenStreetMap file (the same cached `massachusetts-latest.osm.pbf` the regions
   were built from), keeps the largest connected part and writes the tiles. Massachusetts, on a laptop: OSM read in 52 s,
   graph built in 4 minutes, 13 GB of memory at the peak. It has 6,130,964 nodes, 6,402,227 edges, 113,786 km of road, 691
   tiles and 374 MB. 277,392 OSM segments are outside the largest connected part: islands without a bridge (Nantucket,
   Martha's Vineyard) and private or cut-off bits.
-- `network-sync` writes the cells and scores of the regions per tile, draws the baseline sample the first time and lists
-  the regions in `network.json`. Greater Boston: 135,788 cells, 4 seconds.
-- A new graph numbers nodes anew, so the API must restart after `network-build` (a new revision). `network-sync` alone
-  needs a restart too, because the API reads `network.json` and the score tiles once.
+- `network-sync` writes the cells and scores of the regions per tile and lists the regions in `network.json`. Greater
+  Boston: 135,788 cells, 4 seconds. It holds one region at a time; a tile on a border waits for the other state's cells.
+- `network-area` makes the whole network one area of the app: `regions/us/` with a box, an outline to about 2 km and the time
+  zone of every part. The app plans a ride only between points of one area, so with an area per state no ride would leave
+  its state. `network-sync --serves us` then lists that area in place of the states.
+- The API must restart after `network-build`, `network-join` or `network-sync` (a new revision): it reads `network.json` and
+  the score tiles once.
 
 ## How the API reads it (`api/network.py`)
 
@@ -75,6 +92,10 @@ graph). For a ride, `Network.area(start, end, max_detour, max_extra_m)` joins th
    step is enough.
 4. The missing tiles are read (16 files at the same time) and joined, and `route_search.prepare` runs on that graph as
    before.
+
+`NETWORKS_BUCKET` names the bucket of `networks/` when it is not the one with everything else (`GREENPATH_BUCKET`). An area made
+by `network-area` is then read from there too. The Cloud Run deploy sets it (`src/deployment/cli.py`); docker compose takes it
+from `.env`, and GKE does not set it: without it the API serves the single states in `GREENPATH_BUCKET`.
 
 Kept in memory, least recently used first out:
 - up to 400 graph tiles (`NETWORK_MAX_TILES`, about 4.5 MB each in memory);
@@ -123,8 +144,8 @@ to the network, so:
 - the same street has the same colour in every ride and in both modes;
 - each batch of live scores is coloured once, as it comes back.
 
-`network-sync` still writes `baselines/sample.parquet` and each model's `baselines/<model_run_id>.parquet`. The API no longer
-reads them, and the deploy no longer checks them (it checks the model's yardstick instead, `check_yardstick`).
+Until 2026-12-28 `network-sync` still wrote a sample of 2,000 cells and each model's scores of it (`baselines/`), which nothing
+read any more. The deploy checks the model's yardstick instead (`check_yardstick`).
 
 ## Errors
 

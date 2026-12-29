@@ -1,7 +1,9 @@
+import sys
+
 import pandas as pd
 from shapely.geometry import LineString
 
-from attributes import Restriction, bike_kind, bus_only, closed_gate, edge_attributes, lit_flag, oneway_flag, speed_mph, turn_restrictions
+from attributes import EDGE_COLUMNS, Restriction, bike_kind, bus_only, closed_gate, edge_attributes, lit_flag, oneway_flag, speed_mph, turn_restrictions
 from build_graph import build_graph
 
 
@@ -119,3 +121,29 @@ def test_a_restriction_over_a_street_in_between_is_kept_at_its_last_junction():
 def test_an_only_rule_into_a_road_closed_to_bikes_is_kept():
     _, _, info = build_graph(*street_map(), restrictions=[Restriction(10, 2, 77, "only"), Restriction(10, 2, 77, "no"), Restriction(77, 2, 10, "only")])
     assert info["restrictions"].values.tolist() == [[10, 1, 77, "only", [], None]]
+
+
+def test_edge_attributes_reads_only_the_columns_build_graph_keeps():
+    class Row(dict):
+        asked = set()
+
+        def get(self, key, default=None):
+            self.asked.add(key)
+            return super().get(key, default)
+
+    edge_attributes(Row(id=1, highway="residential", tags='{"cycleway:left": "lane"}'))
+    assert Row.asked == set(EDGE_COLUMNS)
+
+
+def test_a_large_network_built_by_several_processes_is_the_same(monkeypatch):
+    streets = 90
+    nodes = pd.DataFrame([dict(id=i, lon=-71.1 + i * 0.001, lat=42.35, tags=None) for i in range(streets + 1)])
+    edges = pd.DataFrame([dict(u=i, v=i + 1, id=1000 + i, highway="residential", bicycle=None,
+                               maxspeed="25 mph" if i >= 60 else None, lit="yes" if i < 30 else None,     # missing in some chunks
+                               geometry=LineString([(-71.1 + i * 0.001, 42.35), (-71.1 + (i + 1) * 0.001, 42.35)]))
+                          for i in range(streets)])
+    alone = build_graph(nodes, edges)[1]
+    monkeypatch.setattr(sys.modules["build_graph"], "CHUNK", 20)
+    shared = build_graph(nodes, edges)[1]
+    pd.testing.assert_frame_equal(alone, shared)
+    assert shared.way_id.tolist() == list(range(1000, 1000 + streets))

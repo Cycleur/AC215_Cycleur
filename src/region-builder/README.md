@@ -95,29 +95,34 @@ sh cloud-run.sh webp-training full_v2 10                        # 10 crop-job ta
 
 ## A state's road network (`network-build`, `network-sync`)
 
-The API routes a region on its state's road network when the network lists the region: one connected graph for the whole
-state, cut into tiles that the API reads as a ride needs them ([docs/routing/network.md](../../docs/routing/network.md)).
-Both commands write to `gs://<bucket>/networks/<network>/`, or to `--out` (a local folder or another gs:// path).
+The API routes a region on a road network that lists the region: one connected graph for a state or for the whole country,
+cut into tiles that the API reads as a ride needs them ([docs/routing/network.md](../../docs/routing/network.md)).
+The commands write to `gs://<bucket>/networks/<network>/`, or to `--out` (a local folder or another gs:// path).
 
 ```sh
 python cli.py network-build --network us_ma                                  # the state's roads (about 5 minutes)
 python cli.py network-sync --network us_ma --regions city_ma_greater_boston  # cells, scores and baseline of these regions
 python cli.py network-sync --network us_ma                                   # again after a region was scored by a new model
+python cli.py network-state --network us --states texas                      # the whole country: one state at a time ...
+python cli.py network-join --network us                                      # ... then joined, so that rides cross state lines
+python cli.py network-area --network us                                      # one area of the app for all of it: regions/us/
+python cli.py network-sync --network us --regions state_al state_az gs://other-bucket/regions/state_ma --serves us --model RUN_ID
 ```
 
-- Networks: `us_ma`, `us_ny`, `us_wa` (`NETWORK_OSM` in [`cli.py`](cli.py): each network's Geofabrik extract). Another
-  state is one more entry there, then a new image (`sh docker-build-push.sh`, `sh cloud-run.sh setup`) so the Cloud Run
-  jobs take it too.
+- Networks: `us` (the 48 states and DC), and `us_ma`, `us_ny`, `us_wa` with one state each (`NETWORK_OSM` in
+  [`cli.py`](cli.py)). `network-build` is `network-state` for every state of the network and then `network-join`.
+- `network-state` in a Cloud Run job shares the states out over the job's tasks. Its memory grows with the state: about 17 GB
+  for Massachusetts, an estimated 160 GB for Texas. `network-join` needs a few GB whatever the size.
 - `network-build` needs more memory than Docker Desktop usually has: run it with the local environment
   (`uv run python cli.py network-build --network us_wa`).
 - `network-build` reads the whole state's OpenStreetMap file and keeps the largest connected part (islands without a bridge
   drop out). Massachusetts: 6.1 million nodes, 6.4 million edges, 691 tiles, 374 MB, about 5 minutes and 13 GB of memory
-  on a laptop. It keeps the regions the network served, with their cells and scores. A new graph numbers the nodes anew:
-  restart the API after it (deploy a new revision).
+  on a laptop. It keeps the regions the network served, with their cells and scores. Restart the API after it (deploy a
+  new revision).
 - `network-sync` writes the cells with an aerial tile and every scores file of the regions, per tile, in place of the
   earlier ones (so list every region the network serves), and lists those regions in `network.json`, which is what makes
-  the API route them on the network. The first time it also draws the baseline sample: 2,000 scored cells, kept from then
-  on (`--resample` draws it again). It writes each model's scores of the sample, for the models that scored all of it.
+  the API route them on the network. `--model` takes one model's scores only. `--serves` lists other areas than the regions
+  themselves, such as `us` for the whole country. A region in another bucket is given by the `gs://` path of its folder.
 - After a new model: `score` each region, then `network-sync`. The API colours routes against the model's own yardstick
   (its training predictions), not the baseline sample; the deploy (`src/deployment`) checks that file instead.
 

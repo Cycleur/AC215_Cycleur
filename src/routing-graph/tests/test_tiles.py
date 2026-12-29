@@ -1,12 +1,12 @@
 import json
 
 import h3
-import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
-from tiles import road_cells, split, sync, write_baselines, write_cells, write_graph, write_scores
+import tiles
+from tiles import road_cells, split, sync, write_graph
 
 # Four nodes in a row, about 1.6 km apart: at resolution 7 (about 1.2 km tiles) they fall in three tiles
 LON = [-71.10, -71.08, -71.06, -71.04]
@@ -47,28 +47,15 @@ def test_a_network_folder_holds_tiles_cells_scores_and_its_description(tmp_path)
     assert pq.read_table(tmp_path / "graph" / tile / "edges.parquet").column_names[:3] == ["edge", "u", "v"]
     assert pq.read_table(tmp_path / "restrictions.parquet").num_rows == 1
 
-    cells = [h3.latlng_to_cell(42.35, x, 10) for x in LON]
-    by_tile = write_cells(tmp_path, pd.DataFrame({"h3_index": cells, "tile_ok": [True, True, False, True]}), res=7)
-    assert sum(by_tile.values()) == 3 and sorted(by_tile) == sorted(f.stem for f in (tmp_path / "cells").glob("*.parquet"))
-    written = sorted(h for f in (tmp_path / "cells").glob("*.parquet") for h in pq.read_table(f)["h3_index"].to_pylist())
-    assert written == sorted(cells[:2] + cells[3:])
-    scores = pd.DataFrame({"h3_index": cells, "tree_canopy": [0.1, 0.2, 0.3, 0.4]})
-    assert sum(write_scores(tmp_path, "run1", scores, res=7).values()) == 4
-    for f in (tmp_path / "scores" / "run1").glob("*.parquet"):
-        rows = pq.read_table(f).to_pandas()
-        assert {h3.cell_to_parent(h, 7) for h in rows.h3_index} == {f.stem}
-        assert np.allclose(rows.tree_canopy, scores.set_index("h3_index").loc[rows.h3_index, "tree_canopy"])
 
-
-def _region(root, name, lons, runs):
-    """A region folder as region-builder writes it: region.json, cells.parquet, scores/<run>.parquet."""
+def _region(root, name, lons, runs, bare=()):
+    """A region folder as region-builder writes it: cells.parquet, scores/<run>.parquet. bare: lons without an aerial tile."""
     folder = root / name
     (folder / "scores").mkdir(parents=True)
-    (folder / "region.json").write_text(json.dumps({"region": name}))
     cells = [h3.latlng_to_cell(42.35, x, 10) for x in lons]
-    pd.DataFrame({"h3_index": cells, "tile_ok": True}).to_parquet(folder / "cells.parquet")
+    pd.DataFrame({"h3_index": cells, "tile_ok": [x not in bare for x in lons]}).to_parquet(folder / "cells.parquet")
     for run in runs:
-        pd.DataFrame({"h3_index": cells, "tree_canopy": 0.5}).to_parquet(folder / "scores" / f"{run}.parquet")
+        pd.DataFrame({"h3_index": cells, "tree_canopy": [round(-x % 1, 2) for x in lons]}).to_parquet(folder / "scores" / f"{run}.parquet")
     return folder, cells
 
 
@@ -88,7 +75,10 @@ def test_sync_writes_the_cells_and_scores_of_every_region_and_replaces_an_earlie
 
     info = sync(tmp_path / "net", [east, west])
     assert info["regions"] == ["east", "west"] and info["cells"] == 4 and info["scores"] == {"run1": 4, "run2": 2}
-    assert info["baselines"] == {"run1": 4}                                    # run2 did not score west's cells
+    rows = pd.concat([pq.read_table(f).to_pandas() for f in (tmp_path / "net" / "scores" / "run1").glob("*.parquet")])
+    assert rows.h3_index.is_unique and dict(zip(rows.h3_index, rows.tree_canopy)) == dict(zip(east_cells + west_cells, [.06, .04, .1, .08, .06]))
+    for f in (tmp_path / "net" / "scores" / "run1").glob("*.parquet"):
+        assert {h3.cell_to_parent(h, 7) for h in pq.read_table(f)["h3_index"].to_pylist()} == {f.stem}
     tile = lambda lons: sorted({h3.cell_to_parent(h3.latlng_to_cell(42.35, x, 10), 7) for x in lons})
     assert info["cell_tiles"] == tile(LON[:4]) and info["score_tiles"] == {"run1": tile(LON[:4]), "run2": tile(LON[2:])}
     assert json.loads((tmp_path / "net" / "network.json").read_text())["regions"] == ["east", "west"]
@@ -106,6 +96,19 @@ def test_sync_writes_the_cells_and_scores_of_every_region_and_replaces_an_earlie
     assert json.loads((tmp_path / "net" / "network.json").read_text())["regions"] == ["west"]   # nothing changed
 
 
+def test_a_country_takes_the_cells_of_its_states_and_serves_one_area(tmp_path):
+    nodes, edges = graph()
+    write_graph(tmp_path / "net", "us", nodes, edges, pd.DataFrame(columns=["from_way", "via", "to_way", "kind"]), res=7)
+    east, _ = _region(tmp_path, "state_e", LON[2:], ["new", "old"], bare=[LON[3]])
+    west, _ = _region(tmp_path / "other_bucket", "state_w", LON[:3], ["new"])
+    info = sync(tmp_path / "net", [east, west], model="new", serves=["us"])
+    assert info["regions"] == ["us"] and info["cells"] == 3 and info["scores"] == {"new": 4}      # one cell has no aerial tile
+    assert not (tmp_path / "net" / "scores" / "old").exists()
+    bare, _ = _region(tmp_path, "state_n", LON[:1], ["old"])
+    with pytest.raises(AssertionError, match="state_n has no scores of new"):
+        sync(tmp_path / "net", [east, west, bare], model="new")
+
+
 def test_a_new_graph_removes_the_tiles_of_the_old_one(tmp_path):
     nodes, edges = graph()
     rules = pd.DataFrame(columns=["from_way", "via", "to_way", "kind"])
@@ -114,31 +117,11 @@ def test_a_new_graph_removes_the_tiles_of_the_old_one(tmp_path):
     assert sorted(p.name for p in (tmp_path / "graph").iterdir()) == sorted({h3.latlng_to_cell(42.35, x, 7) for x in LON[:2]})
 
 
-def test_the_baseline_sample_is_drawn_once_and_every_model_that_scored_it_gets_its_scores(tmp_path):
-    cells = [h3.latlng_to_cell(42.35, -71.10 + i * 0.003, 10) for i in range(50)]       # about 250 m apart: 50 cells
-    old = pd.DataFrame({"h3_index": cells, "tree_canopy": np.linspace(0, 1, 50)})
-    assert write_baselines(tmp_path, {"old": old}, n=20) == {"old": 20}
-    sample = pq.read_table(tmp_path / "baselines" / "sample.parquet")["h3_index"].to_pylist()
-    assert len(set(sample)) == 20 and set(sample) <= set(cells) and sample == sorted(sample)
-    rows = pq.read_table(tmp_path / "baselines" / "old.parquet").to_pandas()
-    assert rows.h3_index.tolist() == sample and np.allclose(rows.tree_canopy, old.set_index("h3_index").loc[sample, "tree_canopy"])
-
-    new = old.iloc[::2]                                                 # a model that scored only half the cells
-    more = pd.DataFrame({"h3_index": cells + ["8a2a1072b59ffff"], "tree_canopy": 0.5})
-    assert write_baselines(tmp_path, {"new": new, "more": more}, n=20) == {"more": 20}     # new misses some sample cells
-    assert pq.read_table(tmp_path / "baselines" / "sample.parquet")["h3_index"].to_pylist() == sample   # kept, not redrawn
-    assert not (tmp_path / "baselines" / "new.parquet").exists()
-    write_baselines(tmp_path, {"more": more}, n=20, resample=True, seed=1)
-    assert pq.read_table(tmp_path / "baselines" / "sample.parquet")["h3_index"].to_pylist() != sample
-
-
 def test_a_file_that_fails_to_write_is_written_again_and_the_error_comes_after_the_last_try(monkeypatch):
     # memory:// stands for gs://: a request that hung past the timeout (the network dropped) fails like this. fsspec keeps
     # a filesystem per thread, and the writers are threads: patch the class
     from fsspec.implementations.memory import MemoryFileSystem
-    import tiles
-    cells = pd.DataFrame({"h3_index": [h3.latlng_to_cell(42.35, -71.10, 10)], "tile_ok": [True]})
-    tile = h3.latlng_to_cell(42.35, -71.10, 6)
+    table = pd.DataFrame({"h3_index": ["a"]})
     calls, write = [], MemoryFileSystem.pipe_file
 
     def flaky(self, path, data, **kwargs):
@@ -155,12 +138,12 @@ def test_a_file_that_fails_to_write_is_written_again_and_the_error_comes_after_t
     monkeypatch.setattr(MemoryFileSystem, "pipe_file", flaky)
     fs = MemoryFileSystem()
     try:
-        assert write_cells("memory://flaky", cells) == {tile: 1}
-        assert len(calls) == 2 and fs.exists(f"memory://flaky/cells/{tile}.parquet")
+        tiles._write_parquets({"memory://flaky/a.parquet": table})
+        assert len(calls) == 2 and fs.exists("memory://flaky/a.parquet")
         calls.clear()
         monkeypatch.setattr(MemoryFileSystem, "pipe_file", down)
         with pytest.raises(TimeoutError):
-            write_cells("memory://down", cells)
+            tiles._write_parquets({"memory://down/a.parquet": table})
         assert len(calls) == tiles.TRIES
     finally:
         for folder in ("/flaky", "/down"):

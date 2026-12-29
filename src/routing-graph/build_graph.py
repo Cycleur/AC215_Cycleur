@@ -14,6 +14,9 @@
 # Roads for buses alone are left out, no road leads through a closed gate, and only the largest connected component is kept.
 import argparse
 import math
+from concurrent.futures import ProcessPoolExecutor
+from itertools import chain, repeat
+from multiprocessing import get_context
 from pathlib import Path
 
 import h3
@@ -22,9 +25,10 @@ import pandas as pd
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from attributes import MAIN_ROADS, bus_only, closed_gate, edge_attributes, tags_of, turn_restrictions
+from attributes import EDGE_COLUMNS, MAIN_ROADS, bus_only, closed_gate, edge_attributes, tags_of, turn_restrictions
 
 CONFIG = Path(__file__).resolve().parents[1] / "data-collector" / "configs" / "1026_Full_data.yaml"
+CHUNK = 20_000                                       # pieces of road a process takes at a time
 
 
 # Metres per degree of longitude / latitude at this latitude (flat-earth approximation, fine for a city)
@@ -59,10 +63,15 @@ def cells_along(coords, res=10, step_m=40.0):
     return list(seen)
 
 
+# The island (connected component) of each of the nodes 0..n-1, numbered from 0
+def islands(u, v, n):
+    graph = coo_matrix((np.ones(len(u), np.int8), (u, v)), shape=(n, n))
+    return connected_components(graph, directed=False)[1]
+
+
 # Boolean mask over nodes 0..n-1 marking the largest connected component
 def largest_component(u, v, n):
-    graph = coo_matrix((np.ones(len(u)), (u, v)), shape=(n, n))
-    _, labels = connected_components(graph, directed=False)
+    labels = islands(u, v, n)
     return labels == np.bincount(labels).argmax()
 
 
@@ -101,7 +110,8 @@ def read_restrictions(osm):
 def cut_at_closed_gates(nodes, edges):
     if "tags" not in nodes:
         return nodes, edges
-    shut = nodes.id[[closed_gate(tags_of(t)) for t in nodes["tags"]]]
+    tagged = nodes[nodes["tags"].notna()]
+    shut = tagged.id[[closed_gate(tags_of(t)) for t in tagged["tags"]]]
     main = edges[edges.highway.isin(MAIN_ROADS)]
     shut = set(shut) - set(main.u) - set(main.v)
     if not shut:
@@ -109,7 +119,12 @@ def cut_at_closed_gates(nodes, edges):
     at_gate = {end: np.flatnonzero(edges[end].isin(shut)) for end in ("u", "v")}
     gates = np.concatenate([edges[end].to_numpy()[rows] for end, rows in at_gate.items()])
     copies = nodes.drop_duplicates("id").set_index("id").loc[gates].reset_index()
-    copies["id"] = -1 - np.arange(len(gates))                        # OSM numbers its nodes from 1 up
+    # The copy's number comes from its road, so it is the same in every map file that holds the road. Below 0, as OSM
+    # numbers its nodes from 1 up.
+    way = edges["id"] if "id" in edges else edges["u"]
+    roads = pd.concat([pd.DataFrame({"way": way.to_numpy()[rows], "u": edges.u.to_numpy()[rows], "v": edges.v.to_numpy()[rows],
+                                     "end": end}) for end, rows in at_gate.items()])
+    copies["id"] = -1 - (pd.util.hash_pandas_object(roads, index=False).to_numpy() >> 2).astype(np.int64)
     edges = edges.copy()
     for end, new in zip(("u", "v"), np.split(copies["id"].to_numpy(), [len(at_gate["u"])])):
         edges.iloc[at_gate[end], edges.columns.get_loc(end)] = new
@@ -134,41 +149,64 @@ def restriction_table(rules, out_edges, number):
     return pd.DataFrame(rows, columns=["from_way", "via", "to_way", "kind", "via_ways", "hours"])
 
 
-def build_graph(nodes, edges, h3_res=10, step_m=40.0, restrictions=()):
+# The rows of edges.parquet for some pieces of road, as {column: values}. u and v are the graph's own node numbers.
+def edge_rows(edges, h3_res, step_m):
+    columns = {}
+    for row in edges.to_dict("records"):
+        coords = [(x, y) for x, y, *_ in row["geometry"].coords]
+        values = dict(u=row["u"], v=row["v"], length_m=polyline_length_m(coords), highway=row["highway"],
+                      cells=cells_along(coords, h3_res, step_m), coords=[c for p in coords for c in p], **edge_attributes(row))
+        for name, value in values.items():
+            columns.setdefault(name, []).append(value)
+    return columns
+
+
+# All of them, made by one process per CPU: this is plain Python, so a single process leaves the rest of the machine idle,
+# and a state's network needs a large one for its memory. Joined as lists, so the column types do not depend on the chunks.
+def all_edge_rows(edges, h3_res, step_m):
+    if len(edges) <= CHUNK:
+        parts = [edge_rows(edges, h3_res, step_m)]
+    else:
+        chunks = [edges.iloc[i:i + CHUNK] for i in range(0, len(edges), CHUNK)]
+        with ProcessPoolExecutor(mp_context=get_context("fork")) as processes:
+            parts = list(processes.map(edge_rows, chunks, repeat(h3_res), repeat(step_m)))
+    return pd.DataFrame({name: list(chain.from_iterable(part[name] for part in parts)) for name in parts[0]})
+
+
+# The graph of one map file: nodes, edges and what was left out. Its nodes are numbered from 0 and only the largest island
+# is kept. With whole=True the file is one state of a larger network (tiles.join): nodes keep OSM's numbers, which are the
+# same in the neighbours' files, and every island stays, numbered in the column island, since a neighbour may connect it.
+def build_graph(nodes, edges, h3_res=10, step_m=40.0, restrictions=(), whole=False):
     edges = edges[edges.geometry.notna() & edges.u.isin(nodes.id) & edges.v.isin(nodes.id) & (edges.u != edges.v)]
     bicycle = edges["bicycle"] if "bicycle" in edges else [None] * len(edges)
     edges = edges[[not bus_only(highway, bike) for highway, bike in zip(edges.highway, bicycle)]].reset_index(drop=True)
     nodes, edges = cut_at_closed_gates(nodes, edges)
-    index = {osm_id: i for i, osm_id in enumerate(pd.unique(np.concatenate([edges.u.values, edges.v.values])))}
-    u = edges.u.map(index).to_numpy()
-    v = edges.v.map(index).to_numpy()
-    keep_node = largest_component(u, v, len(index))
-    keep_edge = keep_node[u] & keep_node[v]
-    # renumber the kept nodes 0..N-1
-    new_id = np.cumsum(keep_node) - 1
-    node_xy = nodes.drop_duplicates("id").set_index("id").loc[list(index)][["lon", "lat"]].to_numpy()
-    out_nodes = pd.DataFrame({"node": np.arange(keep_node.sum()), "lon": node_xy[keep_node, 0], "lat": node_xy[keep_node, 1]})
+    codes, osm_ids = pd.factorize(np.concatenate([edges.u.to_numpy(), edges.v.to_numpy()]))
+    u, v = np.split(codes, 2)
+    island = islands(u, v, len(osm_ids))
+    keep_node = np.ones(len(osm_ids), bool) if whole else island == np.bincount(island).argmax()
+    keep_edge = keep_node[u]                                          # its other end is on the same island
+    number = osm_ids if whole else np.cumsum(keep_node) - 1           # the node numbers of the graph
+    known = nodes.drop_duplicates("id").set_index("id")
+    node_xy = known.loc[osm_ids[keep_node], ["lon", "lat"]].to_numpy()
+    out_nodes = pd.DataFrame({"node": number[keep_node], "lon": node_xy[:, 0], "lat": node_xy[:, 1]})
 
-    # traffic lights, and where each OSM node ended up
-    kept_ids = [osm_id for osm_id, i in index.items() if keep_node[i]]
-    number = {osm_id: n for n, osm_id in enumerate(kept_ids)}
-    extra = nodes.drop_duplicates("id").set_index("id")
-    lights = set(extra.index[[tags_of(t).get("highway") == "traffic_signals" for t in extra["tags"]]]) if "tags" in extra else set()
-    out_nodes["signal"] = [osm_id in lights for osm_id in kept_ids]
+    tagged = known[known["tags"].notna()] if "tags" in known else known[:0].assign(tags=None)
+    lights = tagged.index[[tags_of(t).get("highway") == "traffic_signals" for t in tagged["tags"]]]
+    out_nodes["signal"] = np.isin(osm_ids[keep_node], lights)
 
-    rows = []
-    for ui, vi, row in zip(u[keep_edge], v[keep_edge], edges[keep_edge].to_dict("records")):
-        coords = [(x, y) for x, y, *_ in row["geometry"].coords]
-        rows.append(dict(u=int(new_id[ui]), v=int(new_id[vi]), length_m=polyline_length_m(coords), highway=row["highway"],
-                         cells=cells_along(coords, h3_res, step_m), coords=[c for p in coords for c in p],
-                         **edge_attributes(row)))
-    out_edges = pd.DataFrame(rows)
+    needed = [name for name in ("geometry", *EDGE_COLUMNS) if name in edges]
+    kept = edges.loc[keep_edge, needed].assign(u=number[u[keep_edge]], v=number[v[keep_edge]])
+    out_edges = all_edge_rows(kept, h3_res, step_m)
     out_edges["lit"] = out_edges["lit"].astype("Int8")
     for name in ("oneway", "walk"):
         out_edges[name] = out_edges[name].astype("int8")
+    if whole:
+        out_nodes["island"], out_edges["island"] = island, island[u]
 
+    at_rule = keep_node & np.isin(osm_ids, [rule.via for rule in restrictions if rule.via is not None])
     info = dict(osm_edges=len(edges), dropped_by_component=int((~keep_edge).sum()), signals=int(out_nodes.signal.sum()),
-                restrictions=restriction_table(restrictions, out_edges, number))
+                restrictions=restriction_table(restrictions, out_edges, dict(zip(osm_ids[at_rule].tolist(), number[at_rule].tolist()))))
     return out_nodes, out_edges, info
 
 

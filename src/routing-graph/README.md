@@ -19,7 +19,8 @@ python build_graph.py --city city_ma_boston_big --pbf massachusetts-240101.osm.p
 
 `tiles.py` cuts a graph into H3 resolution-6 tiles (about 36 km² each), the format api-service reads a state network in
 (`api/network.py`). The format and the commands are at the top of the file and in
-[docs/routing/network.md](../../docs/routing/network.md). region-builder's `network-build` and `network-sync` use it;
+[docs/routing/network.md](../../docs/routing/network.md). region-builder's network steps use it: `write_state` stores one
+state's roads, `join` makes one network of several states, `sync` adds the cells and scores;
 `from-region` makes a network of one region's graph (the test network in `api-service/tests/data/networks/` is made this
 way, with `--res 7`).
 
