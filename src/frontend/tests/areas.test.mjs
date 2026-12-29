@@ -46,3 +46,13 @@ test('the states still to come are every state no area covers, by its id or its 
     assert.deepEqual(toCome[0], ['al', 'Alabama']);
     assert.equal(statesToCome([]).length, 51);
 });
+
+test('one area of the whole country holds a ride from state to state, and leaves two states to come', () => {
+    const country = { region_id: 'us', name: 'United States', bbox: [-125, 24, -66, 50], outline: null };
+    const areas = areasOf([STATE, NEIGHBOUR, country]);
+    assert.deepEqual(areas.map(a => a.region_id), ['us']);                                          // the states inside it are not drawn
+    const [providence, danielson] = [{ lat: 41.82, lng: -71.41 }, { lat: 41.8, lng: -71.89 }];
+    assert.equal(areaOf(areas, providence, danielson).region_id, 'us');
+    assert.deepEqual(searchArea(areas, providence), { regionIds: ['us'], near: providence });
+    assert.deepEqual(statesToCome(areas), [['ak', 'Alaska'], ['hi', 'Hawaii']]);
+});

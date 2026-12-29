@@ -10,6 +10,7 @@ from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 
+import h3
 import numpy as np
 import pyarrow.parquet as pq
 from google.api_core.exceptions import GoogleAPIError, NotFound
@@ -41,19 +42,25 @@ def _client(factory, project, credentials):
     return factory.from_service_account_json(credentials, project=project) if credentials else factory(project=project)
 
 
-def _bucket():
+def _bucket(name: str | None = None):
     client = _client(storage.Client, os.getenv("GCP_PROJECT") or None, os.getenv("GREENPATH_STORAGE_CREDENTIALS"))
-    return client.bucket(os.getenv("GREENPATH_BUCKET", "ac215-notebook"))
+    return client.bucket(name or os.getenv("GREENPATH_BUCKET", "ac215-notebook"))
 
 
 def read(region_id: str, rel: str) -> bytes:
-    """One file of a region. UnknownRegionError when the region or the file does not exist."""
+    """One file of a region. UnknownRegionError when the region or the file does not exist. A region made of a whole network
+    (region-builder's network-area) is in the network's bucket, when that is another one."""
     if not re.fullmatch(r"[a-z0-9_]+", region_id):
         raise UnknownRegionError(f"Invalid region: {region_id}")
     try:
         if ROOT:
             return (Path(ROOT) / region_id / rel).read_bytes()
-        return _bucket().blob(f"regions/{region_id}/{rel}").download_as_bytes(timeout=120)
+        try:
+            return _bucket().blob(f"regions/{region_id}/{rel}").download_as_bytes(timeout=120)
+        except NotFound:
+            if not (elsewhere := os.getenv("NETWORKS_BUCKET")):
+                raise
+            return _bucket(elsewhere).blob(f"regions/{region_id}/{rel}").download_as_bytes(timeout=120)
     except (FileNotFoundError, NotFound) as exc:
         raise UnknownRegionError(f"No {rel} for region {region_id}") from exc
     except (GoogleAPIError, GoogleAuthError, OSError) as exc:
@@ -74,6 +81,20 @@ def table(region_id: str, rel: str, columns=None) -> dict:
 def info(region_id: str) -> dict:
     """region.json: bbox [west, south, east, north], name, timezone, counts."""
     return json.loads(read(region_id, "region.json"))
+
+
+@lru_cache(maxsize=32)
+def _zones(region_id: str) -> dict:
+    """{H3 cell: time zone} of a region that spans several, such as the whole country; empty for one with a single zone."""
+    return {cell: zone for zone, cells in (info(region_id).get("timezones") or {}).items() for cell in cells}
+
+
+def time_zone(region_id: str, lon: float, lat: float) -> str | None:
+    """The time zone at this point of the region, or None if unknown."""
+    zones = _zones(region_id)
+    if not zones:
+        return info(region_id).get("timezone")
+    return zones.get(h3.latlng_to_cell(lat, lon, h3.get_resolution(next(iter(zones)))))
 
 
 @lru_cache(maxsize=32)

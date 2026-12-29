@@ -1,5 +1,6 @@
 // The areas the app covers, from the API's regions: {region_id, name, bbox: [west, south, east, north], timezone, outline}.
-// outline is a state's GeoJSON MultiPolygon in lon/lat, or null for a region that is just its box.
+// outline is a GeoJSON MultiPolygon in lon/lat, around a state or the whole country (region "us", on which a ride can cross
+// from state to state), or null for a region that is just its box.
 
 // The rings of a region in Leaflet's order ([lat, lng]): its outline's polygons, else its box
 export function rings({ bbox: [w, s, e, n], outline }) {
@@ -55,9 +56,11 @@ export const US_STATES = [
     ['va', 'Virginia'], ['wa', 'Washington'], ['wv', 'West Virginia'], ['wi', 'Wisconsin'], ['wy', 'Wyoming'],
 ];
 
-// The states no area covers yet ([code, name], A to Z): neither an area's own state (state_xx) nor named as one
+// The states no area covers yet ([code, name], A to Z): neither an area's own state (state_xx) nor named as one. The area of
+// the whole country covers every state but the two that no road joins to the others.
 export function statesToCome(areas) {
     const ids = new Set(areas.map(a => a.region_id));
     const names = new Set(areas.map(a => String(a.name || '').trim().toLowerCase()));
-    return US_STATES.filter(([code, name]) => !ids.has(`state_${code}`) && !names.has(name.toLowerCase()));
+    return US_STATES.filter(([code, name]) => !ids.has(`state_${code}`) && !names.has(name.toLowerCase())
+        && !(ids.has('us') && code !== 'ak' && code !== 'hi'));
 }

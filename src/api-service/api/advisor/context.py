@@ -254,8 +254,12 @@ def region(region_id: str) -> dict:
 
 
 def local_time(request: ChatRequest):
-    """The rider's clock, shown in the time zone of the route (the rider may be planning from elsewhere)."""
-    return request.client.now.astimezone(ZoneInfo(region(request.route.region_id).get("timezone") or request.client.tz))
+    """The rider's clock, shown in the time zone where the route starts (the rider may be planning from elsewhere)."""
+    try:
+        zone = regions.time_zone(request.route.region_id, *request.route.selected_geometry[0])
+    except (regions.UnknownRegionError, regions.RegionLoadError):
+        zone = None
+    return request.client.now.astimezone(ZoneInfo(zone or request.client.tz))
 
 
 def route_card(request: ChatRequest) -> str:

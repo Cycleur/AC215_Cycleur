@@ -28,6 +28,7 @@ ASKED = 15               # more than LIMIT, since some TomTom results fall outsi
 LIMIT = 5
 ZIP = re.compile(r"\s+\d{5}(-\d{4})?$")
 COUNTRY = re.compile(r",\s*(USA|United States)$")
+COUNTRY_CODE = "US"      # all our roads are there, while the box around the whole country also holds Toronto
 
 _lock = threading.Lock()
 _credentials = [None]
@@ -86,7 +87,7 @@ def _tomtom_place(result: dict, boxes: tuple) -> dict | None:
 def _tomtom(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
     # The TomTom key travels in the query string, so never log this URL.
     west, south, east, north = _around(boxes)
-    params = {"key": tomtom.api_key(), "limit": ASKED, "typeahead": "true", "language": "en-US",
+    params = {"key": tomtom.api_key(), "limit": ASKED, "typeahead": "true", "language": "en-US", "countrySet": COUNTRY_CODE,
               "topLeft": f"{north:.5f},{west:.5f}", "btmRight": f"{south:.5f},{east:.5f}"}
     if near:
         params |= {"lat": near[0], "lon": near[1]}       # ranks nearby places first, without excluding others
@@ -111,7 +112,7 @@ def _google_headers(fields: str) -> dict:
 
 def _google(query: str, boxes: tuple, near: tuple | None) -> list[dict]:
     west, south, east, north = _around(boxes)
-    body = {"input": query, "languageCode": "en"}
+    body = {"input": query, "languageCode": "en", "includedRegionCodes": [COUNTRY_CODE.lower()]}
     if near:     # Autocomplete takes a bias or a restriction, not both, so the boxes are checked afterwards
         body["locationBias"] = {"circle": {"center": {"latitude": near[0], "longitude": near[1]}, "radius": BIAS_RADIUS_M}}
     else:

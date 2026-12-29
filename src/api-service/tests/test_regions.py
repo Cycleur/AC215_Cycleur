@@ -95,3 +95,37 @@ def test_region_listing_storage_failure_is_json_503(monkeypatch):
     assert response.status_code == 503
     assert "storage credentials" in response.json()["detail"]
     assert "private account" not in response.text
+
+
+def test_the_time_zone_of_a_ride_is_that_of_its_start_in_a_region_that_spans_several(tmp_path, monkeypatch):
+    import h3
+    monkeypatch.setattr(regions, "ROOT", str(tmp_path))
+    boston, los_angeles = (-71.06, 42.36), (-118.24, 34.05)
+    cell = lambda point: h3.latlng_to_cell(point[1], point[0], 4)
+    for name, info in (("zones_us", {"timezones": {"America/New_York": [cell(boston)], "America/Los_Angeles": [cell(los_angeles)]}}),
+                       ("zones_ma", {"timezone": "America/New_York"}), ("zones_none", {})):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "region.json").write_text(json.dumps(info))
+    assert regions.time_zone("zones_us", *boston) == "America/New_York" and regions.time_zone("zones_us", *los_angeles) == "America/Los_Angeles"
+    assert regions.time_zone("zones_us", 0.0, 51.5) is None                    # nowhere in the region: the rider's own clock is used
+    assert regions.time_zone("zones_ma", *los_angeles) == "America/New_York" and regions.time_zone("zones_none", *boston) is None
+
+
+def test_a_region_can_be_in_the_bucket_of_the_networks(monkeypatch):
+    monkeypatch.setattr(regions, "ROOT", None)
+    held = {(None, "regions/state_ma/region.json"): b"ma", ("country", "regions/us/region.json"): b"us"}
+
+    def bucket(name=None):
+        def download(path):
+            if (name, path) not in held:
+                raise NotFound(path)
+            return held[name, path]
+        return Mock(blob=lambda path: Mock(download_as_bytes=lambda timeout: download(path)))
+    monkeypatch.setattr(regions, "_bucket", bucket)
+    assert regions.read("state_ma", "region.json") == b"ma"
+    with pytest.raises(regions.UnknownRegionError):
+        regions.read("us", "region.json")
+    monkeypatch.setenv("NETWORKS_BUCKET", "country")
+    assert regions.read("us", "region.json") == b"us" and regions.read("state_ma", "region.json") == b"ma"
+    with pytest.raises(regions.UnknownRegionError):
+        regions.read("state_xx", "region.json")

@@ -4,10 +4,12 @@ region's whole graph."""
 import json
 import time
 from pathlib import Path
+from unittest.mock import MagicMock, Mock
 
 import h3
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
@@ -217,6 +219,59 @@ def test_two_roads_that_never_meet_are_not_connected(tmp_path, monkeypatch):
     graph = network.of_region("tiny_region").area(nodes[0], nodes[1])
     assert graph.m == 2 and list(graph.edge_ids) == [0, 1]
     network.clear()
+
+
+def _as_part_of_a_country(root: Path):
+    """The Boston test network as tiles.join would write it among other states: OpenStreetMap's own node numbers, edges
+    counted from the state's first, the tile of every turn rule, and no ref_lat."""
+    folder, source = root / "country", NETWORKS / "boston"
+    osm = lambda node: pc.add(pc.multiply(node, 7919), 6_000_000_000)             # in the same order, past 32 bits
+    where = {}
+    for tile in sorted(p.name for p in (source / "graph").iterdir()):
+        nodes, edges = (pq.read_table(source / "graph" / tile / f"{name}.parquet") for name in ("nodes", "edges"))
+        where |= {n: h3.latlng_to_cell(y, x, 7) for n, x, y in zip(*(nodes[c].to_pylist() for c in ("node", "lon", "lat")))}
+        nodes = nodes.set_column(nodes.schema.get_field_index("node"), "node", osm(nodes["node"]))
+        for name, new in (("u", osm(edges["u"])), ("v", osm(edges["v"])), ("edge", pc.add(edges["edge"], 21 << 32))):
+            edges = edges.set_column(edges.schema.get_field_index(name), name, new)
+        (folder / "graph" / tile).mkdir(parents=True)
+        pq.write_table(nodes, folder / "graph" / tile / "nodes.parquet")
+        pq.write_table(edges, folder / "graph" / tile / "edges.parquet")
+    rules = pq.read_table(source / "restrictions.parquet")
+    rules = rules.append_column("tile", pa.array([where[n] for n in rules["via"].to_pylist()], pa.string()))
+    pq.write_table(rules.set_column(rules.schema.get_field_index("via"), "via", osm(rules["via"])), folder / "restrictions.parquet")
+    info = json.loads((source / "network.json").read_text())
+    del info["ref_lat"]
+    (folder / "network.json").write_text(json.dumps(info))
+
+
+@pytest.mark.parametrize("case", CASES[:4], ids=lambda c: c.name)
+def test_a_ride_is_the_same_on_the_network_of_the_whole_country(case, tiles, tmp_path, monkeypatch):
+    start, end = points(case)
+    alone = tiles.area(start, end, LIMITS["max_detour"], LIMITS["max_extra_m"])
+    _as_part_of_a_country(tmp_path)
+    monkeypatch.setattr(network, "ROOT", str(tmp_path))
+    graph = network.Network("country").area(start, end, LIMITS["max_detour"], LIMITS["max_extra_m"])
+    assert graph.ref_lat == round(start[1], 1) and graph.node_ids.min() > 2 ** 32
+    assert graph.tiles == alone.tiles and sorted(graph.restrictions) == sorted(alone.restrictions) and graph.restrictions
+    a, b = (route_search.prepare(g, start, end, LIMITS["max_detour"], LIMITS["max_extra_m"]) for g in (alone, graph))
+    assert a.base_length == b.base_length and sorted(a.cell_ids(alone)) == sorted(b.cell_ids(graph))
+    assert alone.route_coords(a.base_nodes, a.base_edges) == graph.route_coords(b.base_nodes, b.base_edges)
+
+
+def test_networks_are_found_by_their_folders_and_one_still_being_built_is_left_out(monkeypatch):
+    monkeypatch.setattr(network, "ROOT", None)
+    monkeypatch.setattr(regions, "ROOT", None)
+    bucket, listing = Mock(), MagicMock(prefixes={"networks/us_ma/", "networks/us/"})
+    bucket.list_blobs.return_value = listing
+    bucket.blob.side_effect = lambda name: Mock(exists=lambda: name == "networks/us_ma/network.json")
+    monkeypatch.setattr(regions, "_bucket", lambda: bucket)
+    assert network._names() == ["us_ma"]
+    bucket.list_blobs.assert_called_once_with(prefix="networks/", delimiter="/")      # not every file of the country
+    asked = []
+    monkeypatch.setattr(regions, "_bucket", lambda name=None: asked.append(name) or bucket)
+    monkeypatch.setenv("NETWORKS_BUCKET", "networks-of-the-country")                  # they can be in a bucket of their own
+    network._names()
+    assert set(asked) == {"networks-of-the-country"}
 
 
 def test_a_region_no_network_lists_is_not_served(tmp_path, monkeypatch):

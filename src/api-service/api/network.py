@@ -1,4 +1,4 @@
-"""Statewide road networks stored in H3 tiles of resolution 6, from which each ride reads only the part it needs.
+"""Road networks of a state or the whole country, in H3 tiles of resolution 6: each ride reads only the part it needs.
 A region is served only if some network.json lists it; the format is described in src/routing-graph/tiles.py.
 Tiles are read when a ride is planned, never ahead, and kept in memory. NETWORKS_ROOT=<folder> reads them from disk.
 """
@@ -16,6 +16,7 @@ from pathlib import Path
 import h3
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from google.api_core.exceptions import GoogleAPIError, NotFound
 from google.auth.exceptions import GoogleAuthError
@@ -43,12 +44,18 @@ NODE_COLUMNS = ["node", "lon", "lat", "signal"]
 EDGE_COLUMNS = ["edge", "u", "v", "length_m", "cells", "coords", *road_graph.ATTRIBUTES, "walk"]
 
 
+def _bucket():
+    """The bucket that holds networks/: NETWORKS_BUCKET if set, else the one the regions are in."""
+    name = os.getenv("NETWORKS_BUCKET")
+    return regions._bucket(name) if name else regions._bucket()
+
+
 def _read(network_id: str, rel: str) -> bytes | None:
     """One file of a network; None if it does not exist."""
     try:
         if ROOT:
             return (Path(ROOT) / network_id / rel).read_bytes()
-        return regions._bucket().blob(f"networks/{network_id}/{rel}").download_as_bytes(timeout=120)
+        return _bucket().blob(f"networks/{network_id}/{rel}").download_as_bytes(timeout=120)
     except (FileNotFoundError, NotFound):
         return None
     except (GoogleAPIError, GoogleAuthError, OSError) as exc:
@@ -86,8 +93,11 @@ def _names() -> list[str]:
     if regions.ROOT:                # regions from disk but no NETWORKS_ROOT: nothing is served
         return []
     try:
-        blobs = regions._bucket().list_blobs(prefix="networks/", match_glob="networks/*/network.json")
-        return sorted(b.name.split("/")[1] for b in blobs)
+        # Only the folders: the whole country is most of a million files, and a search through their names takes a minute
+        folders = _bucket().list_blobs(prefix="networks/", delimiter="/")
+        list(folders)                                   # its prefixes are known once every page is read
+        names = sorted(prefix.split("/")[1] for prefix in folders.prefixes)
+        return [name for name in names if _bucket().blob(f"networks/{name}/network.json").exists()]
     except (GoogleAPIError, GoogleAuthError, OSError) as exc:
         raise regions.RegionLoadError("Unable to list the road networks. Check API storage credentials and bucket access.") from exc
 
@@ -144,7 +154,7 @@ def _cache_put(cache: OrderedDict, key, value, limit: int):
 
 
 class Network:
-    """One statewide network: its tile index, plus in-memory caches of tiles, joined graphs, imagery lists and scores."""
+    """One network: its tile index, plus in-memory caches of tiles, joined graphs, imagery lists and scores."""
 
     def __init__(self, network_id: str):
         data = _read(network_id, "network.json")
@@ -162,7 +172,7 @@ class Network:
         self.score_tiles = ({run: frozenset(t) for run, t in self.info["score_tiles"].items()}
                             if "score_tiles" in self.info else None)
         self._tiles: OrderedDict = OrderedDict()        # tile -> (nodes, edges) as pyarrow Tables
-        self._graphs: OrderedDict = OrderedDict()       # frozenset of tiles -> Graph
+        self._graphs: OrderedDict = OrderedDict()       # (frozenset of tiles, latitude it measures at) -> Graph
         self._imagery: OrderedDict = OrderedDict()      # tile -> set of cells with an aerial tile
         self._scores: OrderedDict = OrderedDict()       # (model run, tile) -> ({cell: row}, matrix) or None
         self._rules = None
@@ -196,25 +206,28 @@ class Network:
 
     def _restrictions(self) -> pa.Table:
         if self._rules is None:
-            rules = _table(self.id, "restrictions.parquet", road_graph.RESTRICTION_COLUMNS)
+            rules = _table(self.id, "restrictions.parquet", [*road_graph.RESTRICTION_COLUMNS, "tile"])
             self._rules = rules if rules is not None else pa.table(
                 {"from_way": pa.array([], pa.int64()), "via": pa.array([], pa.int64()), "to_way": pa.array([], pa.int64()),
                  "kind": pa.array([], pa.string())})
         return self._rules
 
-    def graph(self, tiles) -> Graph:
+    def graph(self, tiles, ride) -> Graph:
         """These tiles joined into one Graph. Nodes and edges are numbered from 0 in network-wide id order, and
-        graph.node_ids and graph.edge_ids map them back."""
-        key = frozenset(tiles) & self.tiles
+        graph.node_ids and graph.edge_ids map them back. ride is where the ride starts (lon, lat): a network of several
+        states has no ref_lat, as one latitude for a whole country would be up to a fifth off, and measures at the ride's."""
+        tiles = frozenset(tiles) & self.tiles
+        ref_lat = self.info.get("ref_lat", round(ride[1], 1))
+        key = tiles, ref_lat
         with self._lock:
             if key in self._graphs:
                 self._graphs.move_to_end(key)
                 return self._graphs[key]
-        size = sum(self.tile_nodes.get(tile, 0) for tile in key)        # from network.json, so no tile is read for a refused ride
+        size = sum(self.tile_nodes.get(tile, 0) for tile in tiles)      # from network.json, so no tile is read for a refused ride
         if size > MAX_RIDE_NODES:
             record_fields(ride_nodes=size)
             raise NoRouteError(TOO_LARGE, "too_large", nodes=size, max_nodes=MAX_RIDE_NODES)
-        parts = self._tiles_of(sorted(key))
+        parts = self._tiles_of(sorted(tiles))
         nodes = pa.concat_tables([n for n, _ in parts], promote_options="permissive")
         edges = pa.concat_tables([e for _, e in parts], promote_options="permissive")
         ids, first = np.unique(nodes["node"].to_numpy(), return_index=True)      # a tile repeats the far ends of its edges
@@ -224,13 +237,15 @@ class Network:
             local = np.searchsorted(ids, edges[name].to_numpy())
             edges = edges.set_column(edges.schema.get_field_index(name), name, pa.array(local, pa.int64()))
         rules = self._restrictions()
+        if "tile" in rules.column_names:                                         # a country has too many to look at them all
+            rules = rules.filter(pc.is_in(rules["tile"], value_set=pa.array(self._ring(tiles), pa.string())))
         via = rules["via"].to_numpy()
         inside = np.isin(via, ids)
         rules = rules.filter(pa.array(inside))
         rules = rules.set_column(rules.schema.get_field_index("via"), "via",
                                  pa.array(np.searchsorted(ids, via[inside]), pa.int64()))
-        graph = road_graph.from_tables(nodes, edges, rules, ref_lat=self.info.get("ref_lat"))
-        graph.node_ids, graph.edge_ids, graph.tiles = ids, edges["edge"].to_numpy(), key
+        graph = road_graph.from_tables(nodes, edges, rules, ref_lat=ref_lat)
+        graph.node_ids, graph.edge_ids, graph.tiles = ids, edges["edge"].to_numpy(), tiles
         pa.default_memory_pool().release_unused()
         with self._lock:
             _cache_put(self._graphs, key, graph, MAX_GRAPHS)
@@ -302,14 +317,14 @@ class Network:
             if not self._ring({self.tile_of(*point)}) & self.tiles:
                 raise NoRouteError(f"The {which} is outside the area we cover.", "outside_coverage", which=which)
         wanted = self._ring(self._line(start, end)) & self.tiles
-        graph = self.graph(wanted)
+        graph = self.graph(wanted, start)
         s, _, t, _ = road_graph.snap_points(graph, start, end)
         base = self._base(graph, s, t)
         for _ in range(EXTRA_RINGS):
             if base is not None:
                 break
             wanted = self._ring(wanted) & self.tiles                    # the connecting road goes around, so look wider
-            graph = self.graph(wanted)
+            graph = self.graph(wanted, start)
             s, _, t, _ = road_graph.snap_points(graph, start, end)
             base = self._base(graph, s, t)
         if base is None:
@@ -318,7 +333,7 @@ class Network:
         length = float(graph.length[base[1]].sum())
         reach = (1 + route_search.detour_limit(length, max_detour, max_extra_m)) * length
         need = self.ellipse_tiles((graph.lon[s], graph.lat[s]), (graph.lon[t], graph.lat[t]), reach) & self.tiles
-        return graph if need <= wanted else self.graph(wanted | need)
+        return graph if need <= wanted else self.graph(wanted | need, start)
 
     def _covered(self, points) -> None:
         for i, point in enumerate(points):
@@ -336,7 +351,7 @@ class Network:
             wanted |= self._line(a, b)
         wanted = self._ring(wanted) & self.tiles
         for attempt in range(EXTRA_RINGS + 1):
-            graph = self.graph(wanted)
+            graph = self.graph(wanted, points[0])
             nodes = loops.snap_all(graph, points)
             bases = None
             for step in road_graph.WALK_STEPS:                        # walk farther from a point inside a one-way maze
@@ -356,17 +371,17 @@ class Network:
             if p != q:
                 need |= self.ellipse_tiles((graph.lon[p], graph.lat[p]), (graph.lon[q], graph.lat[q]), length + extra)
         need &= self.tiles
-        return graph if need <= wanted else self.graph(wanted | need)
+        return graph if need <= wanted else self.graph(wanted | need, points[0])
 
     def area_loop(self, start, loop_m: float) -> Graph:
         """The graph a loop of about loop_m metres from start (lon, lat) is planned on: the tiles within
         loops.search_radius of it (route_search.prepare_loop)."""
         self._covered([start, start])
         wanted = self._ring({self.tile_of(*start)}) & self.tiles
-        graph = self.graph(wanted)
+        graph = self.graph(wanted, start)
         s, _, _, _ = road_graph.snap_points(graph, start, start)
         need = self.ellipse_tiles((graph.lon[s], graph.lat[s]), (graph.lon[s], graph.lat[s]), 2 * loops.search_radius(loop_m)) & self.tiles
-        return graph if need <= wanted else self.graph(wanted | need)
+        return graph if need <= wanted else self.graph(wanted | need, start)
 
     # Cells and scores.
 
